@@ -16,7 +16,7 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="style.css?v=20261127d">
+    <link rel="stylesheet" href="gco-app-legacy.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Montserrat:wght@600;700&display=swap" rel="stylesheet">
 
     <!-- Google tag (gtag.js) con Consent Mode v2 (Ley 21.719) -->
@@ -31,6 +31,29 @@
       gtag('js', new Date());
       gtag('config', 'G-K1NB1CMMWD');
     </script>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": "Inicio", "item": "https://gcoadmin.cl/" },
+            { "@type": "ListItem", "position": 2, "name": "GCO App", "item": "https://gcoadmin.cl/gco-app.html" }
+          ]
+        },
+        {
+          "@type": "SoftwareApplication",
+          "name": "GCO App",
+          "applicationCategory": "BusinessApplication",
+          "operatingSystem": "Web, Android, iOS",
+          "url": "https://gcoadmin.cl/app/?edificio=DEMO",
+          "description": "Plataforma web sin descargas para trazabilidad de mantenciones por código QR, informes de ronda operativa PDF y tickets de incidencias con foto.",
+          "provider": { "@type": "Organization", "name": "GCO Gestión de Condominios" }
+        }
+      ]
+    }
+    </script>
 </head>
 <body>
 
@@ -38,7 +61,7 @@
     <header class="navbar">
         <div class="container nav-container">
             <a href="index.html#inicio" class="logo-link">
-                <img src="Logo con las letras mas pequeñas - copia.png" alt="GCO Gestión de Condominios Logo" class="brand-logo">
+                <img src="assets/img/logo-gco-condominios-concepcion.png" alt="GCO Gestión de Condominios Logo" class="brand-logo">
             </a>
 
             <button type="button" class="menu-toggle" id="mobile-menu" aria-label="Abrir menú de navegación" aria-expanded="false">
@@ -531,8 +554,8 @@
     <footer class="footer" style="padding-top: 70px;">
         <div class="container" style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 30px; margin-bottom: 40px;">
             <div style="max-width: 560px;">
-                <img src="Logo con las letras mas pequeñas - copia.png" alt="GCO Gestión de Condominios Logo" class="footer-logo" style="height: 85px; margin-bottom: 16px;" loading="lazy">
-                <p class="footer-description" style="margin-bottom: 16px;">Administración profesional de edificios y condominios en el Gran Concepción, certificada UC y acreditada MINVU.</p>
+                <img src="assets/img/logo-gco-condominios-concepcion.png" alt="GCO Gestión de Condominios Logo" class="footer-logo" style="height: 85px; margin-bottom: 16px;" loading="lazy">
+                <p class="footer-description" style="margin-bottom: 16px;">Administración profesional de edificios y condominios en el Gran Concepción, certificada por la Pontificia Universidad Católica y acreditada MINVU.</p>
                 <div class="footer-contact-data">
                     <p>📞 <a href="tel:+56989249132">+56 9 8924 9132</a> | 📧 <a href="mailto:gco.condominios@gmail.com">gco.condominios@gmail.com</a></p>
                 </div>
@@ -561,6 +584,6 @@
         <button id="accept-cookies" class="btn-primary" style="padding: 8px 20px; font-size: 0.9rem;">Aceptar y continuar</button>
     </div>
 
-    <script defer src="script.js"></script>
+    <script defer src="gco-app-legacy.js"></script>
 </body>
 </html>
