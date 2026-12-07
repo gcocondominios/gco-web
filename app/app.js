@@ -1920,6 +1920,22 @@
   }
 
   function applyAdminPanelData(json) {
+    state.knownEdificios = state.knownEdificios || {};
+    if (json && Array.isArray(json.edificios)) {
+      json.edificios.forEach(function (ed) {
+        if (ed && ed.id && ed.nombre) {
+          state.knownEdificios[String(ed.id).trim().toLowerCase()] = String(ed.nombre).trim();
+        }
+      });
+    }
+    if (json && json.controlCenter && Array.isArray(json.controlCenter.porComunidad)) {
+      json.controlCenter.porComunidad.forEach(function (c) {
+        if (c && c.id && c.nombre) {
+          state.knownEdificios[String(c.id).trim().toLowerCase()] = String(c.nombre).trim();
+        }
+      });
+    }
+
     const selWrap = document.getElementById('admin-building-selector-wrap');
     const sel = document.getElementById('admin-building-select');
     if (json.isGlobalAdmin && json.edificios && json.edificios.length > 0) {
@@ -2836,6 +2852,55 @@
     return canvas;
   }
 
+  function resolveQrBuildingName(edifId, eq) {
+    const cleanId = String(edifId || '').trim();
+    const key = cleanId.toLowerCase();
+    if (eq && eq.edificioNombre && String(eq.edificioNombre).trim() && String(eq.edificioNombre).trim().toLowerCase() !== key) {
+      return String(eq.edificioNombre).trim();
+    }
+    if (key && state.knownEdificios && state.knownEdificios[key]) {
+      return state.knownEdificios[key];
+    }
+    const sel = document.getElementById('admin-building-select');
+    if (sel && key) {
+      for (let i = 0; i < sel.options.length; i++) {
+        const opt = sel.options[i];
+        if (String(opt.value || '').trim().toLowerCase() === key) {
+          const cleanOpt = String(opt.textContent || '').replace(/\s*\([^)]+\)\s*$/, '').trim();
+          if (cleanOpt) return cleanOpt;
+        }
+      }
+    }
+    if (state.data && state.data.edificio && String(state.data.edificio.id || '').trim().toLowerCase() === key && state.data.edificio.nombre) {
+      return String(state.data.edificio.nombre).trim();
+    }
+    return cleanId || 'Comunidad GCO';
+  }
+
+  function wrapCanvasLines(ctx, text, maxWidth, maxLines) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return [''];
+    const lines = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const test = current + ' ' + words[i];
+      if (ctx.measureText(test).width <= maxWidth) {
+        current = test;
+      } else {
+        lines.push(current);
+        current = words[i];
+        if (lines.length >= maxLines - 1) {
+          if (i < words.length - 1) {
+            current = fitCanvasText(ctx, [current].concat(words.slice(i + 1)).join(' '), maxWidth);
+          }
+          break;
+        }
+      }
+    }
+    lines.push(fitCanvasText(ctx, current, maxWidth));
+    return lines.slice(0, maxLines);
+  }
+
   async function createBrandedQrCardCanvas(eq, qrUrl, buildingTitle) {
     const W = 560;
     const H = 680;
@@ -2889,59 +2954,57 @@
     }
 
     // Building name in gecko green accent
-    const edifUpper = String(buildingTitle || eq.edificioId || 'GCO').toUpperCase();
+    const edifUpper = String(buildingTitle || eq.edificioId || 'COMUNIDAD GCO').toUpperCase();
     ctx.fillStyle = '#7CE86A';
     ctx.font = '700 20px "Plus Jakarta Sans", Arial, sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     ctx.fillText(fitCanvasText(ctx, edifUpper, W - 44 - pillW - 32), W - 38, 54);
 
-    // Center QR with framed badge
-    const qrCanvas = await createBrandedQrCanvas(qrUrl, 196);
-    const qrDraw = 392;
-    ctx.drawImage(qrCanvas, Math.round((W - qrDraw) / 2), 110, qrDraw, qrDraw);
+    // Center QR with framed GCO badge
+    const qrCanvas = await createBrandedQrCanvas(qrUrl, 200);
+    const qrDraw = 400;
+    ctx.drawImage(qrCanvas, Math.round((W - qrDraw) / 2), 106, qrDraw, qrDraw);
 
-    // Equipment title + company/sector subtitle
+    // Space / equipment name only (no provider, no internal code)
     ctx.fillStyle = '#0F2942';
-    ctx.font = '700 25px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.font = '700 26px "Plus Jakarta Sans", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(fitCanvasText(ctx, eq.nombre || 'Equipo', W - 60), W / 2, 534);
+    const nameLines = wrapCanvasLines(ctx, eq.nombre || 'Espacio', W - 64, 2);
+    if (nameLines.length === 1) {
+      ctx.fillText(nameLines[0], W / 2, 544);
+    } else {
+      ctx.fillText(nameLines[0], W / 2, 528);
+      ctx.fillText(nameLines[1], W / 2, 560);
+    }
 
-    const subTxt = eq.empresa || eq.edificioId || 'GCO Gestión de Condominios';
-    ctx.fillStyle = '#64748B';
-    ctx.font = '500 19px "Plus Jakarta Sans", Arial, sans-serif';
-    ctx.fillText(fitCanvasText(ctx, subTxt, W - 60), W / 2, 570);
+    // Clean scan hint pill
+    const hintText = 'Escanea para ver estado o reportar';
+    ctx.font = '600 17px "Plus Jakarta Sans", Arial, sans-serif';
+    const hintPillW = Math.min(W - 80, Math.round(ctx.measureText(hintText).width + 44));
+    const hintPillX = Math.round((W - hintPillW) / 2);
+    const hintPillY = 602;
+    const hintPillH = 42;
 
-    // Bottom code pill
-    const codeText = String(eq.edificioId || '') + '-' + String(eq.equipoId || '');
-    ctx.font = '700 19px "Red Hat Mono", monospace';
-    const textW = ctx.measureText(codeText).width;
-    const codePillW = Math.min(W - 80, Math.max(180, Math.round(textW + 44)));
-    const codePillX = Math.round((W - codePillW) / 2);
-    const codePillY = 602;
-    const codePillH = 44;
-
-    drawRoundedRectPath(ctx, codePillX, codePillY, codePillW, codePillH, 10);
+    drawRoundedRectPath(ctx, hintPillX, hintPillY, hintPillW, hintPillH, 10);
     ctx.fillStyle = '#F1F5F9';
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = '#E2E8F0';
     ctx.stroke();
 
-    ctx.fillStyle = '#0F2942';
-    ctx.fillText(fitCanvasText(ctx, codeText, codePillW - 20), W / 2, codePillY + codePillH / 2 + 1);
+    ctx.fillStyle = '#475569';
+    ctx.fillText(hintText, W / 2, hintPillY + hintPillH / 2 + 1);
 
     return canvas;
   }
 
   async function openQrModal(eq, qrUrl) {
     const edifId = eq.edificioId || state.edificioId || '';
-    const buildingTitle = (state.data && state.data.edificio && state.data.edificio.nombre) ||
-      document.getElementById('header-building-name').textContent ||
-      edifId;
+    const buildingTitle = resolveQrBuildingName(edifId, eq);
     document.getElementById('sheet-qr-title').textContent = eq.nombre;
-    document.getElementById('qr-modal-subtitle').textContent = edifId + ' · Equipo #' + eq.equipoId;
+    document.getElementById('qr-modal-subtitle').textContent = buildingTitle;
     document.getElementById('qr-url-preview').textContent = qrUrl;
 
     const box = document.getElementById('qr-canvas-box');
@@ -2987,10 +3050,6 @@
     }
     const sheet = document.getElementById('print-qr-sheet');
     const base = window.location.origin + window.location.pathname;
-    const buildingTitle = (state.data && state.data.edificio && state.data.edificio.nombre) ||
-      document.getElementById('header-building-name').textContent ||
-      state.edificioId;
-    const buildingUpper = String(buildingTitle || state.edificioId || 'GCO').toUpperCase();
 
     sheet.innerHTML =
       '<div style="font-family: \'Plus Jakarta Sans\', sans-serif; max-width: 960px; margin: 0 auto; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' +
@@ -3002,24 +3061,21 @@
       const eq = equipos[idx];
       const edifId = eq.edificioId || state.edificioId || '';
       const qrUrl = base + '?edificio=' + encodeURIComponent(edifId) + '&equipo=' + encodeURIComponent(eq.equipoId);
-      const subText = eq.empresa || edifId || 'GCO Gestión de Condominios';
-      const codeText = edifId + '-' + eq.equipoId;
+      const cardBuilding = resolveQrBuildingName(edifId, eq);
+      const buildingUpper = String(cardBuilding || 'COMUNIDAD GCO').toUpperCase();
 
       const card = document.createElement('div');
-      card.style.cssText = 'border: 1.5px solid #0F2942; border-radius: 14px; padding: 12px 12px 14px 12px; text-align: center; page-break-inside: avoid; break-inside: avoid; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; gap: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact;';
+      card.style.cssText = 'border: 1.5px solid #0F2942; border-radius: 14px; padding: 12px 12px 14px 12px; text-align: center; page-break-inside: avoid; break-inside: avoid; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; gap: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact;';
       card.innerHTML =
         '<div style="width: 100%; background: #0F2942; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' +
-          '<div style="background: #FFFFFF; border-radius: 5px; padding: 2px 6px; display: flex; align-items: center; justify-content: center; shrink: 0;">' +
+          '<div style="background: #FFFFFF; border-radius: 5px; padding: 2px 6px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">' +
             '<img src="../img/logo.png" alt="GCO" style="height: 20px; width: auto; display: block;">' +
           '</div>' +
           '<span style="color: #7CE86A; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">' + escapeHtml(buildingUpper) + '</span>' +
         '</div>' +
-        '<div id="print-qr-box-' + idx + '" style="display: flex; justify-content: center; padding: 4px 0; background: #FFFFFF;"></div>' +
-        '<div style="width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px;">' +
-          '<div style="font-size: 13px; font-weight: 700; color: #0F2942; line-height: 1.25;">' + escapeHtml(eq.nombre) + '</div>' +
-          '<div style="font-size: 11px; color: #64748B;">' + escapeHtml(subText) + '</div>' +
-        '</div>' +
-        '<div style="background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 6px; padding: 4px 10px; font-family: \'Red Hat Mono\', monospace; font-size: 11px; font-weight: 700; color: #0F2942; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' + escapeHtml(codeText) + '</div>';
+        '<div id="print-qr-box-' + idx + '" style="display: flex; justify-content: center; padding: 2px 0; background: #FFFFFF;"></div>' +
+        '<div style="width: 100%; font-size: 14px; font-weight: 700; color: #0F2942; line-height: 1.25;">' + escapeHtml(eq.nombre) + '</div>' +
+        '<div style="background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 6px; padding: 5px 10px; font-size: 10.5px; font-weight: 600; color: #475569; -webkit-print-color-adjust: exact; print-color-adjust: exact;">Escanea para ver estado o reportar</div>';
       grid.appendChild(card);
 
       const qrCanvas = await createBrandedQrCanvas(qrUrl, 168);
