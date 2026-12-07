@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gco-app-v27';
+const CACHE_NAME = 'gco-app-v28';
 const SHELL_ASSETS = [
   './',
   './index.html',

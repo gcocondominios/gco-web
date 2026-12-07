@@ -2713,6 +2713,31 @@
     return gcoLogoPromise;
   }
 
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  function fitCanvasText(ctx, text, maxWidth) {
+    const raw = String(text || '');
+    if (ctx.measureText(raw).width <= maxWidth) return raw;
+    let trimmed = raw;
+    while (trimmed.length > 1 && ctx.measureText(trimmed + '…').width > maxWidth) {
+      trimmed = trimmed.slice(0, -1);
+    }
+    return trimmed + '…';
+  }
+
   async function createBrandedQrCanvas(text, displaySize) {
     const size = displaySize || 220;
     const scale = 2;
@@ -2732,20 +2757,6 @@
     const logoImg = await loadGcoLogoImage();
     const quiet = Math.round(px * 0.045);
     const inner = px - quiet * 2;
-
-    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
-      const maxW = inner * 0.88;
-      const maxH = inner * 0.88;
-      const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
-      const drawW = logoImg.naturalWidth * ratio;
-      const drawH = logoImg.naturalHeight * ratio;
-      const drawX = (px - drawW) / 2;
-      const drawY = (px - drawH) / 2;
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
-      ctx.restore();
-    }
 
     const temp = document.createElement('div');
     temp.style.cssText = 'position:fixed;left:-9999px;top:-9999px;visibility:hidden;';
@@ -2778,22 +2789,159 @@
       } else {
         const srcCanvas = temp.querySelector('canvas');
         if (srcCanvas) {
-          ctx.save();
-          ctx.globalCompositeOperation = 'multiply';
           ctx.drawImage(srcCanvas, quiet, quiet, inner, inner);
-          ctx.restore();
         }
       }
     } finally {
       if (temp.parentNode) temp.parentNode.removeChild(temp);
     }
 
+    // Centered white framed badge with full-opacity GCO logo (safe inside CorrectLevel.H 30% budget)
+    const badgeW = Math.round(inner * 0.30);
+    const badgeH = Math.round(inner * 0.23);
+    const bx = Math.round((px - badgeW) / 2);
+    const by = Math.round((px - badgeH) / 2);
+    const halo = Math.max(4, Math.round(px * 0.014));
+    const radius = Math.max(6, Math.round(badgeH * 0.22));
+
+    drawRoundedRectPath(ctx, bx - halo, by - halo, badgeW + halo * 2, badgeH + halo * 2, radius + halo);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+
+    drawRoundedRectPath(ctx, bx, by, badgeW, badgeH, radius);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, Math.round(px * 0.005));
+    ctx.strokeStyle = '#0F2942';
+    ctx.stroke();
+
+    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+      const pad = Math.round(badgeH * 0.12);
+      const maxW = badgeW - pad * 2;
+      const maxH = badgeH - pad * 2;
+      const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
+      const drawW = logoImg.naturalWidth * ratio;
+      const drawH = logoImg.naturalHeight * ratio;
+      const drawX = bx + (badgeW - drawW) / 2;
+      const drawY = by + (badgeH - drawH) / 2;
+      ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
+    } else {
+      ctx.fillStyle = '#0F2942';
+      ctx.font = '700 ' + Math.round(badgeH * 0.56) + 'px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('GCO', px / 2, px / 2 + 1);
+    }
+
+    return canvas;
+  }
+
+  async function createBrandedQrCardCanvas(eq, qrUrl, buildingTitle) {
+    const W = 560;
+    const H = 680;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    canvas.style.width = '248px';
+    canvas.style.height = 'auto';
+    canvas.style.display = 'block';
+    canvas.style.borderRadius = '14px';
+
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+
+    // Outer corporate navy frame
+    drawRoundedRectPath(ctx, 4, 4, W - 8, H - 8, 26);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#0F2942';
+    ctx.stroke();
+
+    // Top dark navy header bar
+    drawRoundedRectPath(ctx, 22, 22, W - 44, 64, 14);
+    ctx.fillStyle = '#0F2942';
+    ctx.fill();
+
+    // Left white logo pill inside header
+    const pillX = 34;
+    const pillY = 32;
+    const pillW = 88;
+    const pillH = 44;
+    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 10);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+
+    const logoImg = await loadGcoLogoImage();
+    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+      const pad = 5;
+      const ratio = Math.min((pillW - pad * 2) / logoImg.naturalWidth, (pillH - pad * 2) / logoImg.naturalHeight);
+      const dw = logoImg.naturalWidth * ratio;
+      const dh = logoImg.naturalHeight * ratio;
+      ctx.drawImage(logoImg, pillX + (pillW - dw) / 2, pillY + (pillH - dh) / 2, dw, dh);
+    } else {
+      ctx.fillStyle = '#0F2942';
+      ctx.font = '700 20px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('GCO', pillX + pillW / 2, pillY + pillH / 2 + 1);
+    }
+
+    // Building name in gecko green accent
+    const edifUpper = String(buildingTitle || eq.edificioId || 'GCO').toUpperCase();
+    ctx.fillStyle = '#7CE86A';
+    ctx.font = '700 20px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fitCanvasText(ctx, edifUpper, W - 44 - pillW - 32), W - 38, 54);
+
+    // Center QR with framed badge
+    const qrCanvas = await createBrandedQrCanvas(qrUrl, 196);
+    const qrDraw = 392;
+    ctx.drawImage(qrCanvas, Math.round((W - qrDraw) / 2), 110, qrDraw, qrDraw);
+
+    // Equipment title + company/sector subtitle
+    ctx.fillStyle = '#0F2942';
+    ctx.font = '700 25px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fitCanvasText(ctx, eq.nombre || 'Equipo', W - 60), W / 2, 534);
+
+    const subTxt = eq.empresa || eq.edificioId || 'GCO Gestión de Condominios';
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 19px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.fillText(fitCanvasText(ctx, subTxt, W - 60), W / 2, 570);
+
+    // Bottom code pill
+    const codeText = String(eq.edificioId || '') + '-' + String(eq.equipoId || '');
+    ctx.font = '700 19px "Red Hat Mono", monospace';
+    const textW = ctx.measureText(codeText).width;
+    const codePillW = Math.min(W - 80, Math.max(180, Math.round(textW + 44)));
+    const codePillX = Math.round((W - codePillW) / 2);
+    const codePillY = 602;
+    const codePillH = 44;
+
+    drawRoundedRectPath(ctx, codePillX, codePillY, codePillW, codePillH, 10);
+    ctx.fillStyle = '#F1F5F9';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.stroke();
+
+    ctx.fillStyle = '#0F2942';
+    ctx.fillText(fitCanvasText(ctx, codeText, codePillW - 20), W / 2, codePillY + codePillH / 2 + 1);
+
     return canvas;
   }
 
   async function openQrModal(eq, qrUrl) {
+    const edifId = eq.edificioId || state.edificioId || '';
+    const buildingTitle = (state.data && state.data.edificio && state.data.edificio.nombre) ||
+      document.getElementById('header-building-name').textContent ||
+      edifId;
     document.getElementById('sheet-qr-title').textContent = eq.nombre;
-    document.getElementById('qr-modal-subtitle').textContent = eq.edificioId + ' · Equipo #' + eq.equipoId;
+    document.getElementById('qr-modal-subtitle').textContent = edifId + ' · Equipo #' + eq.equipoId;
     document.getElementById('qr-url-preview').textContent = qrUrl;
 
     const box = document.getElementById('qr-canvas-box');
@@ -2805,9 +2953,10 @@
     }
 
     openModal('modal-qr');
-    const qrCanvas = await createBrandedQrCanvas(qrUrl, 232);
+    const qrEq = Object.assign({}, eq, { edificioId: edifId });
+    const cardCanvas = await createBrandedQrCardCanvas(qrEq, qrUrl, buildingTitle);
     box.innerHTML = '';
-    box.appendChild(qrCanvas);
+    box.appendChild(cardCanvas);
 
     document.getElementById('btn-download-qr').onclick = function () {
       const canvas = box.querySelector('canvas');
@@ -2819,15 +2968,15 @@
       }
       const a = document.createElement('a');
       a.href = dataUrl;
-      a.download = 'QR_' + eq.edificioId + '_' + eq.equipoId + '.png';
+      a.download = 'QR_' + edifId + '_' + eq.equipoId + '.png';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      showToast('Imagen QR descargada');
+      showToast('Tarjeta QR descargada');
     };
 
     document.getElementById('btn-print-single-qr').onclick = function () {
-      printQrCards([eq]);
+      printQrCards([qrEq]);
     };
   }
 
@@ -2838,38 +2987,46 @@
     }
     const sheet = document.getElementById('print-qr-sheet');
     const base = window.location.origin + window.location.pathname;
-    const buildingTitle = document.getElementById('header-building-name').textContent || state.edificioId;
+    const buildingTitle = (state.data && state.data.edificio && state.data.edificio.nombre) ||
+      document.getElementById('header-building-name').textContent ||
+      state.edificioId;
+    const buildingUpper = String(buildingTitle || state.edificioId || 'GCO').toUpperCase();
 
     sheet.innerHTML =
-      '<div style="font-family: \'Plus Jakarta Sans\', sans-serif; max-width: 820px; margin: 0 auto;">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; border-bottom: 2px solid #1D5B96; padding-bottom: 12px; margin-bottom: 20px;">' +
-          '<div>' +
-            '<h1 style="font-size: 20px; font-weight: 700; color: #0F2942; margin: 0;">GCO Gestión de Condominios</h1>' +
-            '<p style="font-size: 13px; color: #49607C; margin: 4px 0 0 0;">Láminas QR de Equipos · ' + escapeHtml(buildingTitle) + '</p>' +
-          '</div>' +
-          '<span style="font-family: \'Red Hat Mono\', monospace; font-size: 12px; color: #1D5B96;">gcoadmin.cl/app</span>' +
-        '</div>' +
-        '<div id="print-qr-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;"></div>' +
+      '<div style="font-family: \'Plus Jakarta Sans\', sans-serif; max-width: 960px; margin: 0 auto; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' +
+        '<div id="print-qr-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;"></div>' +
       '</div>';
 
     const grid = document.getElementById('print-qr-grid');
     for (let idx = 0; idx < equipos.length; idx++) {
       const eq = equipos[idx];
-      const qrUrl = base + '?edificio=' + encodeURIComponent(eq.edificioId) + '&equipo=' + encodeURIComponent(eq.equipoId);
+      const edifId = eq.edificioId || state.edificioId || '';
+      const qrUrl = base + '?edificio=' + encodeURIComponent(edifId) + '&equipo=' + encodeURIComponent(eq.equipoId);
+      const subText = eq.empresa || edifId || 'GCO Gestión de Condominios';
+      const codeText = edifId + '-' + eq.equipoId;
+
       const card = document.createElement('div');
-      card.style.cssText = 'border: 1px solid #DEE3ED; border-radius: 12px; padding: 16px; text-align: center; page-break-inside: avoid; background: #FFFFFF;';
+      card.style.cssText = 'border: 1.5px solid #0F2942; border-radius: 14px; padding: 12px 12px 14px 12px; text-align: center; page-break-inside: avoid; break-inside: avoid; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; gap: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact;';
       card.innerHTML =
-        '<div style="font-size: 15px; font-weight: 700; color: #0F2942; margin-bottom: 4px;">' + escapeHtml(eq.nombre) + '</div>' +
-        '<div style="font-family: \'Red Hat Mono\', monospace; font-size: 12px; color: #49607C; margin-bottom: 12px;">Equipo #' + escapeHtml(eq.equipoId) + '</div>' +
-        '<div id="print-qr-box-' + idx + '" style="display: inline-block; padding: 8px; background: #FFFFFF;"></div>' +
-        '<div style="font-size: 11px; color: #49607C; margin-top: 10px;">Escanea para ver estado, PDF o reportar fallas</div>';
+        '<div style="width: 100%; background: #0F2942; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' +
+          '<div style="background: #FFFFFF; border-radius: 5px; padding: 2px 6px; display: flex; align-items: center; justify-content: center; shrink: 0;">' +
+            '<img src="../img/logo.png" alt="GCO" style="height: 20px; width: auto; display: block;">' +
+          '</div>' +
+          '<span style="color: #7CE86A; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">' + escapeHtml(buildingUpper) + '</span>' +
+        '</div>' +
+        '<div id="print-qr-box-' + idx + '" style="display: flex; justify-content: center; padding: 4px 0; background: #FFFFFF;"></div>' +
+        '<div style="width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px;">' +
+          '<div style="font-size: 13px; font-weight: 700; color: #0F2942; line-height: 1.25;">' + escapeHtml(eq.nombre) + '</div>' +
+          '<div style="font-size: 11px; color: #64748B;">' + escapeHtml(subText) + '</div>' +
+        '</div>' +
+        '<div style="background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 6px; padding: 4px 10px; font-family: \'Red Hat Mono\', monospace; font-size: 11px; font-weight: 700; color: #0F2942; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' + escapeHtml(codeText) + '</div>';
       grid.appendChild(card);
 
-      const qrCanvas = await createBrandedQrCanvas(qrUrl, 164);
+      const qrCanvas = await createBrandedQrCanvas(qrUrl, 168);
       const qrImg = document.createElement('img');
       qrImg.src = qrCanvas.toDataURL('image/png');
-      qrImg.width = 164;
-      qrImg.height = 164;
+      qrImg.width = 168;
+      qrImg.height = 168;
       qrImg.style.display = 'block';
       document.getElementById('print-qr-box-' + idx).appendChild(qrImg);
     }
