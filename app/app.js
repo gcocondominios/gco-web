@@ -14,32 +14,69 @@
   const QUEUE_KEY = 'gco_offline_queue_v1';
   const LAST_EDIF_KEY = 'gco_last_edificio_v1';
   const LEV_DRAFT_KEY = 'gco_levantamiento_draft_v1';
-  const LEV_DEFAULT_AREAS = [
-    'Sala de bombas',
-    'Ascensores',
-    'PEAS (Planta Elevadora Aguas Servidas)',
-    'Piscina',
-    'Quincho',
-    'Sala multiuso',
-    'Calderas',
-    'Conserjería',
-    'Portón vehicular',
-    'Portón peatonal',
-    'Generador',
-    'Escaleras',
-    'Extintores',
-    'Sello verde ascensores',
-    'Sello verde gas',
-    'Sello verde calderas',
-    'Jardines',
-    'Sala eléctrica',
-    'Sala de basura',
-    'Estacionamientos',
-    'Estanques de agua potable',
-    'Cámaras CCTV',
-    'Mangueras de incendio (Red húmeda)',
-    'Citofonía',
+  const LEV_IDB_NAME = 'gco_lev_backup_db';
+  const LEV_IDB_STORE = 'drafts';
+  const LEV_IDB_KEY = 'active_levantamiento';
+  const PREVIEW_ROLE_KEY = 'gco_admin_preview_role_v1';
+  const LEV_AREA_GROUPS = [
+    {
+      label: '1. Acceso y Conserjería',
+      areas: [
+        'Conserjería',
+        'Citofonía',
+        'Cámaras CCTV',
+        'Portón peatonal',
+        'Portón vehicular',
+        'Estacionamientos',
+      ],
+    },
+    {
+      label: '2. Ascensores y Seguridad Incendio',
+      areas: [
+        'Ascensores',
+        'Sello verde ascensores',
+        'Escaleras',
+        'Extintores',
+        'Mangueras de incendio (Red húmeda)',
+      ],
+    },
+    {
+      label: '3. Agua y Sanitario',
+      areas: [
+        'Sala de bombas',
+        'Estanques de agua potable',
+        'PEAS (Planta Elevadora Aguas Servidas)',
+      ],
+    },
+    {
+      label: '4. Térmica y Gas',
+      areas: [
+        'Calderas',
+        'Sello verde calderas',
+        'Sello verde gas',
+      ],
+    },
+    {
+      label: '5. Eléctrica y Residuos',
+      areas: [
+        'Sala eléctrica',
+        'Generador',
+        'Sala de basura',
+      ],
+    },
+    {
+      label: '6. Áreas Comunes y Recreación',
+      areas: [
+        'Sala multiuso',
+        'Quincho',
+        'Piscina',
+        'Jardines',
+      ],
+    },
   ];
+  const LEV_DEFAULT_AREAS = LEV_AREA_GROUPS.reduce(function (acc, g) {
+    return acc.concat(g.areas);
+  }, []);
 
   const state = {
     edificioId: '',
@@ -63,6 +100,9 @@
     rondaOrderTouched: false,
     rondaTotalAreas: 0,
     lastRondaPdf: null,
+    rondaModalOpen: false,
+    rondaCurrentForm: null,
+    rondaDraftRestored: false,
     levBuildingName: '',
     levAddress: '',
     levContact: '',
@@ -76,6 +116,15 @@
     levSavedToDrive: false,
     lastLevPdf: null,
     levTimerInterval: null,
+    levModalOpen: false,
+    levCurrentForm: null,
+    levDraftRestored: false,
+    ctrPhotos: [],
+    ctrOrder: null,
+    ctrOrderId: '',
+    ctrTokenKey: '',
+    previewRole: loadPreviewRole(),
+    prevAdminEdificioId: '',
   };
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -99,24 +148,40 @@
     if (navigator.onLine) {
       syncOfflineQueue();
     }
+    initLevAutoRecovery();
+    initRondaAutoRecovery();
   });
 
   function readUrlAndLoad() {
     const params = new URLSearchParams(window.location.search);
+    const paramOt = (params.get('ot') || '').trim();
+    const paramKey = (params.get('k') || '').trim();
+    if (paramOt && paramKey) {
+      loadContractorOrderView(paramOt, paramKey);
+      return;
+    }
     const paramEdificio = (params.get('edificio') || '').trim();
     state.equipoId = (params.get('equipo') || '').trim();
     const user = state.session && state.session.user ? state.session.user : null;
+    const effRol = getEffectiveRole();
 
-    if (user && user.rol === 'comite' && user.edificioId && user.edificioId.toUpperCase() !== 'ALL') {
-      state.edificioId = user.edificioId;
-    } else if (user && user.rol === 'tecnico' && user.edificioId && user.edificioId.toUpperCase() !== 'ALL') {
+    if (effRol === 'comite') {
+      const fixedEdif = (user && user.rol === 'comite' && user.edificioId && user.edificioId.toUpperCase() !== 'ALL')
+        ? user.edificioId
+        : '';
+      let fallbackEdif = '';
+      if (!fixedEdif && !paramEdificio) {
+        try { fallbackEdif = state.prevAdminEdificioId || localStorage.getItem(LAST_EDIF_KEY) || ''; } catch (e) {}
+      }
+      state.edificioId = fixedEdif || paramEdificio || fallbackEdif || 'DEMO';
+    } else if (effRol === 'tecnico' && user && user.edificioId && user.edificioId.toUpperCase() !== 'ALL') {
       state.edificioId = paramEdificio || user.edificioId;
       if (!state.equipoId) {
         showErrorState('Escanea el código QR del equipo asignado a tu especialidad para registrar tu mantención.');
         updateSessionUI();
         return;
       }
-    } else if (user && user.rol === 'operaciones') {
+    } else if (effRol === 'operaciones') {
       if (paramEdificio && paramEdificio.toUpperCase() !== 'DEMO') {
         state.edificioId = paramEdificio;
         try { localStorage.setItem(LAST_EDIF_KEY, paramEdificio); } catch (e) {}
@@ -211,13 +276,16 @@
   }
 
   function showView(name) {
-    const views = ['loading', 'error', 'ops-home', 'equipment', 'directory'];
+    const views = ['loading', 'error', 'ops-home', 'contractor', 'equipment', 'directory'];
     views.forEach(function (v) {
       const el = document.getElementById('view-' + v);
       if (!el) return;
       el.classList.toggle('hidden', v !== name);
       el.classList.toggle('flex', v === name);
     });
+    if (name !== 'equipment' && name !== 'directory') {
+      renderActiveOutagesBanner([]);
+    }
 
     const btnReport = document.getElementById('btn-open-report');
     const btnBack = document.getElementById('btn-back-directory');
@@ -227,7 +295,7 @@
     }
     if (btnBack) {
       const isDemoPublic = String(state.edificioId || '').toUpperCase() === 'DEMO';
-      const canSeeDir = isDemoPublic || Boolean(state.session && state.session.user && ['operaciones', 'admin', 'comite'].indexOf(state.session.user.rol) !== -1);
+      const canSeeDir = isDemoPublic || ['operaciones', 'admin', 'comite'].indexOf(getEffectiveRole()) !== -1;
       const showBack = name === 'equipment' && canSeeDir;
       btnBack.classList.toggle('hidden', !showBack);
       btnBack.classList.toggle('inline-flex', showBack);
@@ -420,6 +488,7 @@
     renderActiveTickets(data.ticketsActivos || []);
     renderResolvedTickets(data.ticketsResueltos || []);
     renderEquipmentOrders(data.ordenesPendientes || []);
+    renderActiveOutagesBanner(data.cortesActivos || []);
 
     updateSessionUI();
     showView('equipment');
@@ -431,8 +500,8 @@
     const num = document.getElementById('orders-count-num');
     if (!sec || !list) return;
 
-    const user = state.session ? state.session.user : null;
-    const canSee = Boolean(user && (user.rol === 'operaciones' || user.rol === 'admin' || (user.rol === 'tecnico' && canTechEditCurrentEquipment())));
+    const effRol = getEffectiveRole();
+    const canSee = Boolean(effRol && (effRol === 'operaciones' || effRol === 'admin' || (effRol === 'tecnico' && canTechEditCurrentEquipment())));
     if (!canSee || !orders || orders.length === 0) {
       sec.classList.add('hidden');
       sec.classList.remove('flex');
@@ -563,10 +632,10 @@
             pdfLinkHtml +
             '<div class="flex flex-wrap items-center gap-gutter-md mt-gutter-sm">' +
               '<button type="button" data-receipt-idx="' + idx + '" class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-secondary hover:text-primary"><span class="material-symbols-outlined text-[15px]">qr_code_2</span>Comprobante PDF con QR</button>' +
-              (pdfLinks.length > 0 && state.session && ['admin', 'comite'].indexOf(state.session.user.rol) !== -1
+              (pdfLinks.length > 0 && ['admin', 'comite'].indexOf(getEffectiveRole()) !== -1
                 ? '<button type="button" data-ai-maint="' + idx + '" class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-primary hover:underline"><span class="material-symbols-outlined text-[15px]">auto_awesome</span>Analizar con IA</button>'
                 : '') +
-              (state.session && state.session.user && state.session.user.rol === 'admin' && m.id
+              (getEffectiveRole() === 'admin' && m.id
                 ? '<button type="button" data-edit-maint="' + idx + '" class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-primary hover:underline"><span class="material-symbols-outlined text-[15px]">edit</span>Editar</button>'
                 : '') +
             '</div>' +
@@ -672,11 +741,8 @@
     const pendingEl = document.getElementById('dir-count-pending');
     if (pendingEl) pendingEl.textContent = String(data.resumen.porProgramar || 0);
 
-    const isOpsOrAdmin = Boolean(
-      state.session &&
-      state.session.user &&
-      (state.session.user.rol === 'operaciones' || state.session.user.rol === 'admin')
-    );
+    const effRolDir = getEffectiveRole();
+    const isOpsOrAdmin = effRolDir === 'operaciones' || effRolDir === 'admin';
     const todayRonda = isOpsOrAdmin ? getTodayRondaStatusMap(data.edificio.id) : null;
 
     const list = document.getElementById('directory-list');
@@ -756,6 +822,7 @@
     applyDirectoryFilters();
 
     renderDirectoryNotices(data.avisos || []);
+    renderActiveOutagesBanner(data.cortesActivos || []);
     renderDirectoryCalendar(data);
     renderDirectoryDocuments(data);
     renderCommunityProfileView(data);
@@ -860,7 +927,7 @@
 
     function renderGroup(title, icon, badgeCls, items, allowQuickOrder) {
       if (items.length === 0) return '';
-      const isAdmin = Boolean(state.session && state.session.user && state.session.user.rol === 'admin');
+      const isAdmin = getEffectiveRole() === 'admin';
       const cards = items.map(function (eq) {
         const sem = eq.semaforo || {};
         const diasTxt = sem.diasRestantes === null || sem.diasRestantes === undefined
@@ -935,8 +1002,8 @@
     const panel = document.getElementById('dir-panel-documentos');
     if (!panel) return;
     const docs = data.documentos || [];
-    const canAi = Boolean(state.session && state.session.user && ['admin', 'comite'].indexOf(state.session.user.rol) !== -1);
-    const canEdit = Boolean(state.session && state.session.user && state.session.user.rol === 'admin');
+    const canAi = ['admin', 'comite'].indexOf(getEffectiveRole()) !== -1;
+    const canEdit = getEffectiveRole() === 'admin';
 
     const headerBar =
       '<div class="flex items-center justify-between gap-gutter-sm px-gutter-xs">' +
@@ -1023,7 +1090,7 @@
       );
     };
 
-    const canEdit = Boolean(state.session && state.session.user && state.session.user.rol === 'admin');
+    const canEdit = getEffectiveRole() === 'admin';
     const editBtn = canEdit
       ? '<button type="button" id="btn-edit-community-shortcut" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md bg-primary-container text-on-primary-container font-label text-label-sm hover:bg-outline transition-colors duration-state-change"><span class="material-symbols-outlined text-[16px]">edit</span>Editar ficha</button>'
       : '';
@@ -1081,8 +1148,121 @@
     }
   }
 
+  function loadPreviewRole() {
+    try {
+      const r = sessionStorage.getItem(PREVIEW_ROLE_KEY) || '';
+      return (r === 'operaciones' || r === 'comite') ? r : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isRealAdmin() {
+    return Boolean(state.session && state.session.user && state.session.user.rol === 'admin');
+  }
+
+  function getEffectiveRole() {
+    const user = state.session && state.session.user ? state.session.user : null;
+    if (!user) return '';
+    if (user.rol === 'admin' && (state.previewRole === 'operaciones' || state.previewRole === 'comite')) {
+      return state.previewRole;
+    }
+    return user.rol || '';
+  }
+
+  async function setAdminPreviewRole(targetRole) {
+    if (!isRealAdmin()) return;
+    const clean = (targetRole === 'operaciones' || targetRole === 'comite') ? targetRole : '';
+    const wasEmpty = !state.previewRole;
+    if (wasEmpty && clean && state.edificioId && state.edificioId.toUpperCase() !== 'DEMO') {
+      state.prevAdminEdificioId = state.edificioId;
+    }
+
+    state.previewRole = clean;
+    try {
+      if (clean) sessionStorage.setItem(PREVIEW_ROLE_KEY, clean);
+      else sessionStorage.removeItem(PREVIEW_ROLE_KEY);
+    } catch (e) {}
+
+    ['modal-admin', 'modal-committee', 'modal-ronda', 'modal-levantamiento', 'modal-maintenance', 'modal-edit-equipment', 'modal-edit-maint'].forEach(closeModal);
+
+    if (clean === 'operaciones') {
+      state.edificioId = '';
+      state.equipoId = '';
+      const url = new URL(window.location.href);
+      url.searchParams.delete('edificio');
+      url.searchParams.delete('equipo');
+      window.history.pushState({}, '', url.toString());
+      updateSessionUI();
+      loadOpsHomeView();
+      showToast('Vista previa: viendo como Operador');
+      return;
+    }
+
+    if (clean === 'comite') {
+      let targetEdif = (state.edificioId && state.edificioId.toUpperCase() !== 'DEMO')
+        ? state.edificioId
+        : (state.prevAdminEdificioId || '');
+      if (!targetEdif) {
+        try { targetEdif = localStorage.getItem(LAST_EDIF_KEY) || ''; } catch (e) {}
+      }
+      if (!targetEdif && state.knownEdificios) {
+        const keys = Object.keys(state.knownEdificios);
+        if (keys.length > 0) targetEdif = keys[0];
+      }
+      if (!targetEdif && state.session && state.session.token) {
+        try {
+          const u = new URL(API_URL);
+          u.searchParams.set('action', 'adminData');
+          u.searchParams.set('token', state.session.token);
+          u.searchParams.set('edificio', '');
+          const r = await fetch(u.toString(), { method: 'GET' });
+          const j = await r.json();
+          if (j && Array.isArray(j.edificios) && j.edificios.length > 0) {
+            targetEdif = j.edificios[0].id;
+          }
+        } catch (e) {}
+      }
+      if (targetEdif) {
+        state.edificioId = targetEdif;
+        state.equipoId = '';
+        const url = new URL(window.location.href);
+        url.searchParams.set('edificio', targetEdif);
+        url.searchParams.delete('equipo');
+        window.history.pushState({}, '', url.toString());
+      }
+      updateSessionUI();
+      loadData();
+      showToast('Vista previa: viendo como Comité');
+      return;
+    }
+
+    if (!state.edificioId || state.edificioId.toUpperCase() === 'DEMO') {
+      let restoreEdif = state.prevAdminEdificioId || '';
+      if (!restoreEdif) {
+        try { restoreEdif = localStorage.getItem(LAST_EDIF_KEY) || ''; } catch (e) {}
+      }
+      if (restoreEdif) {
+        state.edificioId = restoreEdif;
+        state.equipoId = '';
+        const url = new URL(window.location.href);
+        url.searchParams.set('edificio', restoreEdif);
+        url.searchParams.delete('equipo');
+        window.history.pushState({}, '', url.toString());
+      }
+    }
+    updateSessionUI();
+    readUrlAndLoad();
+    showToast('Volviste a vista de Administrador');
+  }
+
   function saveSession(sessionObj) {
     state.session = sessionObj;
+    if (!sessionObj || !sessionObj.user || sessionObj.user.rol !== 'admin') {
+      state.previewRole = '';
+      state.prevAdminEdificioId = '';
+      try { sessionStorage.removeItem(PREVIEW_ROLE_KEY); } catch (e) {}
+    }
     if (sessionObj) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(sessionObj));
     } else {
@@ -1095,9 +1275,10 @@
   function canTechEditCurrentEquipment() {
     const user = state.session && state.session.user ? state.session.user : null;
     if (!user) return false;
-    if (user.rol === 'admin') return true;
-    if (user.rol === 'operaciones') return String(state.edificioId || '').toUpperCase() !== 'DEMO';
-    if (user.rol !== 'tecnico') return false;
+    const effRol = getEffectiveRole();
+    if (effRol === 'admin') return true;
+    if (effRol === 'operaciones') return String(state.edificioId || '').toUpperCase() !== 'DEMO';
+    if (effRol !== 'tecnico') return false;
     if (!state.data || state.data.mode !== 'equipo' || !state.data.equipo) return false;
     if (String(state.edificioId || '').toLowerCase() !== String(user.edificioId || '').toLowerCase()) return false;
 
@@ -1124,12 +1305,33 @@
     const btnCommittee = document.getElementById('btn-open-committee');
     const btnAuth = document.getElementById('btn-open-auth');
     const btnLogout = document.getElementById('btn-logout');
+    const previewBanner = document.getElementById('role-preview-banner');
+    const previewBannerTxt = document.getElementById('role-preview-banner-text');
+    const roleSwitcher = document.getElementById('admin-role-switcher');
+    const levResumeBanner = document.getElementById('lev-resume-banner');
 
     const btnEditEqHero = document.getElementById('btn-edit-current-eq');
 
     if (!user) {
       roleBar.classList.add('hidden');
       roleBar.classList.remove('flex');
+      if (previewBanner) {
+        previewBanner.classList.add('hidden');
+        previewBanner.classList.remove('flex');
+      }
+      if (roleSwitcher) {
+        roleSwitcher.classList.add('hidden');
+        roleSwitcher.classList.remove('flex');
+      }
+      if (levResumeBanner) {
+        levResumeBanner.classList.add('hidden');
+        levResumeBanner.classList.remove('flex');
+      }
+      const rondaResumeBanner = document.getElementById('ronda-resume-banner');
+      if (rondaResumeBanner) {
+        rondaResumeBanner.classList.add('hidden');
+        rondaResumeBanner.classList.remove('flex');
+      }
       btnMaint.classList.add('hidden');
       btnMaint.classList.remove('inline-flex');
       const btnRondaOut = document.getElementById('btn-open-ronda');
@@ -1159,23 +1361,53 @@
 
     btnAuth.classList.add('hidden');
     btnLogout.classList.remove('hidden');
-    roleText.textContent = user.nombre + ' (' + user.rol.toUpperCase() + ')';
 
-    const isAdminOnly = user.rol === 'admin';
+    const realAdmin = isRealAdmin();
+    const effRol = getEffectiveRole();
+    const isPreviewActive = realAdmin && (state.previewRole === 'operaciones' || state.previewRole === 'comite');
+
+    roleText.textContent = isPreviewActive
+      ? (user.nombre + ' (VISTA PREVIA: ' + (effRol === 'operaciones' ? 'OPERADOR' : 'COMITÉ') + ')')
+      : (user.nombre + ' (' + effRol.toUpperCase() + ')');
+
+    if (roleSwitcher) {
+      roleSwitcher.classList.toggle('hidden', !realAdmin);
+      roleSwitcher.classList.toggle('flex', realAdmin);
+    }
+    if (previewBanner) {
+      previewBanner.classList.toggle('hidden', !isPreviewActive);
+      previewBanner.classList.toggle('flex', isPreviewActive);
+    }
+    if (previewBannerTxt && isPreviewActive) {
+      previewBannerTxt.textContent = effRol === 'operaciones'
+        ? 'Vista previa activa: viendo la app como OPERADOR'
+        : 'Vista previa activa: viendo la app como MIEMBRO DE COMITÉ';
+    }
+    if (realAdmin) {
+      document.querySelectorAll('.preview-role-chip').forEach(function (chip) {
+        const cRole = chip.getAttribute('data-preview-role') || '';
+        const act = cRole === (state.previewRole || '');
+        chip.className = act
+          ? 'preview-role-chip px-2 py-0.5 rounded-full bg-primary text-on-primary border border-primary font-label text-[11px]'
+          : 'preview-role-chip px-2 py-0.5 rounded-full bg-surface-card text-on-surface-variant border border-outline font-label text-[11px] hover:bg-surface-subtle';
+      });
+    }
+
+    const isAdminOnly = effRol === 'admin';
     if (btnEditEqHero) {
       btnEditEqHero.classList.toggle('hidden', !isAdminOnly);
       btnEditEqHero.classList.toggle('inline-flex', isAdminOnly);
     }
 
     const canMaint = Boolean(
-      user.rol === 'admin' ||
-      user.rol === 'operaciones' ||
-      (user.rol === 'tecnico' && canTechEditCurrentEquipment())
+      effRol === 'admin' ||
+      effRol === 'operaciones' ||
+      (effRol === 'tecnico' && canTechEditCurrentEquipment())
     );
-    const canRonda = Boolean(user.rol === 'admin' || user.rol === 'operaciones');
-    const isAdminPanel = Boolean(user.rol === 'admin' || user.rol === 'operaciones');
-    const isOpsOnly = user.rol === 'operaciones';
-    const isCommittee = user.rol === 'comite' || user.rol === 'admin';
+    const canRonda = Boolean(effRol === 'admin' || effRol === 'operaciones');
+    const isAdminPanel = Boolean(effRol === 'admin' || effRol === 'operaciones');
+    const isOpsOnly = effRol === 'operaciones';
+    const isCommittee = effRol === 'comite' || effRol === 'admin';
 
     if (canMaint || canRonda || isAdminPanel || isCommittee) {
       roleBar.classList.remove('hidden');
@@ -1255,6 +1487,12 @@
     if (unitInput && !unitInput.value && user.deptoOEmpresa) {
       unitInput.value = user.deptoOEmpresa;
     }
+    if (typeof updateLevResumeBanner === 'function') {
+      updateLevResumeBanner();
+    }
+    if (typeof updateRondaResumeBanner === 'function') {
+      updateRondaResumeBanner();
+    }
   }
 
   function applyDirectoryFilters() {
@@ -1277,14 +1515,27 @@
     document.getElementById('btn-retry-load').addEventListener('click', loadData);
     bindRondaEvents();
     bindLevantamientoEvents();
+    bindContractorEvents();
     bindAdminEditModals();
+
+    document.querySelectorAll('.preview-role-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        setAdminPreviewRole(chip.getAttribute('data-preview-role') || '');
+      });
+    });
+    const btnExitPreview = document.getElementById('btn-exit-preview');
+    if (btnExitPreview) {
+      btnExitPreview.addEventListener('click', function () {
+        setAdminPreviewRole('');
+      });
+    }
 
     const headerPill = document.getElementById('header-building-pill');
     if (headerPill) {
       headerPill.addEventListener('click', function () {
-        const user = state.session && state.session.user ? state.session.user : null;
-        if (!user) return;
-        if (user.rol === 'operaciones') {
+        const effRol = getEffectiveRole();
+        if (!effRol) return;
+        if (effRol === 'operaciones') {
           state.edificioId = '';
           state.equipoId = '';
           const url = new URL(window.location.href);
@@ -1292,7 +1543,7 @@
           url.searchParams.delete('equipo');
           window.history.pushState({}, '', url.toString());
           loadOpsHomeView();
-        } else if (user.rol === 'admin') {
+        } else if (effRol === 'admin') {
           openModal('modal-admin');
           loadAdminPanelData();
         }
@@ -1309,7 +1560,7 @@
       });
     });
 
-    ['modal-report', 'modal-auth', 'modal-maintenance', 'modal-admin', 'modal-qr', 'modal-committee', 'modal-ai', 'modal-edit-equipment', 'modal-edit-maint', 'modal-levantamiento'].forEach(function (id) {
+    ['modal-report', 'modal-auth', 'modal-maintenance', 'modal-admin', 'modal-qr', 'modal-committee', 'modal-ai', 'modal-edit-equipment', 'modal-edit-maint'].forEach(function (id) {
       const m = document.getElementById(id);
       if (!m) return;
       m.addEventListener('click', function (e) {
@@ -1340,14 +1591,28 @@
       });
     });
 
-    document.getElementById('btn-open-report').addEventListener('click', function () {
+    function openReportWithOutageCheck() {
       openModal('modal-report');
-    });
+      const dupHint = document.getElementById('report-duplicate-hint');
+      const dupText = document.getElementById('report-duplicate-text');
+      if (!dupHint || !dupText || !state.data) return;
+      const cortes = Array.isArray(state.data.cortesActivos) ? state.data.cortesActivos : [];
+      const eqCur = String(state.equipoId || '').toLowerCase();
+      const matchingOutage = cortes.find(function (c) {
+        const ceq = String(c.equipoId || '').toLowerCase();
+        return !ceq || ceq === 'general' || (eqCur && ceq === eqCur);
+      });
+      if (matchingOutage) {
+        dupHint.classList.remove('hidden');
+        dupHint.classList.add('flex');
+        dupText.textContent = 'Contingencia en curso (' + matchingOutage.tipo + '): ' + matchingOutage.detalle + (matchingOutage.horaEstimada ? ' · Est: ' + matchingOutage.horaEstimada : '') + '. Si es lo mismo, no necesitas duplicar ticket.';
+      }
+    }
+
+    document.getElementById('btn-open-report').addEventListener('click', openReportWithOutageCheck);
     const btnHeroReport = document.getElementById('btn-hero-report');
     if (btnHeroReport) {
-      btnHeroReport.addEventListener('click', function () {
-        openModal('modal-report');
-      });
+      btnHeroReport.addEventListener('click', openReportWithOutageCheck);
     }
 
     document.querySelectorAll('.cat-chip').forEach(function (chip) {
@@ -1833,7 +2098,7 @@
       window.history.pushState({}, '', url.toString());
       if (nuevoEdif) {
         loadData();
-      } else if (state.session && state.session.user && state.session.user.rol === 'operaciones') {
+      } else if (getEffectiveRole() === 'operaciones') {
         loadOpsHomeView();
       }
       loadAdminPanelData();
@@ -1848,7 +2113,7 @@
     document.querySelectorAll('.admin-panel-tab').forEach(function (tab) {
       tab.addEventListener('click', function () {
         const target = tab.getAttribute('data-admin-tab');
-        const isOps = Boolean(state.session && state.session.user && state.session.user.rol === 'operaciones');
+        const isOps = getEffectiveRole() === 'operaciones';
         const opsAllowed = ['tickets', 'ordenes', 'equipos', 'bodega'];
         if (isOps && opsAllowed.indexOf(target) === -1) return;
 
@@ -2005,7 +2270,7 @@
     }
 
     renderAdminControlCenter(json.controlCenter || null);
-    renderAdminTickets(json.tickets || []);
+    renderAdminTickets(json.tickets || [], json.cortes || [], json.equipos || []);
     renderAdminOrdenes(json.ordenes || [], json.equipos || []);
     renderAdminCotizaciones(json.cotizaciones || [], json.equipos || []);
     renderAdminEquipos(json.equipos || []);
@@ -2098,7 +2363,7 @@
           );
         }).join('');
 
-    const isAdmin = Boolean(state.session && state.session.user && state.session.user.rol === 'admin');
+    const isAdmin = getEffectiveRole() === 'admin';
     const panelGcoBtn = isAdmin
       ? '<a href="https://gcoadmin.cl/panel-gco/" target="_blank" rel="noopener noreferrer" class="w-full min-h-[42px] inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-secondary text-on-secondary font-label text-label-md hover:bg-primary transition-colors duration-state-change">' +
           '<span class="material-symbols-outlined text-[18px]" aria-hidden="true">account_balance</span>' +
@@ -2450,18 +2715,69 @@
     });
   }
 
-  function renderAdminTickets(tickets) {
+  function renderAdminTickets(tickets, cortes, equipos) {
     const container = document.getElementById('admin-tab-tickets');
+    const eqOpts = (equipos || []).map(function (eq) {
+      return '<option value="' + escapeHtml(eq.equipoId) + '">' + escapeHtml(eq.nombre) + ' (#' + escapeHtml(eq.equipoId) + ')</option>';
+    }).join('');
+    const activeCortes = (cortes || []).filter(function (c) {
+      return String(c.estado || '').toLowerCase() === 'activo';
+    });
+
+    const activeCortesHtml = activeCortes.length > 0
+      ? '<div class="flex flex-col gap-gutter-xs">' + activeCortes.map(function (c) {
+          const waTxt = encodeURIComponent('Aviso GCO · ' + c.tipo + ' (' + c.sectorAfectado + '): ' + c.detalle + (c.horaEstimada ? ' · Estimado: ' + c.horaEstimada : ''));
+          return (
+            '<div class="bg-warning-container/60 border border-warning/30 rounded-md p-gutter-sm flex items-start justify-between gap-gutter-xs">' +
+              '<div class="flex flex-col gap-0.5 min-w-0">' +
+                '<span class="font-label text-[11px] text-on-warning-container">' + escapeHtml(c.tipo) + ' · ' + escapeHtml(c.sectorAfectado) + (c.horaEstimada ? ' · Est. ' + escapeHtml(c.horaEstimada) : '') + '</span>' +
+                '<span class="font-body text-body-sm text-on-surface">' + escapeHtml(c.detalle) + '</span>' +
+              '</div>' +
+              '<div class="flex items-center gap-1 shrink-0">' +
+                '<a href="https://wa.me/?text=' + waTxt + '" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-sm bg-surface-card border border-outline text-primary font-label text-[11px]">WhatsApp</a>' +
+                '<button type="button" data-resolve-outage="' + escapeHtml(c.id) + '" class="px-2 py-1 rounded-sm bg-success-container text-on-success-container font-label text-[11px]">Resolver</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('') + '</div>'
+      : '';
+
+    const outageBoxHtml =
+      '<details class="bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-sm">' +
+        '<summary class="cursor-pointer font-title text-title-sm text-on-surface flex items-center justify-between gap-gutter-xs">' +
+          '<span>Registrar Corte / Contingencia en Vivo (' + activeCortes.length + ' activo/s)</span>' +
+          '<span class="material-symbols-outlined text-[18px] text-warning" aria-hidden="true">campaign</span>' +
+        '</summary>' +
+        '<form id="admin-add-outage-form" class="flex flex-col gap-gutter-xs mt-gutter-sm">' +
+          '<div class="grid grid-cols-2 gap-gutter-xs">' +
+            '<select id="outage-tipo" class="rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs">' +
+              '<option value="Ascensor detenido">Ascensor detenido</option>' +
+              '<option value="Corte de agua">Corte de agua</option>' +
+              '<option value="Corte eléctrico">Corte eléctrico</option>' +
+              '<option value="Portón / Acceso">Portón / Acceso</option>' +
+              '<option value="Contingencia general">Contingencia general</option>' +
+            '</select>' +
+            '<select id="outage-equipo" class="rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs">' +
+              '<option value="GENERAL">Todo el edificio</option>' + eqOpts +
+            '</select>' +
+          '</div>' +
+          '<div class="grid grid-cols-2 gap-gutter-xs">' +
+            '<input id="outage-sector" type="text" placeholder="Sector (ej. Torre A / Pisos 1-10)" class="rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs">' +
+            '<input id="outage-eta" type="text" placeholder="Hora est. reposición (ej. 18:30)" class="rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs">' +
+          '</div>' +
+          '<input id="outage-detalle" type="text" required placeholder="Detalle breve para vecinos (evita tickets duplicados)..." class="rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs">' +
+          '<button type="submit" id="btn-add-outage" class="min-h-[38px] rounded-md bg-warning-container text-on-warning-container border border-warning/30 font-label text-label-sm">Publicar contingencia en vivo</button>' +
+        '</form>' +
+        activeCortesHtml +
+      '</details>';
+
     const pendientes = tickets.filter(function (t) {
       return t.estado.toLowerCase() !== 'resuelto';
     });
 
-    if (pendientes.length === 0) {
-      container.innerHTML = '<p class="font-body text-body-sm text-on-surface-variant">No hay tickets pendientes en este edificio.</p>';
-      return;
-    }
-
-    container.innerHTML = pendientes.map(function (t) {
+    const ticketsHtml = pendientes.length === 0
+      ? '<p class="font-body text-body-sm text-on-surface-variant">No hay tickets pendientes en este edificio.</p>'
+      : pendientes.map(function (t) {
       const fotosAntes = splitLinks(t.fotoAntesUrl);
       const fotosHtml = fotosAntes.length > 0
         ? '<div class="flex flex-wrap gap-gutter-sm">' + fotosAntes.map(function (u, idx) {
@@ -2507,6 +2823,55 @@
         '</article>'
       );
     }).join('');
+
+    container.innerHTML = outageBoxHtml + ticketsHtml;
+
+    const outageForm = document.getElementById('admin-add-outage-form');
+    if (outageForm) {
+      outageForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (!requireSelectedAdminBuilding()) return;
+        const btn = document.getElementById('btn-add-outage');
+        setLoadingBtn(btn, true, 'Publicando...');
+        const res = await postApi({
+          action: 'createOutage',
+          token: state.session.token,
+          edificioId: state.edificioId,
+          equipoId: document.getElementById('outage-equipo').value,
+          tipo: document.getElementById('outage-tipo').value,
+          sectorAfectado: document.getElementById('outage-sector').value.trim() || 'Edificio completo',
+          horaEstimada: document.getElementById('outage-eta').value.trim(),
+          detalle: document.getElementById('outage-detalle').value.trim(),
+        });
+        setLoadingBtn(btn, false, 'Publicar contingencia en vivo');
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo publicar la contingencia', true);
+          return;
+        }
+        showToast(res.message);
+        loadAdminPanelData();
+        loadData();
+      });
+    }
+
+    container.querySelectorAll('[data-resolve-outage]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        btn.disabled = true;
+        const res = await postApi({
+          action: 'resolveOutage',
+          token: state.session.token,
+          outageId: btn.getAttribute('data-resolve-outage'),
+        });
+        btn.disabled = false;
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo resolver', true);
+          return;
+        }
+        showToast(res.message);
+        loadAdminPanelData();
+        loadData();
+      });
+    });
 
     container.querySelectorAll('article[data-ticket-id]').forEach(function (card) {
       const fotosDespues = [];
@@ -2674,7 +3039,7 @@
             '<button type="button" data-go-eq="' + escapeHtml(eq.equipoId) + '" class="min-h-[40px] rounded-md bg-surface-card border border-outline text-on-surface font-label text-label-sm">Abrir ficha</button>' +
             '<button type="button" data-copy-qr="' + escapeHtml(qrUrl) + '" class="min-h-[40px] rounded-md bg-surface-card border border-outline text-on-surface font-label text-label-sm">Copiar link</button>' +
             '<a href="' + escapeHtml(waUrl) + '" target="_blank" rel="noopener noreferrer" class="min-h-[40px] rounded-md bg-success-container text-on-success-container font-label text-label-sm inline-flex items-center justify-center">WhatsApp</a>' +
-            (state.session && state.session.user && state.session.user.rol === 'admin'
+            (getEffectiveRole() === 'admin'
               ? '<button type="button" data-edit-eq="' + idx + '" class="col-span-2 min-h-[38px] rounded-md bg-primary-container text-on-primary-container border border-primary/20 font-label text-label-sm inline-flex items-center justify-center gap-gutter-xs"><span class="material-symbols-outlined text-[16px]">edit</span>Editar datos del equipo</button>'
               : '') +
           '</div>' +
@@ -3316,6 +3681,53 @@
       };
     }
 
+    const capexEl = document.getElementById('committee-capex-list');
+    if (capexEl) {
+      const capex = Array.isArray(data.capexProyeccion) ? data.capexProyeccion : [];
+      if (capex.length === 0) {
+        capexEl.innerHTML = '<p class="font-body text-body-sm text-on-surface-variant bg-surface-subtle rounded-lg border border-outline p-gutter-md">Sin alertas de reemplazo CapEx (completa Año instalación y Vida útil en Editar Equipo para activar la proyección).</p>';
+      } else {
+        capexEl.innerHTML = capex.map(function (cx) {
+          const badgeCls = cx.score >= 4
+            ? 'bg-error-container text-on-error-container'
+            : 'bg-warning-container text-on-warning-container';
+          const costTxt = cx.costoEstimadoClp > 0 ? ' · Est. $' + Number(cx.costoEstimadoClp).toLocaleString('es-CL') : '';
+          return (
+            '<article class="w-full bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-xs">' +
+              '<div class="flex items-center justify-between gap-gutter-sm flex-wrap">' +
+                '<span class="font-title text-title-sm text-on-surface">' + escapeHtml(cx.nombre) + '</span>' +
+                '<span class="px-gutter-sm py-0.5 rounded-full ' + badgeCls + ' font-label text-[11px]">' + escapeHtml(cx.riesgo) + '</span>' +
+              '</div>' +
+              '<span class="font-mono text-[11px] text-on-surface-variant">#' + escapeHtml(cx.equipoId) + ' · ' + escapeHtml(cx.edadTexto) + (cx.condicion ? ' · Cond. ' + cx.condicion + '/5' : '') + ' · ' + cx.fallas12m + ' falla(s) 12m' + escapeHtml(costTxt) + '</span>' +
+              '<p class="font-body text-body-sm text-on-surface-variant">' + escapeHtml(cx.recomendacion) + '</p>' +
+            '</article>'
+          );
+        }).join('');
+      }
+    }
+
+    const btnSendMonthly = document.getElementById('btn-committee-send-monthly');
+    if (btnSendMonthly) {
+      const isAdminMonthly = getEffectiveRole() === 'admin';
+      btnSendMonthly.classList.toggle('hidden', !isAdminMonthly);
+      btnSendMonthly.classList.toggle('inline-flex', isAdminMonthly);
+      btnSendMonthly.onclick = async function () {
+        if (!window.confirm('¿Enviar el Resumen Mensual ejecutivo por correo al Comité de ' + data.edificio.nombre + '?')) return;
+        setLoadingBtn(btnSendMonthly, true, 'Enviando correo...');
+        const res = await postApi({
+          action: 'sendMonthlyCommitteeSummary',
+          token: state.session.token,
+          edificioId: data.edificio.id,
+        });
+        setLoadingBtn(btnSendMonthly, false, 'Enviar Resumen Mensual por Correo al Comité');
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo enviar el correo', true);
+          return;
+        }
+        showToast(res.message || 'Resumen mensual enviado');
+      };
+    }
+
     renderCommitteeAgreements(data);
   }
 
@@ -3411,7 +3823,7 @@
             '<button type="button" data-ai-quote-url="' + escapeHtml(c.linkPdf) + '" data-ai-quote-title="' + escapeHtml(c.proveedor + ' ($' + Number(c.montoClp || 0).toLocaleString('es-CL') + ')') + '" class="btn-ai-quote inline-flex items-center gap-0.5 font-label text-label-sm text-primary hover:underline"><span class="material-symbols-outlined text-[14px]">auto_awesome</span>IA</button>' +
           '</div>'
         : '';
-      const isAdmin = Boolean(state.session && state.session.user && state.session.user.rol === 'admin');
+      const isAdmin = getEffectiveRole() === 'admin';
       let actionHtml = '';
       if (allowAction && estLow === 'pendiente') {
         actionHtml =
@@ -3678,13 +4090,19 @@
     const listHtml = pendientes.length === 0
       ? '<p class="font-body text-body-sm text-on-surface-variant">No hay órdenes de trabajo pendientes.</p>'
       : pendientes.map(function (o) {
+          const ciTxt = o.checkInHora ? (' · Llegada ' + escapeHtml(o.checkInHora)) : '';
           return (
-            '<article class="w-full bg-surface-subtle rounded-lg border border-outline p-gutter-md flex items-center justify-between gap-gutter-sm">' +
-              '<div class="flex flex-col gap-gutter-xs min-w-0">' +
-                '<span class="font-mono text-mono-sm text-on-surface-variant">' + escapeHtml(o.id) + ' · #' + escapeHtml(o.equipoId) + ' · ' + escapeHtml(o.prioridad) + '</span>' +
-                '<span class="font-title text-title-sm text-on-surface">' + escapeHtml(o.titulo) + '</span>' +
+            '<article class="w-full bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-xs">' +
+              '<div class="flex items-center justify-between gap-gutter-sm">' +
+                '<div class="flex flex-col gap-gutter-xs min-w-0">' +
+                  '<span class="font-mono text-mono-sm text-on-surface-variant">' + escapeHtml(o.id) + ' · #' + escapeHtml(o.equipoId) + ' · ' + escapeHtml(o.prioridad) + ciTxt + '</span>' +
+                  '<span class="font-title text-title-sm text-on-surface">' + escapeHtml(o.titulo) + '</span>' +
+                '</div>' +
+                '<div class="flex items-center gap-gutter-xs shrink-0">' +
+                  '<button type="button" data-contractor-link="' + escapeHtml(o.id) + '" class="px-gutter-sm py-gutter-xs rounded-md bg-primary-container text-on-primary-container font-label text-[11px] inline-flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">link</span>Contratista</button>' +
+                  '<button type="button" data-admin-complete-order="' + escapeHtml(o.id) + '" class="px-gutter-sm py-gutter-xs rounded-md bg-success-container text-on-success-container font-label text-label-sm">Listo</button>' +
+                '</div>' +
               '</div>' +
-              '<button type="button" data-admin-complete-order="' + escapeHtml(o.id) + '" class="px-gutter-sm py-gutter-xs rounded-md bg-success-container text-on-success-container font-label text-label-sm shrink-0">Listo</button>' +
             '</article>'
           );
         }).join('');
@@ -3717,6 +4135,32 @@
         loadData();
       });
     }
+
+    container.querySelectorAll('[data-contractor-link]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        const res = await postApi({
+          action: 'createContractorLink',
+          token: state.session.token,
+          orderId: btn.getAttribute('data-contractor-link'),
+        });
+        btn.disabled = false;
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo generar link', true);
+          return;
+        }
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(res.whatsappText || res.link);
+          }
+        } catch (e) {}
+        showToast('Link copiado. Abriendo WhatsApp...');
+        if (res.whatsappText) {
+          window.open('https://wa.me/?text=' + encodeURIComponent(res.whatsappText), '_blank', 'noopener,noreferrer');
+        }
+      });
+    });
 
     container.querySelectorAll('[data-admin-complete-order]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
@@ -4313,7 +4757,38 @@
     }
   }
 
-  function compressImage(file, maxWidth, quality) {
+  function getPhotoStampText(customBuilding) {
+    const now = new Date();
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const yyyy = now.getFullYear();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const ts = dd + '/' + mm + '/' + yyyy + ' ' + hh + ':' + min;
+    const bName = String(customBuilding || (state.levModalOpen && state.levBuildingName) || (state.data && state.data.edificio && state.data.edificio.nombre) || state.edificioId || 'GCO').trim();
+    const uName = (state.session && state.session.user && state.session.user.nombre)
+      ? state.session.user.nombre.split(' ')[0]
+      : (state.ctrOrder && state.ctrOrder.tecnicoExterno ? state.ctrOrder.tecnicoExterno : '');
+    return ts + (bName ? ' · ' + bName.slice(0, 26) : '') + (uName ? ' · ' + uName.slice(0, 14) : '');
+  }
+
+  function applyCanvasPhotoStamp(ctx, w, h, stampText) {
+    if (!stampText) return;
+    const barH = Math.max(20, Math.round(h * 0.055));
+    const fontSize = Math.max(10, Math.round(barH * 0.56));
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 41, 66, 0.76)';
+    ctx.fillRect(0, h - barH, w, barH);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '600 ' + fontSize + 'px Arial, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText('GCO ' + stampText, 8, h - Math.round(barH / 2), w - 16);
+    ctx.restore();
+  }
+
+  function compressImage(file, maxWidth, quality, customStamp) {
+    const stampText = customStamp === false ? '' : (typeof customStamp === 'string' ? customStamp : getPhotoStampText());
     return new Promise(function (resolve, reject) {
       const urlApi = window.URL || window.webkitURL;
       const useObjUrl = Boolean(urlApi && urlApi.createObjectURL);
@@ -4334,6 +4809,7 @@
           canvas.height = h;
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, w, h);
+          applyCanvasPhotoStamp(ctx, w, h, stampText);
           const dataUrl = canvas.toDataURL('image/jpeg', quality);
           const approxBytes = Math.round((dataUrl.length * 3) / 4);
           if (objUrl) urlApi.revokeObjectURL(objUrl);
@@ -4364,7 +4840,9 @@
             const canvas = document.createElement('canvas');
             canvas.width = w;
             canvas.height = h;
-            canvas.getContext('2d').drawImage(fallbackImg, 0, 0, w, h);
+            const fbCtx = canvas.getContext('2d');
+            fbCtx.drawImage(fallbackImg, 0, 0, w, h);
+            applyCanvasPhotoStamp(fbCtx, w, h, stampText);
             const dataUrl = canvas.toDataURL('image/jpeg', quality);
             resolve({ dataUrl: dataUrl, bytes: Math.round((dataUrl.length * 3) / 4) });
           };
@@ -4410,9 +4888,21 @@
     if (!el) return;
     el.classList.add('hidden');
     el.classList.remove('flex');
-    if (id === 'modal-levantamiento' && state.levTimerInterval) {
-      clearInterval(state.levTimerInterval);
-      state.levTimerInterval = null;
+    if (id === 'modal-levantamiento') {
+      state.levModalOpen = false;
+      if (state.levTimerInterval) {
+        clearInterval(state.levTimerInterval);
+        state.levTimerInterval = null;
+      }
+      if (typeof saveLevDraft === 'function') {
+        saveLevDraft();
+      }
+    }
+    if (id === 'modal-ronda') {
+      state.rondaModalOpen = false;
+      if (typeof saveRondaDraft === 'function') {
+        saveRondaDraft();
+      }
     }
   }
 
@@ -4527,12 +5017,144 @@
     return y + '-' + m + '-' + day;
   }
 
-  function loadRondaDraft() {
+  function getRondaIdbKey(edifId) {
+    return 'active_ronda_' + String(edifId || state.edificioId || 'DEMO').trim();
+  }
+
+  function hasActiveRondaDraft() {
+    const cf = state.rondaCurrentForm;
+    const hasFormContent = Boolean(
+      cf && (
+        (cf.notas && cf.notas.trim()) ||
+        (cf.checks && cf.checks.length > 0) ||
+        (cf.fotos && cf.fotos.length > 0)
+      )
+    );
+    return Boolean(
+      (state.rondaItems && state.rondaItems.length > 0) ||
+      (state.rondaPhotos && state.rondaPhotos.length > 0) ||
+      state.lastRondaPdf ||
+      hasFormContent
+    );
+  }
+
+  function captureCurrentRondaFormFromDom() {
+    if (!state.rondaModalOpen) return state.rondaCurrentForm || null;
+    const areaSel = document.getElementById('ronda-area-select');
+    const notesEl = document.getElementById('ronda-notes');
+    const chkOrder = document.getElementById('ronda-create-order');
+    const snap = {
+      espacio: areaSel ? areaSel.value : '',
+      estado: state.rondaState || 'Conforme',
+      checks: Array.isArray(state.rondaChecks) ? state.rondaChecks.slice() : [],
+      notas: notesEl ? notesEl.value : '',
+      crearOrden: Boolean(chkOrder && chkOrder.checked),
+      editingIdx: state.rondaEditingIdx,
+      fotos: Array.isArray(state.rondaPhotos) ? state.rondaPhotos.slice() : [],
+      stateTouched: Boolean(state.rondaStateTouched),
+      orderTouched: Boolean(state.rondaOrderTouched),
+    };
+    state.rondaCurrentForm = snap;
+    return snap;
+  }
+
+  function updateRondaAutosaveIndicator() {
+    const txt = document.getElementById('ronda-autosave-text');
+    if (!txt) return;
+    if (!hasActiveRondaDraft()) {
+      txt.textContent = 'Respaldo automático activo · Protegido en IndexedDB';
+      return;
+    }
+    const hhmmss = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    txt.textContent = 'Respaldo seguro · Guardado ' + hhmmss + ' (no se pierde al cambiar de app)';
+  }
+
+  function updateRondaResumeBanner() {
+    const banner = document.getElementById('ronda-resume-banner');
+    const txt = document.getElementById('ronda-resume-banner-text');
+    if (!banner) return;
+    const effRol = getEffectiveRole();
+    const canSee = (effRol === 'admin' || effRol === 'operaciones') && hasActiveRondaDraft();
+    banner.classList.toggle('hidden', !canSee);
+    banner.classList.toggle('flex', canSee);
+    if (!canSee || !txt) return;
+    const edifNom = (state.data && state.data.edificio && state.data.edificio.nombre) || state.edificioId || 'Comunidad';
+    const cnt = (state.rondaItems || []).length;
+    if (state.rondaSavedToDrive && state.lastRondaPdf && state.lastRondaPdf.linkPdf) {
+      txt.textContent = 'Ronda PDF lista para enviar (' + edifNom + ' · ' + cnt + ' esp.)';
+    } else {
+      txt.textContent = 'Ronda en curso respaldada: ' + edifNom + ' · ' + cnt + ' espacio(s)';
+    }
+  }
+
+  function applyParsedRondaDraft(parsed) {
+    if (!parsed) return;
+    if (Array.isArray(parsed)) {
+      state.rondaItems = parsed;
+      state.rondaCurrentForm = null;
+      state.rondaSavedToDrive = false;
+      state.lastRondaPdf = null;
+      state.rondaDraftRestored = true;
+      return;
+    }
+    if (typeof parsed !== 'object') return;
+    state.rondaItems = Array.isArray(parsed.items) ? parsed.items : [];
+    state.rondaSavedToDrive = Boolean(parsed.savedToDrive);
+    state.lastRondaPdf = parsed.lastPdf || null;
+    state.rondaCurrentForm = parsed.currentForm || null;
+    state.rondaDraftRestored = true;
+  }
+
+  function loadRondaDraftSync() {
     try {
       const raw = localStorage.getItem(getRondaDraftKey());
-      state.rondaItems = raw ? JSON.parse(raw) : [];
+      if (!raw) return null;
+      return JSON.parse(raw);
     } catch (e) {
-      state.rondaItems = [];
+      return null;
+    }
+  }
+
+  function loadRondaDraft() {
+    const parsed = loadRondaDraftSync();
+    if (parsed) applyParsedRondaDraft(parsed);
+    else state.rondaItems = [];
+  }
+
+  async function initRondaAutoRecovery() {
+    const lsDraft = loadRondaDraftSync();
+    const idbDraft = await readBackupIdb(getRondaIdbKey());
+    let best = lsDraft;
+
+    const lsTime = (lsDraft && !Array.isArray(lsDraft)) ? Number(lsDraft.updatedAt || 0) : 0;
+    const idbTime = (idbDraft && !Array.isArray(idbDraft)) ? Number(idbDraft.updatedAt || 0) : 0;
+    if (idbDraft && (!lsDraft || idbTime >= lsTime)) {
+      best = idbDraft;
+    } else if (lsDraft && !Array.isArray(lsDraft) && idbDraft && Array.isArray(idbDraft.items)) {
+      const byId = {};
+      idbDraft.items.forEach(function (it) {
+        if (it && it.id && it.fotos && it.fotos.length > 0) byId[it.id] = it.fotos;
+      });
+      best.items = (best.items || []).map(function (it) {
+        if ((!it.fotos || it.fotos.length === 0) && byId[it.id]) {
+          return Object.assign({}, it, { fotos: byId[it.id] });
+        }
+        return it;
+      });
+      if (best.currentForm && (!best.currentForm.fotos || best.currentForm.fotos.length === 0) && idbDraft.currentForm && idbDraft.currentForm.fotos) {
+        best.currentForm.fotos = idbDraft.currentForm.fotos;
+      }
+      if (best.lastPdf && !best.lastPdf.pdfBase64 && idbDraft.lastPdf && idbDraft.lastPdf.pdfBase64) {
+        best.lastPdf.pdfBase64 = idbDraft.lastPdf.pdfBase64;
+      }
+    }
+
+    if (best) applyParsedRondaDraft(best);
+    updateRondaResumeBanner();
+    const effRol = getEffectiveRole();
+    if ((effRol === 'admin' || effRol === 'operaciones') && hasActiveRondaDraft() && best && best.wasOpen && !state.rondaModalOpen) {
+      openRondaModalFlow(true);
+      showToast('Ronda recuperada automáticamente · Respaldo intacto');
     }
   }
 
@@ -4605,10 +5227,9 @@
     banner.classList.add('flex');
   }
 
-  function saveRondaDraft() {
-    // Para ítems ya respaldados en Drive, no guardamos el base64 pesado en localStorage
-    // (ya tenemos fotoFileIds y fotoUrls), evitando llenar el límite de 5 MB en rondas largas.
-    const toStore = state.rondaItems.map(function (it) {
+  function saveRondaDraft(refreshDirBanner) {
+    const cf = captureCurrentRondaFormFromDom();
+    const mapItem = function (it, includeHeavy) {
       const alreadyInDrive = it.backupStatus === 'backed_up' && it.fotoFileIds && it.fotoFileIds.length > 0;
       return {
         id: it.id,
@@ -4617,30 +5238,51 @@
         checks: it.checks,
         notas: it.notas,
         crearOrden: Boolean(it.crearOrden),
-        fotos: alreadyInDrive ? [] : (it.fotos || []),
+        fotos: (includeHeavy || !alreadyInDrive) ? (it.fotos || []) : [],
         fotoUrls: it.fotoUrls || [],
         fotoFileIds: it.fotoFileIds || [],
         fechaCarpeta: it.fechaCarpeta || getTodayIsoLocal(),
         backupStatus: it.backupStatus || 'none',
         hora: it.hora,
       };
+    };
+
+    const fullSnap = {
+      updatedAt: Date.now(),
+      wasOpen: Boolean(state.rondaModalOpen),
+      edificioId: state.edificioId || 'DEMO',
+      savedToDrive: Boolean(state.rondaSavedToDrive),
+      lastPdf: state.lastRondaPdf ? Object.assign({}, state.lastRondaPdf) : null,
+      currentForm: cf ? Object.assign({}, cf) : null,
+      items: (state.rondaItems || []).map(function (it) { return mapItem(it, true); }),
+    };
+
+    const lightSnap = Object.assign({}, fullSnap, {
+      lastPdf: state.lastRondaPdf ? Object.assign({}, state.lastRondaPdf, { pdfBase64: '' }) : null,
+      items: (state.rondaItems || []).map(function (it) { return mapItem(it, false); }),
     });
-    try {
-      localStorage.setItem(getRondaDraftKey(), JSON.stringify(toStore));
-    } catch (e) {
-      // Si aún así supera 5 MB (muchas fotos tomadas offline), conservamos IDs/URLs de Drive y textos.
+
+    if (!hasActiveRondaDraft()) {
+      try { localStorage.removeItem(getRondaDraftKey()); } catch (e) {}
+      deleteBackupIdb(getRondaIdbKey());
+    } else {
       try {
-        const light = toStore.map(function (it) {
-          return Object.assign({}, it, { fotos: [] });
-        });
-        localStorage.setItem(getRondaDraftKey(), JSON.stringify(light));
-      } catch (e2) {}
-    }
-    if (state.data && state.data.mode === 'edificio') {
-      const dirView = document.getElementById('view-directory');
-      if (dirView && !dirView.classList.contains('hidden')) {
-        renderDirectoryView(state.data);
+        localStorage.setItem(getRondaDraftKey(), JSON.stringify(lightSnap));
+      } catch (e) {
+        try {
+          lightSnap.items = lightSnap.items.map(function (it) { return Object.assign({}, it, { fotos: [] }); });
+          if (lightSnap.currentForm) lightSnap.currentForm.fotos = [];
+          localStorage.setItem(getRondaDraftKey(), JSON.stringify(lightSnap));
+        } catch (e2) {}
       }
+      writeBackupIdb(getRondaIdbKey(), fullSnap);
+    }
+
+    updateRondaAutosaveIndicator();
+    updateRondaResumeBanner();
+    if (refreshDirBanner && state.data && state.data.mode === 'edificio') {
+      const effRol = getEffectiveRole();
+      renderDirectoryRondaBanner(state.data, effRol === 'operaciones' || effRol === 'admin');
     }
   }
 
@@ -4945,6 +5587,7 @@
     const cancelBtn = document.getElementById('btn-ronda-cancel-edit');
     if (cancelBtn) cancelBtn.classList.add('hidden');
     populateRondaAreas(undefined, Boolean(autoAdvanceNext));
+    state.rondaCurrentForm = null;
   }
 
   function startEditRondaItem(idx) {
@@ -4974,39 +5617,111 @@
     showToast('Editando: ' + it.espacio);
   }
 
-  function openRondaModalFlow() {
+  function openRondaModalFlow(skipReloadIfHydrated) {
     const sub = document.getElementById('ronda-building-subtitle');
     if (sub && state.data && state.data.edificio) {
       sub.textContent = state.data.edificio.nombre + ' · Fotos e informe se respaldan en Drive';
     }
+    if (!skipReloadIfHydrated && !state.rondaDraftRestored) {
+      loadRondaDraft();
+    }
+
     const banner = document.getElementById('ronda-backup-banner');
     if (banner) {
-      banner.classList.add('hidden');
-      banner.classList.remove('flex');
+      if (state.rondaSavedToDrive && state.lastRondaPdf && state.lastRondaPdf.linkPdf) {
+        const bannerTitle = document.getElementById('ronda-backup-title');
+        const pdfLink = document.getElementById('ronda-backup-pdf-link');
+        const folderLink = document.getElementById('ronda-backup-folder-link');
+        if (bannerTitle) bannerTitle.textContent = 'Ronda guardada en Drive · Lista para enviar';
+        if (pdfLink) pdfLink.href = state.lastRondaPdf.linkPdf;
+        if (folderLink && state.lastRondaPdf.folderUrl) folderLink.href = state.lastRondaPdf.folderUrl;
+        banner.classList.remove('hidden');
+        banner.classList.add('flex');
+      } else {
+        banner.classList.add('hidden');
+        banner.classList.remove('flex');
+      }
     }
-    state.rondaSavedToDrive = false;
-    loadRondaDraft();
-    resetRondaForm(false);
+
     renderRondaItemsList();
+
+    const cf = state.rondaCurrentForm;
+    if (cf && typeof cf === 'object') {
+      state.rondaEditingIdx = typeof cf.editingIdx === 'number' ? cf.editingIdx : -1;
+      state.rondaStateTouched = Boolean(cf.stateTouched);
+      state.rondaOrderTouched = Boolean(cf.orderTouched);
+      const sel = document.getElementById('ronda-area-select');
+      if (cf.espacio && sel) {
+        populateRondaAreas(cf.espacio, false);
+        sel.value = cf.espacio;
+      }
+      setRondaStateUI(cf.estado || 'Conforme', false);
+      state.rondaChecks = Array.isArray(cf.checks) ? cf.checks.slice() : [];
+      syncRondaChecksUI();
+      const notesEl = document.getElementById('ronda-notes');
+      if (notesEl) notesEl.value = cf.notas || '';
+      const chkOrder = document.getElementById('ronda-create-order');
+      if (chkOrder) chkOrder.checked = Boolean(cf.crearOrden);
+      state.rondaPhotos = Array.isArray(cf.fotos) ? cf.fotos.slice() : [];
+      renderRondaPhotosPreview();
+      const addLbl = document.getElementById('ronda-add-btn-label');
+      if (addLbl) addLbl.textContent = state.rondaEditingIdx >= 0 ? 'Guardar cambios del espacio' : 'Agregar espacio al informe';
+      const cancelBtn = document.getElementById('btn-ronda-cancel-edit');
+      if (cancelBtn) cancelBtn.classList.toggle('hidden', state.rondaEditingIdx < 0);
+      renderRondaVisualMap();
+    } else {
+      resetRondaForm(false);
+    }
+
+    state.rondaModalOpen = true;
     openModal('modal-ronda');
+    saveRondaDraft();
     syncPendingRondaPhotos();
   }
 
   function bindRondaEvents() {
     const btnOpen = document.getElementById('btn-open-ronda');
     if (btnOpen) {
-      btnOpen.addEventListener('click', openRondaModalFlow);
+      btnOpen.addEventListener('click', function () {
+        openRondaModalFlow(false);
+      });
     }
 
     const btnDirOpen = document.getElementById('btn-dir-open-ronda');
     if (btnDirOpen) {
-      btnDirOpen.addEventListener('click', openRondaModalFlow);
+      btnDirOpen.addEventListener('click', function () {
+        openRondaModalFlow(false);
+      });
     }
+
+    const btnRondaResume = document.getElementById('btn-ronda-resume');
+    if (btnRondaResume) {
+      btnRondaResume.addEventListener('click', function () {
+        openRondaModalFlow(true);
+      });
+    }
+
+    const flushRondaOnBackground = function () {
+      if (state.rondaModalOpen || hasActiveRondaDraft()) {
+        saveRondaDraft();
+      }
+    };
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') flushRondaOnBackground();
+      else if (document.visibilityState === 'visible') {
+        updateRondaResumeBanner();
+        syncPendingRondaPhotos();
+      }
+    });
+    window.addEventListener('pagehide', flushRondaOnBackground);
+    window.addEventListener('beforeunload', flushRondaOnBackground);
+    window.addEventListener('blur', flushRondaOnBackground);
 
     const areaSel = document.getElementById('ronda-area-select');
     if (areaSel) {
       areaSel.addEventListener('change', function () {
         renderRondaVisualMap();
+        saveRondaDraft();
       });
     }
 
@@ -5014,6 +5729,7 @@
       btn.addEventListener('click', function () {
         state.rondaStateTouched = true;
         setRondaStateUI(btn.getAttribute('data-ronda-state') || 'Conforme', false);
+        saveRondaDraft();
       });
     });
 
@@ -5021,12 +5737,16 @@
     if (chkOrder) {
       chkOrder.addEventListener('change', function () {
         state.rondaOrderTouched = true;
+        saveRondaDraft();
       });
     }
 
     const notesElLive = document.getElementById('ronda-notes');
     if (notesElLive) {
-      notesElLive.addEventListener('input', maybeAutoDetectRondaState);
+      notesElLive.addEventListener('input', function () {
+        maybeAutoDetectRondaState();
+        saveRondaDraft();
+      });
     }
 
     document.querySelectorAll('.ronda-check-chip').forEach(function (btn) {
@@ -5037,6 +5757,7 @@
         else state.rondaChecks.splice(idx, 1);
         syncRondaChecksUI();
         maybeAutoDetectRondaState();
+        saveRondaDraft();
       });
     });
 
@@ -5181,6 +5902,7 @@
           showToast('No se pudieron leer ' + failed + ' foto(s). Intenta en formato JPG/PNG.', true);
         }
         renderRondaPhotosPreview();
+        saveRondaDraft();
         e.target.value = '';
       });
     }
@@ -5245,8 +5967,8 @@
 
         const wasEdit = state.rondaEditingIdx >= 0;
         state.rondaSavedToDrive = false;
-        saveRondaDraft();
         resetRondaForm(!wasEdit);
+        saveRondaDraft(true);
         renderRondaItemsList();
 
         if (needPhotoUpload) {
@@ -5268,8 +5990,10 @@
       state.rondaItems = [];
       state.lastRondaPdf = null;
       state.rondaSavedToDrive = false;
-      saveRondaDraft();
+      state.rondaCurrentForm = null;
+      state.rondaDraftRestored = false;
       resetRondaForm(false);
+      saveRondaDraft(true);
       renderRondaItemsList();
       const banner = document.getElementById('ronda-backup-banner');
       if (banner) {
@@ -5335,6 +6059,7 @@
       btn.addEventListener('click', function () {
         state.rondaPhotos.splice(Number(btn.getAttribute('data-rm-ronda-photo')), 1);
         renderRondaPhotosPreview();
+        saveRondaDraft();
       });
     });
   }
@@ -5562,6 +6287,7 @@
           banner.classList.add('flex');
           banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
+        saveRondaDraft(true);
         showToast(backupRes.message || 'Ronda registrada y PDF guardado en Drive');
         try { loadData(); } catch (_) {}
       } else if (backupRes && backupRes.queued) {
@@ -5578,7 +6304,7 @@
   }
 
   function openEditEquipmentModal(eq) {
-    if (!state.session || !state.session.user || state.session.user.rol !== 'admin') return;
+    if (getEffectiveRole() !== 'admin') return;
     const edifId = eq.edificioId || state.edificioId || '';
     const eqId = eq.equipoId || eq.id || '';
     if (!edifId || !eqId) return;
@@ -5592,11 +6318,19 @@
     document.getElementById('edit-eq-marca').value = eq.marca || '';
     document.getElementById('edit-eq-modelo').value = eq.modelo || '';
     document.getElementById('edit-eq-serie').value = eq.numeroSerie || '';
+    const anioEl = document.getElementById('edit-eq-anio');
+    const vidaEl = document.getElementById('edit-eq-vida');
+    const condEl = document.getElementById('edit-eq-condicion');
+    const capexEl = document.getElementById('edit-eq-capex');
+    if (anioEl) anioEl.value = eq.anioInstalacion || '';
+    if (vidaEl) vidaEl.value = eq.vidaUtilAnios || '';
+    if (condEl) condEl.value = eq.condicion ? String(eq.condicion) : '';
+    if (capexEl) capexEl.value = eq.costoReemplazoEst ? String(eq.costoReemplazoEst) : '';
     openModal('modal-edit-equipment');
   }
 
   function openEditMaintenanceModal(m) {
-    if (!state.session || !state.session.user || state.session.user.rol !== 'admin') return;
+    if (getEffectiveRole() !== 'admin') return;
     if (!m || !m.id) return;
 
     document.getElementById('edit-maint-id').value = m.id;
@@ -5652,6 +6386,10 @@
           marca: state.data.equipo.marca,
           modelo: state.data.equipo.modelo,
           numeroSerie: state.data.equipo.numeroSerie,
+          anioInstalacion: state.data.equipo.anioInstalacion,
+          vidaUtilAnios: state.data.equipo.vidaUtilAnios,
+          condicion: state.data.equipo.condicion,
+          costoReemplazoEst: state.data.equipo.costoReemplazoEst,
         });
       });
     }
@@ -5680,6 +6418,10 @@
           marca: document.getElementById('edit-eq-marca').value.trim(),
           modelo: document.getElementById('edit-eq-modelo').value.trim(),
           numeroSerie: document.getElementById('edit-eq-serie').value.trim(),
+          anioInstalacion: Number((document.getElementById('edit-eq-anio') && document.getElementById('edit-eq-anio').value) || 0) || '',
+          vidaUtilAnios: Number((document.getElementById('edit-eq-vida') && document.getElementById('edit-eq-vida').value) || 0) || '',
+          condicion: Number((document.getElementById('edit-eq-condicion') && document.getElementById('edit-eq-condicion').value) || 0) || '',
+          costoReemplazoEst: Number((document.getElementById('edit-eq-capex') && document.getElementById('edit-eq-capex').value) || 0) || '',
         });
         setLoadingBtn(btn, false, 'Guardar cambios del equipo');
         if (!res.ok) {
@@ -5777,28 +6519,230 @@
      MODALIDAD SOLO ADMIN: LEVANTAMIENTO DE INFORMACIÓN EN 25 MINUTOS
      ========================================================================== */
 
-  function getLevAllAreas() {
-    const out = [];
+  function getLevAreaGroups() {
+    const groups = [];
     const seen = {};
-    LEV_DEFAULT_AREAS.concat(state.levCustomAreas || []).forEach(function (a) {
+    LEV_AREA_GROUPS.forEach(function (g) {
+      const list = [];
+      g.areas.forEach(function (a) {
+        const clean = String(a || '').trim();
+        if (!clean) return;
+        const key = clean.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        list.push(clean);
+      });
+      if (list.length > 0) {
+        groups.push({ label: g.label, areas: list });
+      }
+    });
+    const customList = [];
+    (state.levCustomAreas || []).forEach(function (a) {
       const clean = String(a || '').trim();
       if (!clean) return;
       const key = clean.toLowerCase();
       if (seen[key]) return;
       seen[key] = true;
-      out.push(clean);
+      customList.push(clean);
+    });
+    if (customList.length > 0) {
+      groups.push({ label: '7. Otros espacios agregados', areas: customList });
+    }
+    return groups;
+  }
+
+  function getLevAllAreas() {
+    const out = [];
+    getLevAreaGroups().forEach(function (g) {
+      g.areas.forEach(function (a) { out.push(a); });
     });
     return out;
   }
 
-  function saveLevDraft() {
-    const payload = {
+  function openLevBackupDb() {
+    return new Promise(function (resolve, reject) {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('No IndexedDB'));
+        return;
+      }
+      const req = indexedDB.open(LEV_IDB_NAME, 1);
+      req.onupgradeneeded = function (e) {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(LEV_IDB_STORE)) {
+          db.createObjectStore(LEV_IDB_STORE);
+        }
+      };
+      req.onsuccess = function (e) {
+        resolve(e.target.result);
+      };
+      req.onerror = function (e) {
+        reject(e.target.error || new Error('IDB error'));
+      };
+    });
+  }
+
+  async function writeBackupIdb(key, payload) {
+    try {
+      const db = await openLevBackupDb();
+      return await new Promise(function (resolve) {
+        const tx = db.transaction(LEV_IDB_STORE, 'readwrite');
+        tx.objectStore(LEV_IDB_STORE).put(payload, key);
+        tx.oncomplete = function () { db.close(); resolve(true); };
+        tx.onerror = function () { db.close(); resolve(false); };
+      });
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function readBackupIdb(key) {
+    try {
+      const db = await openLevBackupDb();
+      return await new Promise(function (resolve) {
+        const tx = db.transaction(LEV_IDB_STORE, 'readonly');
+        const req = tx.objectStore(LEV_IDB_STORE).get(key);
+        req.onsuccess = function () { db.close(); resolve(req.result || null); };
+        req.onerror = function () { db.close(); resolve(null); };
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function deleteBackupIdb(key) {
+    try {
+      const db = await openLevBackupDb();
+      return await new Promise(function (resolve) {
+        const tx = db.transaction(LEV_IDB_STORE, 'readwrite');
+        tx.objectStore(LEV_IDB_STORE).delete(key);
+        tx.oncomplete = function () { db.close(); resolve(true); };
+        tx.onerror = function () { db.close(); resolve(false); };
+      });
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function writeLevIdbDraft(payload) {
+    return writeBackupIdb(LEV_IDB_KEY, payload);
+  }
+
+  async function readLevIdbDraft() {
+    return readBackupIdb(LEV_IDB_KEY);
+  }
+
+  async function clearLevIdbDraft() {
+    return deleteBackupIdb(LEV_IDB_KEY);
+  }
+
+  function captureCurrentLevFormFromDom() {
+    if (!state.levModalOpen) return state.levCurrentForm || null;
+    const areaSel = document.getElementById('lev-area-select');
+    const mantNameEl = document.getElementById('lev-maintainer-name');
+    const mantContactEl = document.getElementById('lev-maintainer-contact');
+    const notesEl = document.getElementById('lev-notes');
+    const snap = {
+      espacio: areaSel ? areaSel.value : '',
+      estado: state.levState || 'Operativo',
+      mantenedorNombre: mantNameEl ? mantNameEl.value : '',
+      mantenedorDatos: mantContactEl ? mantContactEl.value : '',
+      notas: notesEl ? notesEl.value : '',
+      editingIdx: state.levEditingIdx,
+      fotos: Array.isArray(state.levPhotos) ? state.levPhotos.slice() : [],
+    };
+    state.levCurrentForm = snap;
+    return snap;
+  }
+
+  function hasActiveLevDraft() {
+    const cf = state.levCurrentForm;
+    const hasFormContent = Boolean(
+      cf && (
+        (cf.mantenedorNombre && cf.mantenedorNombre.trim()) ||
+        (cf.mantenedorDatos && cf.mantenedorDatos.trim()) ||
+        (cf.notas && cf.notas.trim()) ||
+        (cf.fotos && cf.fotos.length > 0)
+      )
+    );
+    return Boolean(
+      (state.levBuildingName && state.levBuildingName.trim()) ||
+      (state.levAddress && state.levAddress.trim()) ||
+      (state.levContact && state.levContact.trim()) ||
+      state.levStartedAt ||
+      (state.levItems && state.levItems.length > 0) ||
+      (state.levPhotos && state.levPhotos.length > 0) ||
+      (state.levCustomAreas && state.levCustomAreas.length > 0) ||
+      state.lastLevPdf ||
+      hasFormContent
+    );
+  }
+
+  function updateLevAutosaveIndicator() {
+    const txt = document.getElementById('lev-autosave-text');
+    if (!txt) return;
+    if (!hasActiveLevDraft()) {
+      txt.textContent = 'Respaldo automático activo · Protegido ante llamadas o cierre';
+      return;
+    }
+    const hhmmss = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    txt.textContent = 'Respaldo seguro · Guardado ' + hhmmss + ' (no se pierde al cambiar de app)';
+  }
+
+  function updateLevResumeBanner() {
+    const banner = document.getElementById('lev-resume-banner');
+    const txt = document.getElementById('lev-resume-banner-text');
+    if (!banner) return;
+    const show = getEffectiveRole() === 'admin' && hasActiveLevDraft();
+    banner.classList.toggle('hidden', !show);
+    banner.classList.toggle('flex', show);
+    if (!show || !txt) return;
+
+    const totalPts = getLevAllAreas().length;
+    const donePts = (state.levItems || []).length;
+    const edif = (state.levBuildingName || '').trim() || 'Edificio sin nombre';
+    if (state.levSavedToDrive && state.lastLevPdf && state.lastLevPdf.linkPdf) {
+      txt.textContent = 'PDF listo para enviar al Comité: ' + edif + ' (' + donePts + ' pts)';
+    } else {
+      txt.textContent = 'Levantamiento en curso: ' + edif + ' · ' + donePts + '/' + totalPts + ' pts respaldados';
+    }
+  }
+
+  function buildLevDraftSnapshot(includeHeavyMedia) {
+    const cf = captureCurrentLevFormFromDom();
+    const curFormOut = cf ? {
+      espacio: cf.espacio || '',
+      estado: cf.estado || 'Operativo',
+      mantenedorNombre: cf.mantenedorNombre || '',
+      mantenedorDatos: cf.mantenedorDatos || '',
+      notas: cf.notas || '',
+      editingIdx: typeof cf.editingIdx === 'number' ? cf.editingIdx : -1,
+      fotos: includeHeavyMedia ? (cf.fotos || []) : [],
+    } : null;
+
+    let lastPdfOut = null;
+    if (state.lastLevPdf) {
+      lastPdfOut = {
+        edifName: state.lastLevPdf.edifName || '',
+        fileName: state.lastLevPdf.fileName || 'Levantamiento.pdf',
+        linkPdf: state.lastLevPdf.linkPdf || '',
+        downloadUrl: state.lastLevPdf.downloadUrl || '',
+        folderUrl: state.lastLevPdf.folderUrl || '',
+        pdfBase64: includeHeavyMedia ? (state.lastLevPdf.pdfBase64 || '') : '',
+      };
+    }
+
+    return {
+      updatedAt: Date.now(),
+      wasOpen: Boolean(state.levModalOpen),
       edificioNombre: state.levBuildingName || '',
       direccion: state.levAddress || '',
       contacto: state.levContact || '',
       startedAt: state.levStartedAt || null,
       startClock: state.levStartClock || '',
       customAreas: state.levCustomAreas || [],
+      savedToDrive: Boolean(state.levSavedToDrive),
+      lastPdf: lastPdfOut,
+      currentForm: curFormOut,
       items: (state.levItems || []).map(function (it) {
         const alreadyInDrive = it.backupStatus === 'backed_up' && it.fotoFileIds && it.fotoFileIds.length > 0;
         return {
@@ -5808,7 +6752,7 @@
           mantenedorNombre: it.mantenedorNombre || '',
           mantenedorDatos: it.mantenedorDatos || '',
           notas: it.notas || '',
-          fotos: alreadyInDrive ? [] : (it.fotos || []),
+          fotos: (includeHeavyMedia || !alreadyInDrive) ? (it.fotos || []) : [],
           fotoUrls: it.fotoUrls || [],
           fotoFileIds: it.fotoFileIds || [],
           fechaCarpeta: it.fechaCarpeta || getTodayIsoLocal(),
@@ -5817,32 +6761,110 @@
         };
       }),
     };
+  }
+
+  function saveLevDraft() {
+    const fullSnap = buildLevDraftSnapshot(true);
+    const localSnap = buildLevDraftSnapshot(false);
+    // Incluir fotos del formulario actual en localStorage si caben
+    if (fullSnap.currentForm && localSnap.currentForm) {
+      localSnap.currentForm.fotos = fullSnap.currentForm.fotos;
+    }
+
+    if (!hasActiveLevDraft()) {
+      try { localStorage.removeItem(LEV_DRAFT_KEY); } catch (e) {}
+      clearLevIdbDraft();
+      updateLevAutosaveIndicator();
+      updateLevResumeBanner();
+      return;
+    }
+
     try {
-      localStorage.setItem(LEV_DRAFT_KEY, JSON.stringify(payload));
+      localStorage.setItem(LEV_DRAFT_KEY, JSON.stringify(localSnap));
     } catch (e) {
       try {
-        payload.items = payload.items.map(function (it) {
+        localSnap.items = localSnap.items.map(function (it) {
           return Object.assign({}, it, { fotos: [] });
         });
-        localStorage.setItem(LEV_DRAFT_KEY, JSON.stringify(payload));
+        if (localSnap.currentForm) localSnap.currentForm.fotos = [];
+        localStorage.setItem(LEV_DRAFT_KEY, JSON.stringify(localSnap));
       } catch (e2) {}
+    }
+
+    writeLevIdbDraft(fullSnap);
+    updateLevAutosaveIndicator();
+    updateLevResumeBanner();
+  }
+
+  function applyParsedLevDraft(parsed) {
+    if (!parsed || typeof parsed !== 'object') return;
+    state.levBuildingName = String(parsed.edificioNombre || '');
+    state.levAddress = String(parsed.direccion || '');
+    state.levContact = String(parsed.contacto || '');
+    state.levStartedAt = parsed.startedAt ? Number(parsed.startedAt) : null;
+    state.levStartClock = String(parsed.startClock || '');
+    state.levCustomAreas = Array.isArray(parsed.customAreas) ? parsed.customAreas : [];
+    state.levItems = Array.isArray(parsed.items) ? parsed.items : [];
+    state.levSavedToDrive = Boolean(parsed.savedToDrive);
+    state.lastLevPdf = parsed.lastPdf || null;
+    state.levCurrentForm = parsed.currentForm || null;
+    state.levDraftRestored = true;
+  }
+
+  function loadLevDraftSync() {
+    try {
+      const raw = localStorage.getItem(LEV_DRAFT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : null;
+    } catch (e) {
+      return null;
     }
   }
 
   function loadLevDraft() {
-    try {
-      const raw = localStorage.getItem(LEV_DRAFT_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return;
-      state.levBuildingName = String(parsed.edificioNombre || '');
-      state.levAddress = String(parsed.direccion || '');
-      state.levContact = String(parsed.contacto || '');
-      state.levStartedAt = parsed.startedAt ? Number(parsed.startedAt) : null;
-      state.levStartClock = String(parsed.startClock || '');
-      state.levCustomAreas = Array.isArray(parsed.customAreas) ? parsed.customAreas : [];
-      state.levItems = Array.isArray(parsed.items) ? parsed.items : [];
-    } catch (e) {}
+    const parsed = loadLevDraftSync();
+    if (parsed) applyParsedLevDraft(parsed);
+  }
+
+  async function initLevAutoRecovery() {
+    const lsDraft = loadLevDraftSync();
+    const idbDraft = await readLevIdbDraft();
+    let best = lsDraft;
+
+    if (idbDraft && (!lsDraft || Number(idbDraft.updatedAt || 0) >= Number(lsDraft.updatedAt || 0))) {
+      best = idbDraft;
+    } else if (lsDraft && idbDraft) {
+      // Combinar fotos completas de IndexedDB si localStorage quedó liviano
+      const idbPhotosById = {};
+      (idbDraft.items || []).forEach(function (it) {
+        if (it && it.id && it.fotos && it.fotos.length > 0) {
+          idbPhotosById[it.id] = it.fotos;
+        }
+      });
+      best.items = (best.items || []).map(function (it) {
+        if ((!it.fotos || it.fotos.length === 0) && idbPhotosById[it.id]) {
+          return Object.assign({}, it, { fotos: idbPhotosById[it.id] });
+        }
+        return it;
+      });
+      if (best.currentForm && (!best.currentForm.fotos || best.currentForm.fotos.length === 0) && idbDraft.currentForm && idbDraft.currentForm.fotos) {
+        best.currentForm.fotos = idbDraft.currentForm.fotos;
+      }
+      if (best.lastPdf && !best.lastPdf.pdfBase64 && idbDraft.lastPdf && idbDraft.lastPdf.pdfBase64) {
+        best.lastPdf.pdfBase64 = idbDraft.lastPdf.pdfBase64;
+      }
+    }
+
+    if (best) {
+      applyParsedLevDraft(best);
+    }
+    updateLevResumeBanner();
+
+    if (getEffectiveRole() === 'admin' && hasActiveLevDraft() && best && best.wasOpen && !state.levModalOpen) {
+      openLevantamientoModal(true);
+      showToast('Levantamiento recuperado automáticamente · Respaldo intacto');
+    }
   }
 
   function updateLevTimerUI() {
@@ -5909,6 +6931,7 @@
   function renderLevVisualMap(areasInput) {
     const container = document.getElementById('lev-visual-map');
     if (!container) return;
+    const groups = getLevAreaGroups();
     const areas = areasInput || getLevAllAreas();
     const sel = document.getElementById('lev-area-select');
     const currentVal = sel ? sel.value : '';
@@ -5920,7 +6943,7 @@
       }
     });
 
-    container.innerHTML = areas.map(function (a, i) {
+    const renderChip = function (a) {
       const hit = itemByArea[a.toLowerCase()];
       const isSelected = a === currentVal;
       const ringCls = isSelected ? ' border-2 border-primary shadow-sm' : '';
@@ -5954,11 +6977,30 @@
       }
 
       const shortLabel = a.replace(/\s*\([^)]+\)\s*$/, '');
+      const globalIdx = areas.indexOf(a);
       return (
-        '<button type="button" data-lev-map-idx="' + i + '" class="inline-flex items-center gap-1 px-2 py-1 rounded-full font-label text-[11px] transition-colors duration-state-change ' + chipCls + ringCls + '">' +
+        '<button type="button" data-lev-map-idx="' + globalIdx + '" class="inline-flex items-center gap-1 px-2 py-1 rounded-full font-label text-[11px] transition-colors duration-state-change ' + chipCls + ringCls + '">' +
           '<span class="material-symbols-outlined text-[14px] ' + iconCls + '" style="font-variation-settings: \'FILL\' 1;" aria-hidden="true">' + iconName + '</span>' +
           '<span>' + escapeHtml(shortLabel) + '</span>' +
         '</button>'
+      );
+    };
+
+    container.innerHTML = groups.map(function (g) {
+      let gDone = 0;
+      g.areas.forEach(function (a) {
+        if (itemByArea[a.toLowerCase()]) gDone++;
+      });
+      return (
+        '<div class="flex flex-col gap-gutter-xs">' +
+          '<div class="flex items-center justify-between gap-gutter-xs">' +
+            '<span class="font-label text-[10px] text-on-surface-variant uppercase tracking-wide">' + escapeHtml(g.label) + '</span>' +
+            '<span class="font-mono text-[10px] text-on-surface-variant tabular-nums">' + gDone + '/' + g.areas.length + '</span>' +
+          '</div>' +
+          '<div class="flex flex-wrap gap-gutter-xs">' +
+            g.areas.map(renderChip).join('') +
+          '</div>' +
+        '</div>'
       );
     }).join('');
 
@@ -5974,6 +7016,7 @@
           state.levEditingIdx = -1;
           if (sel) sel.value = targetArea;
           renderLevVisualMap(areas);
+          saveLevDraft();
         }
       });
     });
@@ -5983,6 +7026,7 @@
     const sel = document.getElementById('lev-area-select');
     if (!sel) return;
     const prevVal = preserveValue !== undefined ? preserveValue : sel.value;
+    const groups = getLevAreaGroups();
     const areas = getLevAllAreas();
 
     const itemByArea = {};
@@ -5990,17 +7034,20 @@
       if (it && it.espacio) itemByArea[String(it.espacio).toLowerCase()] = it;
     });
 
-    sel.innerHTML = areas.map(function (a) {
-      const hit = itemByArea[a.toLowerCase()];
-      let prefix = '';
-      if (hit) {
-        const est = String(hit.estado || '').toLowerCase();
-        if (est.indexOf('no existe') !== -1) prefix = '— ';
-        else if (est.indexOf('sin info') !== -1) prefix = '? ';
-        else if (est.indexOf('crít') !== -1 || est.indexOf('crit') !== -1 || est.indexOf('observ') !== -1) prefix = '! ';
-        else prefix = '✓ ';
-      }
-      return '<option value="' + escapeHtml(a) + '">' + escapeHtml(prefix + a) + '</option>';
+    sel.innerHTML = groups.map(function (g) {
+      const optsHtml = g.areas.map(function (a) {
+        const hit = itemByArea[a.toLowerCase()];
+        let prefix = '';
+        if (hit) {
+          const est = String(hit.estado || '').toLowerCase();
+          if (est.indexOf('no existe') !== -1) prefix = '— ';
+          else if (est.indexOf('sin info') !== -1) prefix = '? ';
+          else if (est.indexOf('crít') !== -1 || est.indexOf('crit') !== -1 || est.indexOf('observ') !== -1) prefix = '! ';
+          else prefix = '✓ ';
+        }
+        return '<option value="' + escapeHtml(a) + '">' + escapeHtml(prefix + a) + '</option>';
+      }).join('');
+      return '<optgroup label="' + escapeHtml(g.label) + '">' + optsHtml + '</optgroup>';
     }).join('');
 
     if (autoAdvanceNext) {
@@ -6066,6 +7113,7 @@
       btn.addEventListener('click', function () {
         state.levPhotos.splice(Number(btn.getAttribute('data-rm-lev-photo')), 1);
         renderLevPhotosPreview();
+        saveLevDraft();
       });
     });
   }
@@ -6086,6 +7134,7 @@
     const cancelBtn = document.getElementById('btn-lev-cancel-edit');
     if (cancelBtn) cancelBtn.classList.add('hidden');
     populateLevAreas(undefined, Boolean(autoAdvanceNext));
+    state.levCurrentForm = null;
   }
 
   function startEditLevItem(idx) {
@@ -6312,19 +7361,14 @@
     showToast(area + ' → ' + estado);
   }
 
-  function openLevantamientoModal() {
-    const user = state.session && state.session.user ? state.session.user : null;
-    if (!user || user.rol !== 'admin') {
+  function openLevantamientoModal(skipReloadIfHydrated) {
+    if (getEffectiveRole() !== 'admin') {
       showToast('Esta modalidad está disponible solo para Administración.', true);
       return;
     }
-    const banner = document.getElementById('lev-backup-banner');
-    if (banner) {
-      banner.classList.add('hidden');
-      banner.classList.remove('flex');
+    if (!skipReloadIfHydrated && !state.levDraftRestored) {
+      loadLevDraft();
     }
-    state.levSavedToDrive = false;
-    loadLevDraft();
 
     const bNameEl = document.getElementById('lev-building-name');
     const bAddrEl = document.getElementById('lev-building-address');
@@ -6338,9 +7382,55 @@
       state.levTimerInterval = setInterval(updateLevTimerUI, 1000);
     }
 
-    resetLevForm(false);
+    const banner = document.getElementById('lev-backup-banner');
+    if (banner) {
+      if (state.levSavedToDrive && state.lastLevPdf && state.lastLevPdf.linkPdf) {
+        const bannerTitle = document.getElementById('lev-backup-title');
+        const pdfLink = document.getElementById('lev-backup-pdf-link');
+        const folderLink = document.getElementById('lev-backup-folder-link');
+        if (bannerTitle) bannerTitle.textContent = 'PDF respaldado en Drive · Listo para enviar al Comité';
+        if (pdfLink) pdfLink.href = state.lastLevPdf.linkPdf;
+        if (folderLink && state.lastLevPdf.folderUrl) folderLink.href = state.lastLevPdf.folderUrl;
+        banner.classList.remove('hidden');
+        banner.classList.add('flex');
+      } else {
+        banner.classList.add('hidden');
+        banner.classList.remove('flex');
+      }
+    }
+
     renderLevItemsList();
+
+    // Restaurar lo que el admin estaba escribiendo o fotografiando en el punto actual
+    const cf = state.levCurrentForm;
+    if (cf && typeof cf === 'object') {
+      state.levEditingIdx = typeof cf.editingIdx === 'number' ? cf.editingIdx : -1;
+      const areaSel = document.getElementById('lev-area-select');
+      if (cf.espacio && areaSel) {
+        populateLevAreas(cf.espacio, false);
+        areaSel.value = cf.espacio;
+      }
+      setLevStateUI(cf.estado || 'Operativo');
+      const mantNameEl = document.getElementById('lev-maintainer-name');
+      const mantContactEl = document.getElementById('lev-maintainer-contact');
+      const notesEl = document.getElementById('lev-notes');
+      if (mantNameEl) mantNameEl.value = cf.mantenedorNombre || '';
+      if (mantContactEl) mantContactEl.value = cf.mantenedorDatos || '';
+      if (notesEl) notesEl.value = cf.notas || '';
+      state.levPhotos = Array.isArray(cf.fotos) ? cf.fotos.slice() : [];
+      renderLevPhotosPreview();
+      const addLbl = document.getElementById('lev-add-btn-label');
+      if (addLbl) addLbl.textContent = state.levEditingIdx >= 0 ? 'Actualizar punto' : 'Guardar punto y avanzar';
+      const cancelBtn = document.getElementById('btn-lev-cancel-edit');
+      if (cancelBtn) cancelBtn.classList.toggle('hidden', state.levEditingIdx < 0);
+      renderLevVisualMap();
+    } else {
+      resetLevForm(false);
+    }
+
+    state.levModalOpen = true;
     openModal('modal-levantamiento');
+    saveLevDraft();
     syncPendingLevPhotos();
   }
 
@@ -6490,6 +7580,7 @@
           banner.classList.add('flex');
           banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
+        saveLevDraft();
         showToast(res.message || 'Levantamiento registrado y PDF guardado en Drive');
       } else if (res && res.queued) {
         showToast('Sin señal: los datos quedaron respaldados localmente hasta reconectar.');
@@ -6507,16 +7598,48 @@
   function bindLevantamientoEvents() {
     const btnOpen = document.getElementById('btn-open-levantamiento');
     if (btnOpen) {
-      btnOpen.addEventListener('click', openLevantamientoModal);
+      btnOpen.addEventListener('click', function () {
+        openLevantamientoModal(false);
+      });
     }
+    const btnResume = document.getElementById('btn-lev-resume');
+    if (btnResume) {
+      btnResume.addEventListener('click', function () {
+        openLevantamientoModal(true);
+      });
+    }
+
+    const flushLevOnBackground = function () {
+      if (state.levModalOpen || hasActiveLevDraft()) {
+        saveLevDraft();
+      }
+    };
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') {
+        flushLevOnBackground();
+      } else if (document.visibilityState === 'visible' && getEffectiveRole() === 'admin' && hasActiveLevDraft()) {
+        updateLevResumeBanner();
+        syncPendingLevPhotos();
+      }
+    });
+    window.addEventListener('pagehide', flushLevOnBackground);
+    window.addEventListener('beforeunload', flushLevOnBackground);
+    window.addEventListener('blur', flushLevOnBackground);
 
     const bNameEl = document.getElementById('lev-building-name');
     const bAddrEl = document.getElementById('lev-building-address');
     const bContEl = document.getElementById('lev-building-contact');
+    const mantNameLiveEl = document.getElementById('lev-maintainer-name');
+    const mantContactLiveEl = document.getElementById('lev-maintainer-contact');
+    const notesLiveEl = document.getElementById('lev-notes');
+
     if (bNameEl) {
       bNameEl.addEventListener('input', function () {
         state.levBuildingName = bNameEl.value;
         saveLevDraft();
+      });
+      bNameEl.addEventListener('change', function () {
+        syncPendingLevPhotos();
       });
     }
     if (bAddrEl) {
@@ -6531,6 +7654,12 @@
         saveLevDraft();
       });
     }
+    [mantNameLiveEl, mantContactLiveEl, notesLiveEl].forEach(function (inp) {
+      if (!inp) return;
+      inp.addEventListener('input', function () {
+        saveLevDraft();
+      });
+    });
 
     const btnUseCurrent = document.getElementById('btn-lev-use-current');
     if (btnUseCurrent) {
@@ -6559,6 +7688,7 @@
     if (areaSel) {
       areaSel.addEventListener('change', function () {
         renderLevVisualMap();
+        saveLevDraft();
       });
     }
 
@@ -6584,6 +7714,7 @@
     document.querySelectorAll('.lev-state-chip').forEach(function (btn) {
       btn.addEventListener('click', function () {
         setLevStateUI(btn.getAttribute('data-lev-state') || 'Operativo');
+        saveLevDraft();
       });
     });
 
@@ -6610,6 +7741,7 @@
     if (btnCancelEdit) {
       btnCancelEdit.addEventListener('click', function () {
         resetLevForm(false);
+        saveLevDraft();
       });
     }
 
@@ -6640,6 +7772,7 @@
           const notes = document.getElementById('lev-notes');
           if (notes && transcript) {
             notes.value = (notes.value ? notes.value.trim() + ' ' : '') + transcript.trim();
+            saveLevDraft();
           }
         };
         rec.onerror = function () {
@@ -6683,6 +7816,7 @@
         }
         if (notesEl && res.polished) {
           notesEl.value = res.polished;
+          saveLevDraft();
           showToast('Redacción mejorada con IA');
         }
       });
@@ -6713,6 +7847,7 @@
           showToast('No se pudieron leer ' + failed + ' foto(s). Intenta en formato JPG/PNG.', true);
         }
         renderLevPhotosPreview();
+        saveLevDraft();
         e.target.value = '';
       });
     }
@@ -6821,16 +7956,18 @@
       state.levItems = [];
       state.lastLevPdf = null;
       state.levSavedToDrive = false;
+      state.levCurrentForm = null;
+      state.levDraftRestored = false;
       const bNameEl = document.getElementById('lev-building-name');
       const bAddrEl = document.getElementById('lev-building-address');
       const bContEl = document.getElementById('lev-building-contact');
       if (bNameEl) bNameEl.value = '';
       if (bAddrEl) bAddrEl.value = '';
       if (bContEl) bContEl.value = '';
-      saveLevDraft();
       updateLevTimerUI();
       resetLevForm(false);
       renderLevItemsList();
+      saveLevDraft();
       const banner = document.getElementById('lev-backup-banner');
       if (banner) {
         banner.classList.add('hidden');
@@ -6865,6 +8002,290 @@
     const btnShare = document.getElementById('btn-lev-share-pdf');
     if (btnShare) {
       btnShare.addEventListener('click', shareLastLevPdf);
+    }
+  }
+
+  /* ==========================================================================
+     BLOQUE A3: BANNER DE CORTES Y CONTINGENCIAS EN VIVO
+     ========================================================================== */
+
+  function renderActiveOutagesBanner(cortesActivos) {
+    const box = document.getElementById('active-outages-banner');
+    if (!box) return;
+    const list = Array.isArray(cortesActivos) ? cortesActivos : [];
+    if (list.length === 0) {
+      box.classList.add('hidden');
+      box.classList.remove('flex');
+      box.innerHTML = '';
+      return;
+    }
+    const effRol = getEffectiveRole();
+    const canManage = effRol === 'admin' || effRol === 'operaciones';
+    box.classList.remove('hidden');
+    box.classList.add('flex');
+    box.innerHTML = list.map(function (c) {
+      const waMsg = encodeURIComponent('Aviso GCO · ' + c.tipo + ' (' + c.sectorAfectado + '): ' + c.detalle + (c.horaEstimada ? ' · Hora est. reposición: ' + c.horaEstimada : ''));
+      return (
+        '<article class="w-full rounded-lg bg-error-container text-on-error-container border border-error/30 px-gutter-md py-gutter-sm flex items-start justify-between gap-gutter-sm flex-wrap">' +
+          '<div class="flex items-start gap-gutter-xs min-w-0 flex-1">' +
+            '<span class="material-symbols-outlined text-[18px] text-error shrink-0 mt-0.5" aria-hidden="true">warning</span>' +
+            '<div class="flex flex-col gap-0.5 min-w-0">' +
+              '<span class="font-title text-title-sm">' + escapeHtml(c.tipo) + ' · ' + escapeHtml(c.sectorAfectado) + (c.horaEstimada ? ' (Est. ' + escapeHtml(c.horaEstimada) + ')' : '') + '</span>' +
+              '<span class="font-body text-body-sm">' + escapeHtml(c.detalle) + '</span>' +
+            '</div>' +
+          '</div>' +
+          (canManage
+            ? '<div class="flex items-center gap-gutter-xs shrink-0">' +
+                '<a href="https://wa.me/?text=' + waMsg + '" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded-full bg-surface-card border border-outline text-primary font-label text-[11px]">WhatsApp</a>' +
+                '<button type="button" data-banner-resolve-outage="' + escapeHtml(c.id) + '" class="px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-[11px]">Normalizado</button>' +
+              '</div>'
+            : '') +
+        '</article>'
+      );
+    }).join('');
+
+    box.querySelectorAll('[data-banner-resolve-outage]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        btn.disabled = true;
+        const res = await postApi({
+          action: 'resolveOutage',
+          token: state.session && state.session.token,
+          outageId: btn.getAttribute('data-banner-resolve-outage'),
+        });
+        btn.disabled = false;
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo marcar como resuelto', true);
+          return;
+        }
+        showToast(res.message);
+        loadData();
+      });
+    });
+  }
+
+  /* ==========================================================================
+     BLOQUE B1: PORTAL CONTRATISTA SIN FRICCIÓN (?ot=...&k=...)
+     ========================================================================== */
+
+  async function loadContractorOrderView(orderId, tokenKey) {
+    state.ctrOrderId = orderId;
+    state.ctrTokenKey = tokenKey;
+    state.ctrPhotos = [];
+    showView('loading');
+    const url = new URL(API_URL);
+    url.searchParams.set('action', 'contractorOrder');
+    url.searchParams.set('ot', orderId);
+    url.searchParams.set('k', tokenKey);
+    try {
+      const res = await fetch(url.toString(), { method: 'GET' });
+      const json = await res.json();
+      if (!json || !json.ok || !json.orden) {
+        showErrorState((json && json.error) || 'Enlace de contratista inválido.');
+        return;
+      }
+      renderContractorView(json.orden);
+    } catch (err) {
+      showErrorState('No se pudo cargar la orden de trabajo. Revisa tu conexión.');
+    }
+  }
+
+  function renderContractorView(o) {
+    state.ctrOrder = o;
+    document.title = 'OT ' + o.id + ' · ' + o.edificioNombre;
+    document.getElementById('header-building-name').textContent = o.edificioNombre || 'GCO Contratista';
+    document.getElementById('ctr-title').textContent = o.titulo || ('Orden ' + o.id);
+    document.getElementById('ctr-subtitle').textContent = o.id + ' · ' + o.edificioNombre + ' · ' + o.equipoNombre + ' (' + o.prioridad + ')';
+    document.getElementById('ctr-detail').textContent = o.detalle || 'Sin instrucciones adicionales.';
+
+    const pill = document.getElementById('ctr-status-pill');
+    const estLow = String(o.estado || 'Pendiente').toLowerCase();
+    if (pill) {
+      pill.textContent = o.estado || 'Pendiente';
+      pill.className = 'px-gutter-sm py-0.5 rounded-full font-label text-[11px] shrink-0 ' + (
+        estLow === 'completada'
+          ? 'bg-success-container text-on-success-container'
+          : (estLow === 'en curso' ? 'bg-primary-container text-on-primary-container' : 'bg-warning-container text-on-warning-container')
+      );
+    }
+
+    const techInp = document.getElementById('ctr-tech-name');
+    if (techInp && o.tecnicoExterno && !techInp.value) techInp.value = o.tecnicoExterno;
+
+    const ciBadge = document.getElementById('ctr-checkin-badge');
+    if (ciBadge) {
+      ciBadge.textContent = o.checkInHora ? ('✓ Llegada: ' + o.checkInHora) : 'Sin check-in aún';
+    }
+
+    const formClose = document.getElementById('ctr-complete-form');
+    const doneBox = document.getElementById('ctr-done-box');
+    const doneMeta = document.getElementById('ctr-done-meta');
+    if (estLow === 'completada') {
+      if (formClose) formClose.classList.add('hidden');
+      if (doneBox) {
+        doneBox.classList.remove('hidden');
+        doneBox.classList.add('flex');
+      }
+      if (doneMeta) {
+        doneMeta.textContent = 'Técnico: ' + (o.tecnicoExterno || '--') + ' · Salida: ' + (o.checkOutHora || '--') + (o.observacionCierre ? ' · ' + o.observacionCierre : '');
+      }
+    } else {
+      if (formClose) formClose.classList.remove('hidden');
+      if (doneBox) {
+        doneBox.classList.add('hidden');
+        doneBox.classList.remove('flex');
+      }
+    }
+
+    showView('contractor');
+    setupContractorSignaturePad();
+  }
+
+  function setupContractorSignaturePad() {
+    const canvas = document.getElementById('ctr-sig-canvas');
+    if (!canvas || canvas.dataset.bound === '1') return;
+    canvas.dataset.bound = '1';
+    const ctx = canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width > 0) canvas.width = Math.round(rect.width);
+    ctx.strokeStyle = '#0F2942';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    let drawing = false;
+    const getPos = function (ev) {
+      const r = canvas.getBoundingClientRect();
+      const pt = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+      return { x: (pt.clientX - r.left) * (canvas.width / (r.width || canvas.width)), y: (pt.clientY - r.top) * (canvas.height / (r.height || canvas.height)) };
+    };
+    const start = function (ev) { drawing = true; const p = getPos(ev); ctx.beginPath(); ctx.moveTo(p.x, p.y); canvas.dataset.signed = '1'; };
+    const move = function (ev) { if (!drawing) return; ev.preventDefault(); const p = getPos(ev); ctx.lineTo(p.x, p.y); ctx.stroke(); };
+    const end = function () { drawing = false; };
+    canvas.addEventListener('mousedown', start);
+    canvas.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', end);
+    canvas.addEventListener('touchstart', start, { passive: true });
+    canvas.addEventListener('touchmove', move, { passive: false });
+    canvas.addEventListener('touchend', end);
+  }
+
+  function renderCtrPhotosPreview() {
+    const wrap = document.getElementById('ctr-photo-preview');
+    const lbl = document.getElementById('ctr-photo-label');
+    if (!wrap || !lbl) return;
+    if (state.ctrPhotos.length === 0) {
+      lbl.textContent = 'Adjuntar fotos antes / después (hasta 6)';
+      wrap.classList.add('hidden');
+      wrap.classList.remove('flex');
+      wrap.innerHTML = '';
+      return;
+    }
+    lbl.textContent = state.ctrPhotos.length + (state.ctrPhotos.length === 1 ? ' foto adjunta' : ' fotos adjuntas');
+    wrap.classList.remove('hidden');
+    wrap.classList.add('flex');
+    wrap.innerHTML = state.ctrPhotos.map(function (src, idx) {
+      return (
+        '<div class="relative w-16 h-16 shrink-0">' +
+          '<img src="' + src + '" alt="Foto OT ' + (idx + 1) + '" class="w-16 h-16 object-cover rounded-sm border border-outline">' +
+          '<button type="button" data-rm-ctr-photo="' + idx + '" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-error text-on-secondary text-[12px] flex items-center justify-center shadow">×</button>' +
+        '</div>'
+      );
+    }).join('');
+    wrap.querySelectorAll('[data-rm-ctr-photo]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.ctrPhotos.splice(Number(b.getAttribute('data-rm-ctr-photo')), 1);
+        renderCtrPhotosPreview();
+      });
+    });
+  }
+
+  function bindContractorEvents() {
+    const btnCheckIn = document.getElementById('btn-ctr-checkin');
+    if (btnCheckIn) {
+      btnCheckIn.addEventListener('click', async function () {
+        const tech = (document.getElementById('ctr-tech-name') && document.getElementById('ctr-tech-name').value || '').trim();
+        if (!tech) {
+          showToast('Escribe tu nombre y empresa antes de registrar llegada.', true);
+          return;
+        }
+        setLoadingBtn(btnCheckIn, true, 'Registrando...');
+        const res = await postApi({
+          action: 'contractorCheckIn',
+          orderId: state.ctrOrderId,
+          k: state.ctrTokenKey,
+          tecnicoExterno: tech,
+        });
+        setLoadingBtn(btnCheckIn, false, 'Registrar Llegada ahora');
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo registrar check-in', true);
+          return;
+        }
+        const ciBadge = document.getElementById('ctr-checkin-badge');
+        if (ciBadge) ciBadge.textContent = '✓ Llegada: ' + res.checkInHora;
+        showToast(res.message);
+      });
+    }
+
+    const btnSigClear = document.getElementById('btn-ctr-sig-clear');
+    if (btnSigClear) {
+      btnSigClear.addEventListener('click', function () {
+        const c = document.getElementById('ctr-sig-canvas');
+        if (!c) return;
+        c.getContext('2d').clearRect(0, 0, c.width, c.height);
+        c.dataset.signed = '0';
+      });
+    }
+
+    const btnPhotos = document.getElementById('btn-ctr-photos');
+    const photoInp = document.getElementById('ctr-photo-input');
+    if (btnPhotos && photoInp) {
+      btnPhotos.addEventListener('click', function () { photoInp.click(); });
+      photoInp.addEventListener('change', async function (e) {
+        const files = Array.from(e.target.files || []);
+        for (let i = 0; i < files.length; i++) {
+          if (state.ctrPhotos.length >= 6) break;
+          try {
+            const bName = (state.ctrOrder && state.ctrOrder.edificioNombre) || 'OT';
+            const comp = await compressImage(files[i], 960, 0.75, getPhotoStampText(bName));
+            state.ctrPhotos.push(comp.dataUrl);
+          } catch (err) {}
+        }
+        renderCtrPhotosPreview();
+        e.target.value = '';
+      });
+    }
+
+    const formClose = document.getElementById('ctr-complete-form');
+    if (formClose) {
+      formClose.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const tech = (document.getElementById('ctr-tech-name') && document.getElementById('ctr-tech-name').value || '').trim();
+        const obs = (document.getElementById('ctr-notes') && document.getElementById('ctr-notes').value || '').trim();
+        const est = (document.getElementById('ctr-state') && document.getElementById('ctr-state').value) || 'Operativo';
+        if (!tech || !obs) {
+          showToast('Completa tu nombre/empresa y el detalle del trabajo.', true);
+          return;
+        }
+        const sigCanvas = document.getElementById('ctr-sig-canvas');
+        const firmaBase64 = (sigCanvas && sigCanvas.dataset.signed === '1') ? sigCanvas.toDataURL('image/png') : '';
+        const btn = document.getElementById('btn-ctr-complete');
+        setLoadingBtn(btn, true, 'Guardando cierre...');
+        const res = await postApi({
+          action: 'contractorCompleteOrder',
+          orderId: state.ctrOrderId,
+          k: state.ctrTokenKey,
+          tecnicoExterno: tech,
+          observaciones: obs,
+          estadoResultante: est,
+          fotos: state.ctrPhotos,
+          firmaBase64: firmaBase64,
+        });
+        setLoadingBtn(btn, false, 'Cerrar Trabajo y Registrar Salida');
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo cerrar la orden', true);
+          return;
+        }
+        showToast(res.message);
+        loadContractorOrderView(state.ctrOrderId, state.ctrTokenKey);
+      });
     }
   }
 })();

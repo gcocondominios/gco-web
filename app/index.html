@@ -13,7 +13,7 @@
 
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Red+Hat+Mono:wght@500&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=20261208a">
+  <link rel="stylesheet" href="./style.css?v=20261208e">
 </head>
 <body class="bg-surface text-on-surface font-body antialiased">
 
@@ -57,13 +57,53 @@
       </div>
     </div>
 
+    <!-- Banner de Vista Previa de Rol (solo Admin simulando Operador o Comité) -->
+    <div id="role-preview-banner" class="hidden flex-wrap items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-warning-container text-on-warning-container border border-warning">
+      <div class="flex items-center gap-gutter-xs min-w-0">
+        <span class="material-symbols-outlined text-[18px] text-warning shrink-0" aria-hidden="true">visibility</span>
+        <span id="role-preview-banner-text" class="font-label text-label-sm">Vista previa activa</span>
+      </div>
+      <div class="flex items-center gap-gutter-xs flex-wrap">
+        <button type="button" data-preview-role="operaciones" class="preview-role-chip px-2 py-0.5 rounded-full border border-outline bg-surface-card text-on-surface font-label text-[11px] hover:opacity-90">Operador</button>
+        <button type="button" data-preview-role="comite" class="preview-role-chip px-2 py-0.5 rounded-full border border-outline bg-surface-card text-on-surface font-label text-[11px] hover:opacity-90">Comité</button>
+        <button id="btn-exit-preview" type="button" class="px-gutter-sm py-0.5 rounded-full bg-secondary text-on-secondary font-label text-[11px] hover:bg-primary transition-colors duration-state-change">Volver a Admin</button>
+      </div>
+    </div>
+
+    <!-- Banner persistente de Levantamiento en curso (solo Admin) -->
+    <div id="lev-resume-banner" class="hidden flex-wrap items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-primary-container text-on-primary-container border border-primary/20">
+      <div class="flex items-center gap-gutter-xs min-w-0">
+        <span class="material-symbols-outlined text-[18px] text-primary shrink-0" aria-hidden="true">history</span>
+        <span id="lev-resume-banner-text" class="font-label text-label-sm">Levantamiento en curso respaldado</span>
+      </div>
+      <button id="btn-lev-resume" type="button" class="px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-[11px] hover:bg-secondary transition-colors duration-state-change shrink-0">Continuar ahora</button>
+    </div>
+
+    <!-- Banner persistente de Ronda de Jornada en curso (Admin / Operaciones) -->
+    <div id="ronda-resume-banner" class="hidden flex-wrap items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-primary-container text-on-primary-container border border-primary/20">
+      <div class="flex items-center gap-gutter-xs min-w-0">
+        <span class="material-symbols-outlined text-[18px] text-primary shrink-0" aria-hidden="true">fact_check</span>
+        <span id="ronda-resume-banner-text" class="font-label text-label-sm">Ronda en curso respaldada</span>
+      </div>
+      <button id="btn-ronda-resume" type="button" class="px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-[11px] hover:bg-secondary transition-colors duration-state-change shrink-0">Continuar ronda</button>
+    </div>
+
+    <!-- Banner global de Cortes y Contingencias activas (visible en comunidad/equipo) -->
+    <section id="active-outages-banner" class="hidden flex-col gap-gutter-xs" aria-label="Contingencias activas"></section>
+
     <!-- Barra de herramientas según rol (Técnico / Admin) -->
     <section id="role-actions-bar" class="hidden flex-col gap-gutter-sm">
-      <div class="flex items-center justify-between px-gutter-xs">
+      <div class="flex items-center justify-between flex-wrap gap-gutter-xs px-gutter-xs">
         <span id="role-session-badge" class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-primary">
           <span class="material-symbols-outlined text-[16px]" aria-hidden="true">verified_user</span>
           <span id="role-session-text">Sesión activa</span>
         </span>
+        <div id="admin-role-switcher" class="hidden items-center gap-gutter-xs flex-wrap">
+          <span class="font-label text-[11px] text-on-surface-variant">Ver como:</span>
+          <button type="button" data-preview-role="" class="preview-role-chip px-2 py-0.5 rounded-full bg-primary text-on-primary border border-primary font-label text-[11px]">Admin</button>
+          <button type="button" data-preview-role="operaciones" class="preview-role-chip px-2 py-0.5 rounded-full bg-surface-card text-on-surface-variant border border-outline font-label text-[11px] hover:bg-surface-subtle">Operador</button>
+          <button type="button" data-preview-role="comite" class="preview-role-chip px-2 py-0.5 rounded-full bg-surface-card text-on-surface-variant border border-outline font-label text-[11px] hover:bg-surface-subtle">Comité</button>
+        </div>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm" id="role-buttons-grid">
         <button id="btn-open-maintenance" type="button" class="hidden w-full items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-secondary text-on-secondary shadow-sm hover:bg-primary transition-colors duration-state-change">
@@ -142,6 +182,73 @@
           <p class="font-body text-body-sm text-on-surface-variant">Cargando comunidades...</p>
         </div>
       </section>
+    </main>
+
+    <!-- VISTA CONTRATISTA EXTERNO (LINK MÁGICO SIN CLAVE PARA CHECK-IN / CIERRE OT) -->
+    <main id="view-contractor" class="hidden flex-col gap-section flex-1">
+      <article class="w-full bg-surface-card rounded-lg border border-outline-subtle p-gutter-xl shadow-gco flex flex-col gap-gutter-md">
+        <header class="flex items-start justify-between gap-gutter-sm flex-wrap">
+          <div class="flex flex-col gap-gutter-xs min-w-0">
+            <span class="font-label text-[11px] text-primary uppercase tracking-wide">Portal Contratista · Orden de Trabajo</span>
+            <h1 id="ctr-title" class="font-headline text-headline-md text-on-surface">Cargando orden...</h1>
+            <p id="ctr-subtitle" class="font-mono text-mono-sm text-on-surface-variant">--</p>
+          </div>
+          <span id="ctr-status-pill" class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-[11px] shrink-0">Pendiente</span>
+        </header>
+        <p id="ctr-detail" class="font-body text-body-sm text-on-surface-variant bg-surface-subtle rounded-md border border-outline p-gutter-md"></p>
+
+        <div id="ctr-checkin-box" class="bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-sm">
+          <span class="font-label text-label-sm text-on-surface">1. Registro de llegada (Check-in en edificio)</span>
+          <input id="ctr-tech-name" type="text" required placeholder="Tu nombre y empresa (ej. Juan Pérez · Otis)" class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
+          <div class="flex items-center justify-between gap-gutter-sm flex-wrap">
+            <button id="btn-ctr-checkin" type="button" class="min-h-[40px] px-gutter-lg py-gutter-xs rounded-md bg-secondary text-on-secondary font-label text-label-sm hover:bg-primary transition-colors duration-state-change inline-flex items-center gap-1">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">login</span>
+              <span>Registrar Llegada ahora</span>
+            </button>
+            <span id="ctr-checkin-badge" class="font-mono text-[11px] text-on-surface-variant">Sin check-in aún</span>
+          </div>
+        </div>
+
+        <form id="ctr-complete-form" class="bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-md">
+          <span class="font-label text-label-sm text-on-surface">2. Evidencia de término y cierre</span>
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="ctr-state" class="font-label text-label-sm text-on-surface-variant">Estado final del equipo</label>
+            <select id="ctr-state" class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
+              <option value="Operativo">Operativo (Normal)</option>
+              <option value="En Observacion">En Observación</option>
+              <option value="Fuera de Servicio">Fuera de Servicio</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="ctr-notes" class="font-label text-label-sm text-on-surface-variant">Trabajo realizado y repuestos utilizados</label>
+            <textarea id="ctr-notes" rows="3" required placeholder="Describe la reparación, pruebas y observaciones..." class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary"></textarea>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <input id="ctr-photo-input" type="file" accept="image/*" multiple class="hidden">
+            <button id="btn-ctr-photos" type="button" class="w-full flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md border border-dashed border-primary bg-primary-container text-on-primary-container font-label text-label-sm hover:bg-outline">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add_a_photo</span>
+              <span id="ctr-photo-label">Adjuntar fotos antes / después (hasta 6)</span>
+            </button>
+            <div id="ctr-photo-preview" class="hidden flex-wrap gap-gutter-xs mt-gutter-xs"></div>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-on-surface-variant">Firma del técnico en pantalla</span>
+              <button type="button" id="btn-ctr-sig-clear" class="font-label text-[11px] text-primary hover:underline">Limpiar firma</button>
+            </div>
+            <canvas id="ctr-sig-canvas" class="w-full rounded-md border border-outline bg-white" height="120" style="touch-action:none;"></canvas>
+          </div>
+          <button id="btn-ctr-complete" type="submit" class="w-full min-h-[46px] inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-md bg-primary text-on-primary shadow-sm hover:bg-secondary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">task_alt</span>
+            <span class="font-label text-label-lg">Cerrar Trabajo y Registrar Salida</span>
+          </button>
+        </form>
+
+        <div id="ctr-done-box" class="hidden flex-col gap-gutter-xs rounded-lg bg-success-container text-on-success-container border border-success/30 p-gutter-md">
+          <span class="font-label text-label-md">✓ Orden completada y guardada en la hoja de vida</span>
+          <span id="ctr-done-meta" class="font-body text-body-sm"></span>
+        </div>
+      </article>
     </main>
 
     <!-- VISTA 1: FICHA DE EQUIPO INDIVIDUAL -->
@@ -832,6 +939,10 @@
           <span class="font-label text-label-lg">Resumen Ejecutivo con IA</span>
         </button>
       </div>
+      <button id="btn-committee-send-monthly" type="button" class="hidden w-full min-h-[40px] items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded-md bg-secondary text-on-secondary font-label text-label-sm hover:bg-primary transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">mark_email_read</span>
+        <span>Enviar Resumen Mensual por Correo al Comité</span>
+      </button>
 
       <form id="committee-ai-ask-form" class="flex items-center gap-gutter-sm">
         <input id="committee-ai-question" type="text" required placeholder="Preguntar a GCO IA sobre este edificio (ej. ¿Qué vence este mes?)" class="flex-1 rounded-md border border-outline bg-surface-subtle text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
@@ -845,6 +956,16 @@
         </div>
         <div id="committee-rondas-list" class="flex flex-col gap-gutter-sm">
           <p class="font-body text-body-sm text-on-surface-variant">Cargando rondas...</p>
+        </div>
+      </div>
+
+      <div id="committee-capex-section" class="flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-sm flex-wrap">
+          <h3 class="font-headline text-title-sm text-on-surface">Proyección CapEx y Fondo de Reserva (12–36 meses)</h3>
+          <span class="font-label text-[11px] text-on-surface-variant">Vida útil y fallas</span>
+        </div>
+        <div id="committee-capex-list" class="flex flex-col gap-gutter-sm">
+          <p class="font-body text-body-sm text-on-surface-variant">Calculando proyección de activos...</p>
         </div>
       </div>
 
@@ -915,6 +1036,10 @@
         </div>
         <div class="w-full h-2 rounded-full bg-surface-variant overflow-hidden">
           <div id="ronda-progress-bar" class="h-full bg-primary rounded-full transition-all duration-300" style="width:0%"></div>
+        </div>
+        <div id="ronda-autosave-indicator" class="flex items-center gap-1 text-[11px] text-on-surface-variant mt-0.5">
+          <span class="material-symbols-outlined text-[14px] text-success shrink-0" aria-hidden="true">verified_user</span>
+          <span id="ronda-autosave-text" class="font-label text-[11px]">Respaldo automático activo · Protegido en IndexedDB</span>
         </div>
       </div>
 
@@ -1121,6 +1246,31 @@
             <input id="edit-eq-serie" type="text" class="w-full rounded-md border border-outline bg-surface-subtle text-on-surface font-mono text-body-sm px-gutter-sm py-gutter-xs">
           </div>
         </div>
+        <div class="grid grid-cols-2 gap-gutter-xs pt-gutter-xs border-t border-outline-subtle">
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="edit-eq-anio" class="font-label text-[11px] text-on-surface-variant">Año instalación (CapEx)</label>
+            <input id="edit-eq-anio" type="number" min="1970" max="2035" placeholder="Ej. 2018" class="w-full rounded-md border border-outline bg-surface-subtle text-on-surface font-mono text-body-sm px-gutter-sm py-gutter-xs">
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="edit-eq-vida" class="font-label text-[11px] text-on-surface-variant">Vida útil est. (años)</label>
+            <input id="edit-eq-vida" type="number" min="1" max="50" placeholder="Ej. 15" class="w-full rounded-md border border-outline bg-surface-subtle text-on-surface font-mono text-body-sm px-gutter-sm py-gutter-xs">
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="edit-eq-condicion" class="font-label text-[11px] text-on-surface-variant">Condición física (1–5)</label>
+            <select id="edit-eq-condicion" class="w-full rounded-md border border-outline bg-surface-subtle text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs">
+              <option value="">Sin evaluar</option>
+              <option value="5">5 - Excelente</option>
+              <option value="4">4 - Buena</option>
+              <option value="3">3 - Regular</option>
+              <option value="2">2 - Desgastado</option>
+              <option value="1">1 - Crítico</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="edit-eq-capex" class="font-label text-[11px] text-on-surface-variant">Costo reemplazo CLP</label>
+            <input id="edit-eq-capex" type="number" min="0" step="50000" placeholder="Ej. 4500000" class="w-full rounded-md border border-outline bg-surface-subtle text-on-surface font-mono text-body-sm px-gutter-sm py-gutter-xs">
+          </div>
+        </div>
         <button id="btn-edit-eq-submit" type="submit" class="w-full min-h-[44px] mt-gutter-xs rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-secondary transition-colors duration-state-change">Guardar cambios del equipo</button>
       </form>
     </div>
@@ -1226,13 +1376,19 @@
         </div>
       </div>
 
-      <!-- Barra de inicio de ronda y cronómetro 25 min -->
-      <div class="flex items-center justify-between gap-gutter-sm flex-wrap bg-surface-subtle rounded-md border border-outline px-gutter-md py-gutter-xs">
-        <button type="button" id="btn-lev-start" class="inline-flex items-center gap-1 px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-[12px] hover:bg-secondary transition-colors duration-state-change">
-          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">play_arrow</span>
-          <span id="lev-start-label">Iniciar levantamiento</span>
-        </button>
-        <span id="lev-timer-badge" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Sin iniciar · Meta 25 min</span>
+      <!-- Barra de inicio de ronda, cronómetro 25 min y respaldo continuo -->
+      <div class="bg-surface-subtle rounded-md border border-outline px-gutter-md py-gutter-xs flex flex-col gap-1">
+        <div class="flex items-center justify-between gap-gutter-sm flex-wrap">
+          <button type="button" id="btn-lev-start" class="inline-flex items-center gap-1 px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-[12px] hover:bg-secondary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">play_arrow</span>
+            <span id="lev-start-label">Iniciar levantamiento</span>
+          </button>
+          <span id="lev-timer-badge" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Sin iniciar · Meta 25 min</span>
+        </div>
+        <div id="lev-autosave-indicator" class="flex items-center gap-1 text-[11px] text-on-surface-variant">
+          <span class="material-symbols-outlined text-[14px] text-success shrink-0" aria-hidden="true">verified_user</span>
+          <span id="lev-autosave-text" class="font-label text-[11px]">Respaldo automático activo · Protegido ante llamadas o cierre</span>
+        </div>
       </div>
 
       <!-- Progreso -->
@@ -1252,7 +1408,7 @@
           <span>Mapa de espacios (toca un punto para ir directo)</span>
           <span>○ Pend. · ✓ OK · ! Obs/Crít · ? Sin info · — N/A</span>
         </div>
-        <div id="lev-visual-map" class="flex flex-wrap gap-gutter-xs overflow-y-auto p-gutter-xs rounded-md bg-surface-subtle border border-outline" style="max-height:140px"></div>
+        <div id="lev-visual-map" class="flex flex-col gap-gutter-sm overflow-y-auto p-gutter-sm rounded-md bg-surface-subtle border border-outline" style="max-height:190px"></div>
       </div>
 
       <!-- Formulario punto por punto -->
@@ -1383,7 +1539,7 @@
     <span id="toast-message" class="font-label text-label-md truncate">Acción registrada</span>
   </div>
 
-  <script src="./qrcode.min.js?v=20261208a"></script>
-  <script src="./app.js?v=20261208a"></script>
+  <script src="./qrcode.min.js?v=20261208e"></script>
+  <script src="./app.js?v=20261208e"></script>
 </body>
 </html>
