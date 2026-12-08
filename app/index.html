@@ -13,7 +13,7 @@
 
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Red+Hat+Mono:wght@500&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=20261127a">
+  <link rel="stylesheet" href="./style.css?v=20261208a">
 </head>
 <body class="bg-surface text-on-surface font-body antialiased">
 
@@ -73,6 +73,10 @@
         <button id="btn-open-ronda" type="button" class="hidden w-full items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-primary text-on-primary shadow-sm hover:bg-secondary transition-colors duration-state-change">
           <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fact_check</span>
           <span class="font-label text-label-lg">Informe de Ronda · PDF Comité</span>
+        </button>
+        <button id="btn-open-levantamiento" type="button" class="hidden w-full items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-secondary text-on-secondary shadow-sm hover:bg-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_paste_search</span>
+          <span class="font-label text-label-lg">Levantamiento 25 min (Solo Admin)</span>
         </button>
         <button id="btn-open-admin" type="button" class="hidden w-full items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-primary-container text-on-primary-container border border-primary/20 hover:bg-outline transition-colors duration-state-change">
           <span class="material-symbols-outlined text-[20px]" aria-hidden="true">admin_panel_settings</span>
@@ -1191,13 +1195,195 @@
     </div>
   </div>
 
+  <!-- BOTTOM SHEET 11: LEVANTAMIENTO DE INFORMACIÓN EN 25 MINUTOS (SOLO ADMIN) -->
+  <div id="modal-levantamiento" class="fixed inset-0 z-50 hidden items-end md:items-center justify-center bg-secondary/45 md:p-6" role="dialog" aria-modal="true" aria-labelledby="sheet-lev-title">
+    <div class="sheet-panel w-full max-w-md md:max-w-2xl bg-surface-card rounded-t-xl md:rounded-xl shadow-lg p-gutter-xl pt-gutter-md flex flex-col gap-gutter-md">
+      <div class="w-10 h-1 rounded-full bg-outline mx-auto md:hidden" aria-hidden="true"></div>
+
+      <header class="flex items-start justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs min-w-0">
+          <h2 id="sheet-lev-title" class="font-headline text-headline-md text-on-surface">Levantamiento de Información (25 min)</h2>
+          <p id="lev-header-subtitle" class="font-body text-body-sm text-on-surface-variant truncate">Solo Administración · Espacios comunes, mantenedores y hasta 10 fotos/espacio</p>
+        </div>
+        <button type="button" data-close-modal="modal-levantamiento" aria-label="Cerrar levantamiento" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-variant text-on-surface hover:bg-outline transition-colors duration-state-change shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- Datos editables del edificio (variable / prospecto) -->
+      <div class="bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-xs flex-wrap">
+          <label for="lev-building-name" class="font-label text-label-sm text-on-surface">Nombre del edificio / comunidad (editable)</label>
+          <button type="button" id="btn-lev-use-current" class="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-surface-card border border-outline text-primary font-label text-[11px] hover:bg-primary-container">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">apartment</span>
+            <span>Usar comunidad actual</span>
+          </button>
+        </div>
+        <input id="lev-building-name" type="text" placeholder="Ej. Edificio Parque Mar / Condominio Nuevo..." class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-xs">
+          <input id="lev-building-address" type="text" placeholder="Dirección / Comuna (opcional)" class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-xs focus:border-primary focus:ring-primary">
+          <input id="lev-building-contact" type="text" placeholder="Contacto / Comité presente (opcional)" class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-xs focus:border-primary focus:ring-primary">
+        </div>
+      </div>
+
+      <!-- Barra de inicio de ronda y cronómetro 25 min -->
+      <div class="flex items-center justify-between gap-gutter-sm flex-wrap bg-surface-subtle rounded-md border border-outline px-gutter-md py-gutter-xs">
+        <button type="button" id="btn-lev-start" class="inline-flex items-center gap-1 px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-[12px] hover:bg-secondary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">play_arrow</span>
+          <span id="lev-start-label">Iniciar levantamiento</span>
+        </button>
+        <span id="lev-timer-badge" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Sin iniciar · Meta 25 min</span>
+      </div>
+
+      <!-- Progreso -->
+      <div id="lev-progress-wrap" class="flex flex-col gap-1">
+        <div class="flex items-center justify-between font-label text-[11px] text-on-surface-variant">
+          <span id="lev-progress-text">Evaluados 0 de 24 puntos</span>
+          <span id="lev-progress-pct" class="tabular-nums">0%</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-surface-variant overflow-hidden">
+          <div id="lev-progress-bar" class="h-full bg-primary rounded-full transition-all duration-300" style="width:0%"></div>
+        </div>
+      </div>
+
+      <!-- Recorrido visual interactivo -->
+      <div id="lev-visual-map-wrap" class="flex flex-col gap-gutter-xs">
+        <div class="flex items-center justify-between gap-gutter-xs flex-wrap font-label text-[11px] text-on-surface-variant">
+          <span>Mapa de espacios (toca un punto para ir directo)</span>
+          <span>○ Pend. · ✓ OK · ! Obs/Crít · ? Sin info · — N/A</span>
+        </div>
+        <div id="lev-visual-map" class="flex flex-wrap gap-gutter-xs overflow-y-auto p-gutter-xs rounded-md bg-surface-subtle border border-outline" style="max-height:140px"></div>
+      </div>
+
+      <!-- Formulario punto por punto -->
+      <form id="lev-item-form" class="bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between gap-gutter-xs flex-wrap">
+            <label for="lev-area-select" class="font-label text-label-sm text-on-surface">1. Espacio común / certificación</label>
+            <div class="flex items-center gap-gutter-xs flex-wrap">
+              <button type="button" id="btn-lev-quick-ok" class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-success-container text-on-success-container border border-success/40 font-label text-[11px] hover:opacity-90">
+                <span>✓ Operativo</span>
+              </button>
+              <button type="button" id="btn-lev-quick-noinfo" class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-primary-container text-on-primary-container border border-primary/20 font-label text-[11px] hover:opacity-90">
+                <span>? Sin info</span>
+              </button>
+              <button type="button" id="btn-lev-quick-noexist" class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-surface-variant text-on-surface-variant border border-outline font-label text-[11px] hover:opacity-90">
+                <span>— No existe</span>
+              </button>
+            </div>
+          </div>
+          <select id="lev-area-select" required class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary"></select>
+          <div class="flex items-center gap-gutter-xs">
+            <input id="lev-custom-area-input" type="text" placeholder="Agregar otro espacio (ej. Sauna, Lavandería, Gimnasio)..." class="flex-1 rounded-md border border-outline bg-surface-card text-on-surface font-body text-[12px] px-gutter-sm py-gutter-xs focus:border-primary focus:ring-primary">
+            <button type="button" id="btn-lev-add-custom" class="px-gutter-md py-gutter-xs rounded-md bg-surface-card border border-outline text-primary font-label text-[12px] hover:bg-primary-container shrink-0">+ Agregar</button>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-sm text-on-surface">2. Estado del espacio</span>
+          <div class="flex flex-wrap gap-gutter-xs">
+            <button type="button" data-lev-state="Operativo" class="lev-state-chip px-gutter-sm py-gutter-xs rounded-md bg-success-container text-on-success-container border border-success font-label text-[12px]">Operativo</button>
+            <button type="button" data-lev-state="Con observación" class="lev-state-chip px-gutter-sm py-gutter-xs rounded-md bg-surface-card text-on-surface-variant border border-outline font-label text-[12px]">Con observación</button>
+            <button type="button" data-lev-state="Crítico" class="lev-state-chip px-gutter-sm py-gutter-xs rounded-md bg-surface-card text-on-surface-variant border border-outline font-label text-[12px]">Crítico</button>
+            <button type="button" data-lev-state="Sin información" class="lev-state-chip px-gutter-sm py-gutter-xs rounded-md bg-surface-card text-on-surface-variant border border-outline font-label text-[12px]">Sin información</button>
+            <button type="button" data-lev-state="No existe" class="lev-state-chip px-gutter-sm py-gutter-xs rounded-md bg-surface-card text-on-surface-variant border border-outline font-label text-[12px]">No existe</button>
+          </div>
+        </div>
+
+        <div id="lev-maintainer-section" class="grid grid-cols-1 md:grid-cols-2 gap-gutter-xs">
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="lev-maintainer-name" class="font-label text-label-sm text-on-surface">3. Nombre del mantenedor / empresa</label>
+            <input id="lev-maintainer-name" type="text" placeholder="Ej. Otis, TecnoBombas, Sin contrato..." class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="lev-maintainer-contact" class="font-label text-label-sm text-on-surface">Datos mantenedor / vigencia sello</label>
+            <input id="lev-maintainer-contact" type="text" placeholder="Tel, correo o vence DD/MM/AAAA..." class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between gap-gutter-xs flex-wrap">
+            <label for="lev-notes" class="font-label text-label-sm text-on-surface">4. Estado técnico y observaciones</label>
+            <div class="flex items-center gap-gutter-xs">
+              <button type="button" id="btn-lev-voice" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-surface-card border border-outline text-on-surface font-label text-[11px] hover:bg-surface-variant">
+                <span class="material-symbols-outlined text-[14px] text-error" aria-hidden="true">mic</span>
+                <span id="lev-voice-label">Dictar</span>
+              </button>
+              <button type="button" id="btn-lev-ai-polish" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-primary-container text-on-primary-container border border-primary/20 font-label text-[11px] hover:bg-outline">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">auto_awesome</span>
+                <span>Mejorar con IA</span>
+              </button>
+            </div>
+          </div>
+          <textarea id="lev-notes" rows="3" placeholder="Describe estado físico, equipos observados, vencimientos o falta de antecedentes..." class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary"></textarea>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <input id="lev-photo-input" type="file" accept="image/*" multiple class="hidden">
+          <button id="btn-lev-photos" type="button" class="w-full flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md border border-dashed border-primary bg-primary-container/60 text-on-primary-container font-label text-label-sm hover:bg-outline">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add_a_photo</span>
+            <span id="lev-photo-label">Adjuntar fotos de este espacio (hasta 10)</span>
+          </button>
+          <div id="lev-photo-preview" class="hidden flex-wrap gap-gutter-xs mt-gutter-xs"></div>
+        </div>
+
+        <div class="flex items-center gap-gutter-xs">
+          <button type="submit" id="btn-lev-save-point" class="flex-1 min-h-[42px] inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-md bg-secondary text-on-secondary font-label text-label-md hover:bg-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add_circle</span>
+            <span id="lev-add-btn-label">Guardar punto y avanzar</span>
+          </button>
+          <button type="button" id="btn-lev-cancel-edit" class="hidden min-h-[42px] px-gutter-md rounded-md bg-surface-card border border-outline text-on-surface-variant font-label text-label-sm">Cancelar</button>
+        </div>
+      </form>
+
+      <!-- Lista de puntos registrados -->
+      <div class="flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h3 id="lev-list-title" class="font-headline text-title-sm text-on-surface">Puntos evaluados (0)</h3>
+          <button type="button" id="btn-lev-clear" class="font-label text-label-sm text-error hover:underline">Reiniciar borrador</button>
+        </div>
+        <div id="lev-items-list" class="flex flex-col gap-gutter-sm"></div>
+      </div>
+
+      <!-- Resultado PDF guardado en Drive -->
+      <div id="lev-backup-banner" class="hidden flex-col gap-gutter-sm rounded-lg bg-success-container text-on-success-container border border-success/30 p-gutter-md">
+        <div class="flex items-center gap-gutter-xs font-label text-label-md">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">cloud_done</span>
+          <span id="lev-backup-title">Levantamiento registrado y PDF guardado en Drive</span>
+        </div>
+        <div class="grid grid-cols-2 gap-gutter-xs">
+          <button id="btn-lev-download-pdf" type="button" class="min-h-[40px] rounded-md bg-primary text-on-primary font-label text-label-sm inline-flex items-center justify-center gap-1 px-gutter-sm">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+            <span>Guardar PDF</span>
+          </button>
+          <button id="btn-lev-share-pdf" type="button" class="min-h-[40px] rounded-md bg-secondary text-on-secondary font-label text-label-sm inline-flex items-center justify-center gap-1 px-gutter-sm">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">share</span>
+            <span>Enviar PDF</span>
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-gutter-sm flex-wrap text-[12px]">
+          <div class="flex items-center gap-gutter-md flex-wrap">
+            <a id="lev-backup-pdf-link" href="#" target="_blank" rel="noopener noreferrer" class="underline font-label text-primary">Abrir PDF en Drive</a>
+            <a id="lev-backup-folder-link" href="#" target="_blank" rel="noopener noreferrer" class="underline font-label text-on-success-container">Ver carpeta</a>
+          </div>
+          <button id="btn-lev-finish-new" type="button" class="px-gutter-sm py-1 rounded-md bg-surface-card border border-success/40 text-on-success-container font-label text-[11px]">Nuevo levantamiento</button>
+        </div>
+      </div>
+
+      <button id="btn-lev-finish-pdf" type="button" disabled class="w-full min-h-[46px] inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-md bg-primary text-on-primary shadow-sm hover:bg-secondary transition-colors duration-state-change disabled:opacity-40 disabled:cursor-not-allowed">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">picture_as_pdf</span>
+        <span id="lev-pdf-btn-label" class="font-label text-label-lg">Terminar Levantamiento y Generar PDF</span>
+      </button>
+    </div>
+  </div>
+
   <!-- Lightweight Feedback Toast -->
   <div id="feedback-toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] hidden items-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-full bg-secondary text-on-secondary shadow-md max-w-[90vw]" role="status" aria-live="polite">
     <span id="toast-icon" class="material-symbols-outlined text-[18px] text-success shrink-0" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">check_circle</span>
     <span id="toast-message" class="font-label text-label-md truncate">Acción registrada</span>
   </div>
 
-  <script src="./qrcode.min.js?v=20261127a"></script>
-  <script src="./app.js?v=20261127a"></script>
+  <script src="./qrcode.min.js?v=20261208a"></script>
+  <script src="./app.js?v=20261208a"></script>
 </body>
 </html>

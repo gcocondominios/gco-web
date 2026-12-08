@@ -13,6 +13,33 @@
   const STORAGE_KEY = 'gco_session_v1';
   const QUEUE_KEY = 'gco_offline_queue_v1';
   const LAST_EDIF_KEY = 'gco_last_edificio_v1';
+  const LEV_DRAFT_KEY = 'gco_levantamiento_draft_v1';
+  const LEV_DEFAULT_AREAS = [
+    'Sala de bombas',
+    'Ascensores',
+    'PEAS (Planta Elevadora Aguas Servidas)',
+    'Piscina',
+    'Quincho',
+    'Sala multiuso',
+    'Calderas',
+    'Conserjería',
+    'Portón vehicular',
+    'Portón peatonal',
+    'Generador',
+    'Escaleras',
+    'Extintores',
+    'Sello verde ascensores',
+    'Sello verde gas',
+    'Sello verde calderas',
+    'Jardines',
+    'Sala eléctrica',
+    'Sala de basura',
+    'Estacionamientos',
+    'Estanques de agua potable',
+    'Cámaras CCTV',
+    'Mangueras de incendio (Red húmeda)',
+    'Citofonía',
+  ];
 
   const state = {
     edificioId: '',
@@ -36,6 +63,19 @@
     rondaOrderTouched: false,
     rondaTotalAreas: 0,
     lastRondaPdf: null,
+    levBuildingName: '',
+    levAddress: '',
+    levContact: '',
+    levStartedAt: null,
+    levStartClock: '',
+    levCustomAreas: [],
+    levItems: [],
+    levState: 'Operativo',
+    levPhotos: [],
+    levEditingIdx: -1,
+    levSavedToDrive: false,
+    lastLevPdf: null,
+    levTimerInterval: null,
   };
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -52,6 +92,7 @@
       updateOfflineBanner();
       syncOfflineQueue();
       syncPendingRondaPhotos();
+      syncPendingLevPhotos();
     });
     window.addEventListener('offline', updateOfflineBanner);
 
@@ -1096,6 +1137,11 @@
         btnRondaOut.classList.add('hidden');
         btnRondaOut.classList.remove('inline-flex');
       }
+      const btnLevOut = document.getElementById('btn-open-levantamiento');
+      if (btnLevOut) {
+        btnLevOut.classList.add('hidden');
+        btnLevOut.classList.remove('inline-flex');
+      }
       if (btnEditEqHero) {
         btnEditEqHero.classList.add('hidden');
         btnEditEqHero.classList.remove('inline-flex');
@@ -1145,6 +1191,11 @@
     if (btnRonda) {
       btnRonda.classList.toggle('hidden', !canRonda);
       btnRonda.classList.toggle('inline-flex', canRonda);
+    }
+    const btnLev = document.getElementById('btn-open-levantamiento');
+    if (btnLev) {
+      btnLev.classList.toggle('hidden', !isAdminOnly);
+      btnLev.classList.toggle('inline-flex', isAdminOnly);
     }
     btnAdmin.classList.toggle('hidden', !isAdminPanel);
     btnAdmin.classList.toggle('inline-flex', isAdminPanel);
@@ -1225,6 +1276,7 @@
   function bindEvents() {
     document.getElementById('btn-retry-load').addEventListener('click', loadData);
     bindRondaEvents();
+    bindLevantamientoEvents();
     bindAdminEditModals();
 
     const headerPill = document.getElementById('header-building-pill');
@@ -1257,7 +1309,7 @@
       });
     });
 
-    ['modal-report', 'modal-auth', 'modal-maintenance', 'modal-admin', 'modal-qr', 'modal-committee', 'modal-ai', 'modal-edit-equipment', 'modal-edit-maint'].forEach(function (id) {
+    ['modal-report', 'modal-auth', 'modal-maintenance', 'modal-admin', 'modal-qr', 'modal-committee', 'modal-ai', 'modal-edit-equipment', 'modal-edit-maint', 'modal-levantamiento'].forEach(function (id) {
       const m = document.getElementById(id);
       if (!m) return;
       m.addEventListener('click', function (e) {
@@ -1920,6 +1972,22 @@
   }
 
   function applyAdminPanelData(json) {
+    state.knownEdificios = state.knownEdificios || {};
+    if (json && Array.isArray(json.edificios)) {
+      json.edificios.forEach(function (ed) {
+        if (ed && ed.id && ed.nombre) {
+          state.knownEdificios[String(ed.id).trim().toLowerCase()] = String(ed.nombre).trim();
+        }
+      });
+    }
+    if (json && json.controlCenter && Array.isArray(json.controlCenter.porComunidad)) {
+      json.controlCenter.porComunidad.forEach(function (c) {
+        if (c && c.id && c.nombre) {
+          state.knownEdificios[String(c.id).trim().toLowerCase()] = String(c.nombre).trim();
+        }
+      });
+    }
+
     const selWrap = document.getElementById('admin-building-selector-wrap');
     const sel = document.getElementById('admin-building-select');
     if (json.isGlobalAdmin && json.edificios && json.edificios.length > 0) {
@@ -2713,6 +2781,31 @@
     return gcoLogoPromise;
   }
 
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  function fitCanvasText(ctx, text, maxWidth) {
+    const raw = String(text || '');
+    if (ctx.measureText(raw).width <= maxWidth) return raw;
+    let trimmed = raw;
+    while (trimmed.length > 1 && ctx.measureText(trimmed + '…').width > maxWidth) {
+      trimmed = trimmed.slice(0, -1);
+    }
+    return trimmed + '…';
+  }
+
   async function createBrandedQrCanvas(text, displaySize) {
     const size = displaySize || 220;
     const scale = 2;
@@ -2732,20 +2825,6 @@
     const logoImg = await loadGcoLogoImage();
     const quiet = Math.round(px * 0.045);
     const inner = px - quiet * 2;
-
-    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
-      const maxW = inner * 0.88;
-      const maxH = inner * 0.88;
-      const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
-      const drawW = logoImg.naturalWidth * ratio;
-      const drawH = logoImg.naturalHeight * ratio;
-      const drawX = (px - drawW) / 2;
-      const drawY = (px - drawH) / 2;
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
-      ctx.restore();
-    }
 
     const temp = document.createElement('div');
     temp.style.cssText = 'position:fixed;left:-9999px;top:-9999px;visibility:hidden;';
@@ -2778,22 +2857,206 @@
       } else {
         const srcCanvas = temp.querySelector('canvas');
         if (srcCanvas) {
-          ctx.save();
-          ctx.globalCompositeOperation = 'multiply';
           ctx.drawImage(srcCanvas, quiet, quiet, inner, inner);
-          ctx.restore();
         }
       }
     } finally {
       if (temp.parentNode) temp.parentNode.removeChild(temp);
     }
 
+    // Centered white framed badge with full-opacity GCO logo (safe inside CorrectLevel.H 30% budget)
+    const badgeW = Math.round(inner * 0.30);
+    const badgeH = Math.round(inner * 0.23);
+    const bx = Math.round((px - badgeW) / 2);
+    const by = Math.round((px - badgeH) / 2);
+    const halo = Math.max(4, Math.round(px * 0.014));
+    const radius = Math.max(6, Math.round(badgeH * 0.22));
+
+    drawRoundedRectPath(ctx, bx - halo, by - halo, badgeW + halo * 2, badgeH + halo * 2, radius + halo);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+
+    drawRoundedRectPath(ctx, bx, by, badgeW, badgeH, radius);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, Math.round(px * 0.005));
+    ctx.strokeStyle = '#0F2942';
+    ctx.stroke();
+
+    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+      const pad = Math.round(badgeH * 0.12);
+      const maxW = badgeW - pad * 2;
+      const maxH = badgeH - pad * 2;
+      const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
+      const drawW = logoImg.naturalWidth * ratio;
+      const drawH = logoImg.naturalHeight * ratio;
+      const drawX = bx + (badgeW - drawW) / 2;
+      const drawY = by + (badgeH - drawH) / 2;
+      ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
+    } else {
+      ctx.fillStyle = '#0F2942';
+      ctx.font = '700 ' + Math.round(badgeH * 0.56) + 'px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('GCO', px / 2, px / 2 + 1);
+    }
+
+    return canvas;
+  }
+
+  function resolveQrBuildingName(edifId, eq) {
+    const cleanId = String(edifId || '').trim();
+    const key = cleanId.toLowerCase();
+    if (eq && eq.edificioNombre && String(eq.edificioNombre).trim() && String(eq.edificioNombre).trim().toLowerCase() !== key) {
+      return String(eq.edificioNombre).trim();
+    }
+    if (key && state.knownEdificios && state.knownEdificios[key]) {
+      return state.knownEdificios[key];
+    }
+    const sel = document.getElementById('admin-building-select');
+    if (sel && key) {
+      for (let i = 0; i < sel.options.length; i++) {
+        const opt = sel.options[i];
+        if (String(opt.value || '').trim().toLowerCase() === key) {
+          const cleanOpt = String(opt.textContent || '').replace(/\s*\([^)]+\)\s*$/, '').trim();
+          if (cleanOpt) return cleanOpt;
+        }
+      }
+    }
+    if (state.data && state.data.edificio && String(state.data.edificio.id || '').trim().toLowerCase() === key && state.data.edificio.nombre) {
+      return String(state.data.edificio.nombre).trim();
+    }
+    return cleanId || 'Comunidad GCO';
+  }
+
+  function wrapCanvasLines(ctx, text, maxWidth, maxLines) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return [''];
+    const lines = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const test = current + ' ' + words[i];
+      if (ctx.measureText(test).width <= maxWidth) {
+        current = test;
+      } else {
+        lines.push(current);
+        current = words[i];
+        if (lines.length >= maxLines - 1) {
+          if (i < words.length - 1) {
+            current = fitCanvasText(ctx, [current].concat(words.slice(i + 1)).join(' '), maxWidth);
+          }
+          break;
+        }
+      }
+    }
+    lines.push(fitCanvasText(ctx, current, maxWidth));
+    return lines.slice(0, maxLines);
+  }
+
+  async function createBrandedQrCardCanvas(eq, qrUrl, buildingTitle) {
+    const W = 560;
+    const H = 680;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    canvas.style.width = '248px';
+    canvas.style.height = 'auto';
+    canvas.style.display = 'block';
+    canvas.style.borderRadius = '14px';
+
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+
+    // Outer corporate navy frame
+    drawRoundedRectPath(ctx, 4, 4, W - 8, H - 8, 26);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#0F2942';
+    ctx.stroke();
+
+    // Top dark navy header bar
+    drawRoundedRectPath(ctx, 22, 22, W - 44, 64, 14);
+    ctx.fillStyle = '#0F2942';
+    ctx.fill();
+
+    // Left white logo pill inside header
+    const pillX = 34;
+    const pillY = 32;
+    const pillW = 88;
+    const pillH = 44;
+    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 10);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+
+    const logoImg = await loadGcoLogoImage();
+    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+      const pad = 5;
+      const ratio = Math.min((pillW - pad * 2) / logoImg.naturalWidth, (pillH - pad * 2) / logoImg.naturalHeight);
+      const dw = logoImg.naturalWidth * ratio;
+      const dh = logoImg.naturalHeight * ratio;
+      ctx.drawImage(logoImg, pillX + (pillW - dw) / 2, pillY + (pillH - dh) / 2, dw, dh);
+    } else {
+      ctx.fillStyle = '#0F2942';
+      ctx.font = '700 20px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('GCO', pillX + pillW / 2, pillY + pillH / 2 + 1);
+    }
+
+    // Building name in gecko green accent
+    const edifUpper = String(buildingTitle || eq.edificioId || 'COMUNIDAD GCO').toUpperCase();
+    ctx.fillStyle = '#7CE86A';
+    ctx.font = '700 20px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fitCanvasText(ctx, edifUpper, W - 44 - pillW - 32), W - 38, 54);
+
+    // Center QR with framed GCO badge
+    const qrCanvas = await createBrandedQrCanvas(qrUrl, 200);
+    const qrDraw = 400;
+    ctx.drawImage(qrCanvas, Math.round((W - qrDraw) / 2), 106, qrDraw, qrDraw);
+
+    // Space / equipment name only (no provider, no internal code)
+    ctx.fillStyle = '#0F2942';
+    ctx.font = '700 26px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const nameLines = wrapCanvasLines(ctx, eq.nombre || 'Espacio', W - 64, 2);
+    if (nameLines.length === 1) {
+      ctx.fillText(nameLines[0], W / 2, 544);
+    } else {
+      ctx.fillText(nameLines[0], W / 2, 528);
+      ctx.fillText(nameLines[1], W / 2, 560);
+    }
+
+    // Clean scan hint pill
+    const hintText = 'Escanea para ver estado o reportar';
+    ctx.font = '600 17px "Plus Jakarta Sans", Arial, sans-serif';
+    const hintPillW = Math.min(W - 80, Math.round(ctx.measureText(hintText).width + 44));
+    const hintPillX = Math.round((W - hintPillW) / 2);
+    const hintPillY = 602;
+    const hintPillH = 42;
+
+    drawRoundedRectPath(ctx, hintPillX, hintPillY, hintPillW, hintPillH, 10);
+    ctx.fillStyle = '#F1F5F9';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.stroke();
+
+    ctx.fillStyle = '#475569';
+    ctx.fillText(hintText, W / 2, hintPillY + hintPillH / 2 + 1);
+
     return canvas;
   }
 
   async function openQrModal(eq, qrUrl) {
+    const edifId = eq.edificioId || state.edificioId || '';
+    const buildingTitle = resolveQrBuildingName(edifId, eq);
     document.getElementById('sheet-qr-title').textContent = eq.nombre;
-    document.getElementById('qr-modal-subtitle').textContent = eq.edificioId + ' · Equipo #' + eq.equipoId;
+    document.getElementById('qr-modal-subtitle').textContent = buildingTitle;
     document.getElementById('qr-url-preview').textContent = qrUrl;
 
     const box = document.getElementById('qr-canvas-box');
@@ -2805,9 +3068,10 @@
     }
 
     openModal('modal-qr');
-    const qrCanvas = await createBrandedQrCanvas(qrUrl, 232);
+    const qrEq = Object.assign({}, eq, { edificioId: edifId });
+    const cardCanvas = await createBrandedQrCardCanvas(qrEq, qrUrl, buildingTitle);
     box.innerHTML = '';
-    box.appendChild(qrCanvas);
+    box.appendChild(cardCanvas);
 
     document.getElementById('btn-download-qr').onclick = function () {
       const canvas = box.querySelector('canvas');
@@ -2819,15 +3083,15 @@
       }
       const a = document.createElement('a');
       a.href = dataUrl;
-      a.download = 'QR_' + eq.edificioId + '_' + eq.equipoId + '.png';
+      a.download = 'QR_' + edifId + '_' + eq.equipoId + '.png';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      showToast('Imagen QR descargada');
+      showToast('Tarjeta QR descargada');
     };
 
     document.getElementById('btn-print-single-qr').onclick = function () {
-      printQrCards([eq]);
+      printQrCards([qrEq]);
     };
   }
 
@@ -2838,38 +3102,39 @@
     }
     const sheet = document.getElementById('print-qr-sheet');
     const base = window.location.origin + window.location.pathname;
-    const buildingTitle = document.getElementById('header-building-name').textContent || state.edificioId;
 
     sheet.innerHTML =
-      '<div style="font-family: \'Plus Jakarta Sans\', sans-serif; max-width: 820px; margin: 0 auto;">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; border-bottom: 2px solid #1D5B96; padding-bottom: 12px; margin-bottom: 20px;">' +
-          '<div>' +
-            '<h1 style="font-size: 20px; font-weight: 700; color: #0F2942; margin: 0;">GCO Gestión de Condominios</h1>' +
-            '<p style="font-size: 13px; color: #49607C; margin: 4px 0 0 0;">Láminas QR de Equipos · ' + escapeHtml(buildingTitle) + '</p>' +
-          '</div>' +
-          '<span style="font-family: \'Red Hat Mono\', monospace; font-size: 12px; color: #1D5B96;">gcoadmin.cl/app</span>' +
-        '</div>' +
-        '<div id="print-qr-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;"></div>' +
+      '<div style="font-family: \'Plus Jakarta Sans\', sans-serif; max-width: 960px; margin: 0 auto; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' +
+        '<div id="print-qr-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;"></div>' +
       '</div>';
 
     const grid = document.getElementById('print-qr-grid');
     for (let idx = 0; idx < equipos.length; idx++) {
       const eq = equipos[idx];
-      const qrUrl = base + '?edificio=' + encodeURIComponent(eq.edificioId) + '&equipo=' + encodeURIComponent(eq.equipoId);
+      const edifId = eq.edificioId || state.edificioId || '';
+      const qrUrl = base + '?edificio=' + encodeURIComponent(edifId) + '&equipo=' + encodeURIComponent(eq.equipoId);
+      const cardBuilding = resolveQrBuildingName(edifId, eq);
+      const buildingUpper = String(cardBuilding || 'COMUNIDAD GCO').toUpperCase();
+
       const card = document.createElement('div');
-      card.style.cssText = 'border: 1px solid #DEE3ED; border-radius: 12px; padding: 16px; text-align: center; page-break-inside: avoid; background: #FFFFFF;';
+      card.style.cssText = 'border: 1.5px solid #0F2942; border-radius: 14px; padding: 12px 12px 14px 12px; text-align: center; page-break-inside: avoid; break-inside: avoid; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; gap: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact;';
       card.innerHTML =
-        '<div style="font-size: 15px; font-weight: 700; color: #0F2942; margin-bottom: 4px;">' + escapeHtml(eq.nombre) + '</div>' +
-        '<div style="font-family: \'Red Hat Mono\', monospace; font-size: 12px; color: #49607C; margin-bottom: 12px;">Equipo #' + escapeHtml(eq.equipoId) + '</div>' +
-        '<div id="print-qr-box-' + idx + '" style="display: inline-block; padding: 8px; background: #FFFFFF;"></div>' +
-        '<div style="font-size: 11px; color: #49607C; margin-top: 10px;">Escanea para ver estado, PDF o reportar fallas</div>';
+        '<div style="width: 100%; background: #0F2942; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact;">' +
+          '<div style="background: #FFFFFF; border-radius: 5px; padding: 2px 6px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">' +
+            '<img src="../img/logo.png" alt="GCO" style="height: 20px; width: auto; display: block;">' +
+          '</div>' +
+          '<span style="color: #7CE86A; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">' + escapeHtml(buildingUpper) + '</span>' +
+        '</div>' +
+        '<div id="print-qr-box-' + idx + '" style="display: flex; justify-content: center; padding: 2px 0; background: #FFFFFF;"></div>' +
+        '<div style="width: 100%; font-size: 14px; font-weight: 700; color: #0F2942; line-height: 1.25;">' + escapeHtml(eq.nombre) + '</div>' +
+        '<div style="background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 6px; padding: 5px 10px; font-size: 10.5px; font-weight: 600; color: #475569; -webkit-print-color-adjust: exact; print-color-adjust: exact;">Escanea para ver estado o reportar</div>';
       grid.appendChild(card);
 
-      const qrCanvas = await createBrandedQrCanvas(qrUrl, 164);
+      const qrCanvas = await createBrandedQrCanvas(qrUrl, 168);
       const qrImg = document.createElement('img');
       qrImg.src = qrCanvas.toDataURL('image/png');
-      qrImg.width = 164;
-      qrImg.height = 164;
+      qrImg.width = 168;
+      qrImg.height = 168;
       qrImg.style.display = 'block';
       document.getElementById('print-qr-box-' + idx).appendChild(qrImg);
     }
@@ -4145,6 +4410,10 @@
     if (!el) return;
     el.classList.add('hidden');
     el.classList.remove('flex');
+    if (id === 'modal-levantamiento' && state.levTimerInterval) {
+      clearInterval(state.levTimerInterval);
+      state.levTimerInterval = null;
+    }
   }
 
   let toastTimer = null;
@@ -4530,7 +4799,7 @@
     container.innerHTML = opts.map(function (o, i) {
       const hit = itemByArea[o.toLowerCase()];
       const isSelected = o === currentVal;
-      const ringCls = isSelected ? ' ring-2 ring-primary' : '';
+      const ringCls = isSelected ? ' border-2 border-primary shadow-sm' : '';
       let chipCls = 'bg-surface-card text-on-surface border border-outline';
       let iconName = 'radio_button_unchecked';
       let iconCls = 'text-on-surface-variant';
@@ -5501,6 +5770,1101 @@
         showToast(res.message || 'Mantención eliminada');
         loadData();
       });
+    }
+  }
+
+  /* ==========================================================================
+     MODALIDAD SOLO ADMIN: LEVANTAMIENTO DE INFORMACIÓN EN 25 MINUTOS
+     ========================================================================== */
+
+  function getLevAllAreas() {
+    const out = [];
+    const seen = {};
+    LEV_DEFAULT_AREAS.concat(state.levCustomAreas || []).forEach(function (a) {
+      const clean = String(a || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push(clean);
+    });
+    return out;
+  }
+
+  function saveLevDraft() {
+    const payload = {
+      edificioNombre: state.levBuildingName || '',
+      direccion: state.levAddress || '',
+      contacto: state.levContact || '',
+      startedAt: state.levStartedAt || null,
+      startClock: state.levStartClock || '',
+      customAreas: state.levCustomAreas || [],
+      items: (state.levItems || []).map(function (it) {
+        const alreadyInDrive = it.backupStatus === 'backed_up' && it.fotoFileIds && it.fotoFileIds.length > 0;
+        return {
+          id: it.id,
+          espacio: it.espacio,
+          estado: it.estado,
+          mantenedorNombre: it.mantenedorNombre || '',
+          mantenedorDatos: it.mantenedorDatos || '',
+          notas: it.notas || '',
+          fotos: alreadyInDrive ? [] : (it.fotos || []),
+          fotoUrls: it.fotoUrls || [],
+          fotoFileIds: it.fotoFileIds || [],
+          fechaCarpeta: it.fechaCarpeta || getTodayIsoLocal(),
+          backupStatus: it.backupStatus || 'none',
+          hora: it.hora || '',
+        };
+      }),
+    };
+    try {
+      localStorage.setItem(LEV_DRAFT_KEY, JSON.stringify(payload));
+    } catch (e) {
+      try {
+        payload.items = payload.items.map(function (it) {
+          return Object.assign({}, it, { fotos: [] });
+        });
+        localStorage.setItem(LEV_DRAFT_KEY, JSON.stringify(payload));
+      } catch (e2) {}
+    }
+  }
+
+  function loadLevDraft() {
+    try {
+      const raw = localStorage.getItem(LEV_DRAFT_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+      state.levBuildingName = String(parsed.edificioNombre || '');
+      state.levAddress = String(parsed.direccion || '');
+      state.levContact = String(parsed.contacto || '');
+      state.levStartedAt = parsed.startedAt ? Number(parsed.startedAt) : null;
+      state.levStartClock = String(parsed.startClock || '');
+      state.levCustomAreas = Array.isArray(parsed.customAreas) ? parsed.customAreas : [];
+      state.levItems = Array.isArray(parsed.items) ? parsed.items : [];
+    } catch (e) {}
+  }
+
+  function updateLevTimerUI() {
+    const btnStart = document.getElementById('btn-lev-start');
+    const lblStart = document.getElementById('lev-start-label');
+    const badge = document.getElementById('lev-timer-badge');
+    if (!state.levStartedAt) {
+      if (lblStart) lblStart.textContent = 'Iniciar levantamiento';
+      if (btnStart) btnStart.classList.remove('opacity-80');
+      if (badge) {
+        badge.textContent = 'Sin iniciar · Meta 25 min';
+        badge.className = 'font-mono text-mono-sm text-on-surface-variant tabular-nums';
+      }
+      return;
+    }
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - state.levStartedAt) / 1000));
+    const mins = Math.floor(elapsedSec / 60);
+    const secs = elapsedSec % 60;
+    const mmStr = String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+    if (lblStart) lblStart.textContent = 'En curso (' + (state.levStartClock || 'Hoy') + ')';
+    if (btnStart) btnStart.classList.add('opacity-80');
+    if (badge) {
+      badge.textContent = 'Iniciado ' + (state.levStartClock || '') + ' · ' + mmStr + ' / 25 min';
+      badge.className = mins >= 25
+        ? 'font-mono text-mono-sm text-warning tabular-nums'
+        : 'font-mono text-mono-sm text-primary tabular-nums';
+    }
+  }
+
+  function ensureLevStarted() {
+    if (!state.levStartedAt) {
+      state.levStartedAt = Date.now();
+      state.levStartClock = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+      saveLevDraft();
+    }
+    updateLevTimerUI();
+    if (!state.levTimerInterval) {
+      state.levTimerInterval = setInterval(updateLevTimerUI, 1000);
+    }
+  }
+
+  function updateLevProgress(areasInput, doneSetInput) {
+    const areas = areasInput || getLevAllAreas();
+    const doneSet = doneSetInput || {};
+    if (!doneSetInput) {
+      (state.levItems || []).forEach(function (it) {
+        if (it && it.espacio) doneSet[String(it.espacio).toLowerCase()] = true;
+      });
+    }
+    let doneCount = 0;
+    areas.forEach(function (a) {
+      if (doneSet[a.toLowerCase()]) doneCount++;
+    });
+    const total = areas.length || 1;
+    const pct = Math.min(100, Math.round((doneCount / total) * 100));
+    const txt = document.getElementById('lev-progress-text');
+    const pctEl = document.getElementById('lev-progress-pct');
+    const bar = document.getElementById('lev-progress-bar');
+    if (txt) txt.textContent = 'Evaluados ' + doneCount + ' de ' + areas.length + ' puntos';
+    if (pctEl) pctEl.textContent = pct + '%';
+    if (bar) bar.style.width = pct + '%';
+  }
+
+  function renderLevVisualMap(areasInput) {
+    const container = document.getElementById('lev-visual-map');
+    if (!container) return;
+    const areas = areasInput || getLevAllAreas();
+    const sel = document.getElementById('lev-area-select');
+    const currentVal = sel ? sel.value : '';
+
+    const itemByArea = {};
+    (state.levItems || []).forEach(function (it, idx) {
+      if (it && it.espacio) {
+        itemByArea[String(it.espacio).toLowerCase()] = { item: it, idx: idx };
+      }
+    });
+
+    container.innerHTML = areas.map(function (a, i) {
+      const hit = itemByArea[a.toLowerCase()];
+      const isSelected = a === currentVal;
+      const ringCls = isSelected ? ' border-2 border-primary shadow-sm' : '';
+      let chipCls = 'bg-surface-card text-on-surface border border-outline';
+      let iconName = 'radio_button_unchecked';
+      let iconCls = 'text-on-surface-variant';
+
+      if (hit && hit.item) {
+        const est = String(hit.item.estado || 'Operativo').toLowerCase();
+        if (est.indexOf('no existe') !== -1) {
+          chipCls = 'bg-surface-variant text-on-surface-variant border border-outline';
+          iconName = 'remove_circle_outline';
+          iconCls = 'text-on-surface-variant';
+        } else if (est.indexOf('sin info') !== -1) {
+          chipCls = 'bg-primary-container text-on-primary-container border border-primary';
+          iconName = 'help';
+          iconCls = 'text-primary';
+        } else if (est.indexOf('crít') !== -1 || est.indexOf('crit') !== -1) {
+          chipCls = 'bg-error-container text-on-error-container border border-error';
+          iconName = 'error';
+          iconCls = 'text-error';
+        } else if (est.indexOf('observ') !== -1) {
+          chipCls = 'bg-warning-container text-on-warning-container border border-warning';
+          iconName = 'warning';
+          iconCls = 'text-warning';
+        } else {
+          chipCls = 'bg-success-container text-on-success-container border border-success';
+          iconName = 'check_circle';
+          iconCls = 'text-success';
+        }
+      }
+
+      const shortLabel = a.replace(/\s*\([^)]+\)\s*$/, '');
+      return (
+        '<button type="button" data-lev-map-idx="' + i + '" class="inline-flex items-center gap-1 px-2 py-1 rounded-full font-label text-[11px] transition-colors duration-state-change ' + chipCls + ringCls + '">' +
+          '<span class="material-symbols-outlined text-[14px] ' + iconCls + '" style="font-variation-settings: \'FILL\' 1;" aria-hidden="true">' + iconName + '</span>' +
+          '<span>' + escapeHtml(shortLabel) + '</span>' +
+        '</button>'
+      );
+    }).join('');
+
+    container.querySelectorAll('[data-lev-map-idx]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const idx = Number(btn.getAttribute('data-lev-map-idx'));
+        const targetArea = areas[idx];
+        if (!targetArea) return;
+        const hit = itemByArea[targetArea.toLowerCase()];
+        if (hit) {
+          startEditLevItem(hit.idx);
+        } else {
+          state.levEditingIdx = -1;
+          if (sel) sel.value = targetArea;
+          renderLevVisualMap(areas);
+        }
+      });
+    });
+  }
+
+  function populateLevAreas(preserveValue, autoAdvanceNext) {
+    const sel = document.getElementById('lev-area-select');
+    if (!sel) return;
+    const prevVal = preserveValue !== undefined ? preserveValue : sel.value;
+    const areas = getLevAllAreas();
+
+    const itemByArea = {};
+    (state.levItems || []).forEach(function (it) {
+      if (it && it.espacio) itemByArea[String(it.espacio).toLowerCase()] = it;
+    });
+
+    sel.innerHTML = areas.map(function (a) {
+      const hit = itemByArea[a.toLowerCase()];
+      let prefix = '';
+      if (hit) {
+        const est = String(hit.estado || '').toLowerCase();
+        if (est.indexOf('no existe') !== -1) prefix = '— ';
+        else if (est.indexOf('sin info') !== -1) prefix = '? ';
+        else if (est.indexOf('crít') !== -1 || est.indexOf('crit') !== -1 || est.indexOf('observ') !== -1) prefix = '! ';
+        else prefix = '✓ ';
+      }
+      return '<option value="' + escapeHtml(a) + '">' + escapeHtml(prefix + a) + '</option>';
+    }).join('');
+
+    if (autoAdvanceNext) {
+      const nextPending = areas.find(function (a) { return !itemByArea[a.toLowerCase()]; });
+      if (nextPending) sel.value = nextPending;
+    } else if (prevVal && areas.indexOf(prevVal) !== -1) {
+      sel.value = prevVal;
+    } else {
+      const firstPending = areas.find(function (a) { return !itemByArea[a.toLowerCase()]; });
+      if (firstPending) sel.value = firstPending;
+    }
+
+    updateLevProgress(areas, itemByArea);
+    renderLevVisualMap(areas);
+  }
+
+  function setLevStateUI(newState) {
+    state.levState = newState || 'Operativo';
+    document.querySelectorAll('.lev-state-chip').forEach(function (b) {
+      const val = b.getAttribute('data-lev-state');
+      const act = val === state.levState;
+      let cls = 'bg-surface-card text-on-surface-variant border border-outline';
+      if (act) {
+        if (val === 'Crítico') cls = 'bg-error-container text-on-error-container border border-error';
+        else if (val === 'Con observación') cls = 'bg-warning-container text-on-warning-container border border-warning';
+        else if (val === 'Sin información') cls = 'bg-primary-container text-on-primary-container border border-primary';
+        else if (val === 'No existe') cls = 'bg-surface-variant text-on-surface border-2 border-primary';
+        else cls = 'bg-success-container text-on-success-container border border-success';
+      }
+      b.className = 'lev-state-chip px-gutter-sm py-gutter-xs rounded-md font-label text-[12px] ' + cls;
+    });
+
+    const mantSec = document.getElementById('lev-maintainer-section');
+    if (mantSec) {
+      const hideMant = state.levState === 'No existe';
+      mantSec.classList.toggle('hidden', hideMant);
+    }
+  }
+
+  function renderLevPhotosPreview() {
+    const wrap = document.getElementById('lev-photo-preview');
+    const lbl = document.getElementById('lev-photo-label');
+    if (!wrap || !lbl) return;
+    if (state.levPhotos.length === 0) {
+      lbl.textContent = 'Adjuntar fotos de este espacio (hasta 10)';
+      wrap.classList.add('hidden');
+      wrap.classList.remove('flex');
+      wrap.innerHTML = '';
+      return;
+    }
+    lbl.textContent = state.levPhotos.length + (state.levPhotos.length === 1 ? ' foto lista' : ' fotos listas');
+    wrap.classList.remove('hidden');
+    wrap.classList.add('flex');
+    wrap.innerHTML = state.levPhotos.map(function (src, idx) {
+      return (
+        '<div class="relative w-16 h-16 shrink-0">' +
+          '<img src="' + src + '" alt="Foto levantamiento ' + (idx + 1) + '" class="w-16 h-16 object-cover rounded-sm border border-outline">' +
+          '<button type="button" data-rm-lev-photo="' + idx + '" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-error text-on-secondary text-[12px] flex items-center justify-center shadow">×</button>' +
+        '</div>'
+      );
+    }).join('');
+    wrap.querySelectorAll('[data-rm-lev-photo]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.levPhotos.splice(Number(btn.getAttribute('data-rm-lev-photo')), 1);
+        renderLevPhotosPreview();
+      });
+    });
+  }
+
+  function resetLevForm(autoAdvanceNext) {
+    state.levEditingIdx = -1;
+    state.levPhotos = [];
+    const mantNameEl = document.getElementById('lev-maintainer-name');
+    const mantContactEl = document.getElementById('lev-maintainer-contact');
+    const notesEl = document.getElementById('lev-notes');
+    if (mantNameEl) mantNameEl.value = '';
+    if (mantContactEl) mantContactEl.value = '';
+    if (notesEl) notesEl.value = '';
+    setLevStateUI('Operativo');
+    renderLevPhotosPreview();
+    const addLbl = document.getElementById('lev-add-btn-label');
+    if (addLbl) addLbl.textContent = 'Guardar punto y avanzar';
+    const cancelBtn = document.getElementById('btn-lev-cancel-edit');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    populateLevAreas(undefined, Boolean(autoAdvanceNext));
+  }
+
+  function startEditLevItem(idx) {
+    const it = state.levItems[idx];
+    if (!it) return;
+    state.levEditingIdx = idx;
+    if (it.espacio && getLevAllAreas().indexOf(it.espacio) === -1) {
+      state.levCustomAreas.push(it.espacio);
+    }
+    populateLevAreas(it.espacio, false);
+    const sel = document.getElementById('lev-area-select');
+    if (sel) sel.value = it.espacio;
+    setLevStateUI(it.estado || 'Operativo');
+    const mantNameEl = document.getElementById('lev-maintainer-name');
+    const mantContactEl = document.getElementById('lev-maintainer-contact');
+    const notesEl = document.getElementById('lev-notes');
+    if (mantNameEl) mantNameEl.value = it.mantenedorNombre || '';
+    if (mantContactEl) mantContactEl.value = it.mantenedorDatos || '';
+    if (notesEl) notesEl.value = it.notas || '';
+    state.levPhotos = Array.isArray(it.fotos) ? it.fotos.slice() : [];
+    renderLevPhotosPreview();
+    const addLbl = document.getElementById('lev-add-btn-label');
+    if (addLbl) addLbl.textContent = 'Actualizar punto';
+    const cancelBtn = document.getElementById('btn-lev-cancel-edit');
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+    const form = document.getElementById('lev-item-form');
+    if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast('Editando: ' + it.espacio);
+  }
+
+  async function backupLevItemPhotos(item) {
+    if (!item || !item.fotos || item.fotos.length === 0) {
+      if (item) item.backupStatus = 'none';
+      return true;
+    }
+    if (item.backupStatus === 'backed_up' && item.fotoFileIds && item.fotoFileIds.length > 0) {
+      return true;
+    }
+    if (item.backupStatus === 'uploading') return false;
+    const bName = (state.levBuildingName || '').trim();
+    if (!navigator.onLine || !state.session || !state.session.token || !bName) {
+      item.backupStatus = 'pending';
+      saveLevDraft();
+      renderLevItemsList();
+      return false;
+    }
+
+    item.backupStatus = 'uploading';
+    renderLevItemsList();
+
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'uploadLevantamientoPhotos',
+          token: state.session.token,
+          edificioNombre: bName,
+          fechaCarpeta: item.fechaCarpeta || getTodayIsoLocal(),
+          espacio: item.espacio,
+          hora: item.hora || '',
+          fotos: item.fotos,
+        }),
+      });
+      const json = await res.json();
+      if (json && json.ok) {
+        item.fotoUrls = Array.isArray(json.urls) ? json.urls : [];
+        item.fotoFileIds = Array.isArray(json.fileIds) ? json.fileIds : [];
+        item.backupStatus = 'backed_up';
+        saveLevDraft();
+        renderLevItemsList();
+        return true;
+      }
+      item.backupStatus = 'pending';
+      saveLevDraft();
+      renderLevItemsList();
+      return false;
+    } catch (err) {
+      item.backupStatus = 'pending';
+      saveLevDraft();
+      renderLevItemsList();
+      return false;
+    }
+  }
+
+  async function syncPendingLevPhotos() {
+    if (!navigator.onLine || !state.session || !state.session.token || !(state.levBuildingName || '').trim()) return;
+    if (!state.levItems || state.levItems.length === 0) return;
+    for (let i = 0; i < state.levItems.length; i++) {
+      const it = state.levItems[i];
+      if (it && it.fotos && it.fotos.length > 0 && it.backupStatus !== 'backed_up') {
+        await backupLevItemPhotos(it);
+      }
+    }
+  }
+
+  function renderLevItemsList() {
+    const list = document.getElementById('lev-items-list');
+    const title = document.getElementById('lev-list-title');
+    const btnFinish = document.getElementById('btn-lev-finish-pdf');
+    if (!list || !title) return;
+
+    title.textContent = 'Puntos evaluados (' + state.levItems.length + ')';
+    if (btnFinish) btnFinish.disabled = state.levItems.length === 0;
+    populateLevAreas(undefined, false);
+
+    if (state.levItems.length === 0) {
+      list.innerHTML = '<p class="font-body text-body-sm text-on-surface-variant">Aún no evalúas puntos. Completa el espacio arriba o usa los botones de 1 toque (✓ Operativo, ? Sin info, — No existe).</p>';
+      return;
+    }
+
+    list.innerHTML = state.levItems.map(function (item, idx) {
+      const estLow = String(item.estado || '').toLowerCase();
+      let badgeCls = 'bg-success-container text-on-success-container';
+      if (estLow.indexOf('no existe') !== -1) badgeCls = 'bg-surface-variant text-on-surface-variant';
+      else if (estLow.indexOf('sin info') !== -1) badgeCls = 'bg-primary-container text-on-primary-container';
+      else if (estLow.indexOf('crít') !== -1 || estLow.indexOf('crit') !== -1) badgeCls = 'bg-error-container text-on-error-container';
+      else if (estLow.indexOf('observ') !== -1) badgeCls = 'bg-warning-container text-on-warning-container';
+
+      const localCount = (item.fotos || []).length;
+      const driveCount = (item.fotoFileIds || []).length;
+      let backupPill = '';
+      if (item.backupStatus === 'backed_up' && (driveCount > 0 || localCount > 0)) {
+        backupPill = '<span class="px-gutter-sm py-0.5 rounded-full bg-success-container text-on-success-container font-label text-[10px]">☁️ ' + (driveCount || localCount) + ' en Drive</span>';
+      } else if (item.backupStatus === 'uploading') {
+        backupPill = '<span class="px-gutter-sm py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-[10px]">☁️ Subiendo...</span>';
+      } else if (item.backupStatus === 'pending' && localCount > 0) {
+        backupPill = '<span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-[10px]">☁️ Pendiente</span>';
+      }
+
+      const mantLine = (item.mantenedorNombre || item.mantenedorDatos)
+        ? '<span class="font-label text-[11px] text-primary">Mantenedor: ' + escapeHtml(item.mantenedorNombre || 'Sin nombre') + (item.mantenedorDatos ? ' · ' + escapeHtml(item.mantenedorDatos) : '') + '</span>'
+        : '';
+
+      const thumbs = localCount > 0
+        ? '<div class="flex flex-wrap gap-1 mt-1">' + item.fotos.map(function (f) {
+            return '<img src="' + f + '" class="w-10 h-10 object-cover rounded-sm border border-outline">';
+          }).join('') + '</div>'
+        : (driveCount > 0
+          ? '<span class="font-label text-[11px] text-on-surface-variant mt-1">' + driveCount + ' foto(s) respaldadas en Drive</span>'
+          : '');
+
+      return (
+        '<article class="bg-surface-subtle rounded-lg border border-outline p-gutter-sm flex items-start justify-between gap-gutter-sm">' +
+          '<div class="flex flex-col gap-0.5 min-w-0">' +
+            '<div class="flex items-center gap-gutter-xs flex-wrap">' +
+              '<span class="font-title text-title-sm text-on-surface">' + escapeHtml(item.espacio) + '</span>' +
+              '<span class="px-gutter-sm py-0.5 rounded-full ' + badgeCls + ' font-label text-[11px]">' + escapeHtml(item.estado) + '</span>' +
+              backupPill +
+            '</div>' +
+            mantLine +
+            (item.notas ? '<p class="font-body text-body-sm text-on-surface-variant">' + escapeHtml(item.notas) + '</p>' : '') +
+            thumbs +
+          '</div>' +
+          '<div class="flex items-center gap-0.5 shrink-0">' +
+            '<button type="button" data-edit-lev-item="' + idx + '" aria-label="Editar punto" class="p-1 text-primary hover:bg-primary-container rounded-sm"><span class="material-symbols-outlined text-[18px]">edit</span></button>' +
+            '<button type="button" data-rm-lev-item="' + idx + '" aria-label="Quitar punto" class="p-1 text-error hover:bg-error-container rounded-sm"><span class="material-symbols-outlined text-[18px]">delete</span></button>' +
+          '</div>' +
+        '</article>'
+      );
+    }).join('');
+
+    list.querySelectorAll('[data-edit-lev-item]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        startEditLevItem(Number(btn.getAttribute('data-edit-lev-item')));
+      });
+    });
+
+    list.querySelectorAll('[data-rm-lev-item]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const rmIdx = Number(btn.getAttribute('data-rm-lev-item'));
+        state.levItems.splice(rmIdx, 1);
+        if (state.levEditingIdx === rmIdx) resetLevForm(false);
+        saveLevDraft();
+        renderLevItemsList();
+      });
+    });
+  }
+
+  function upsertLevItem(item) {
+    if (state.levEditingIdx >= 0 && state.levItems[state.levEditingIdx]) {
+      state.levItems[state.levEditingIdx] = item;
+      return;
+    }
+    const existingIdx = state.levItems.findIndex(function (it) {
+      return it && String(it.espacio || '').toLowerCase() === String(item.espacio || '').toLowerCase();
+    });
+    if (existingIdx !== -1) {
+      state.levItems[existingIdx] = item;
+    } else {
+      state.levItems.push(item);
+    }
+  }
+
+  function saveQuickLevPoint(estado, defaultNote) {
+    const sel = document.getElementById('lev-area-select');
+    const area = sel ? sel.value : '';
+    if (!area) return;
+    ensureLevStarted();
+    const mantNameEl = document.getElementById('lev-maintainer-name');
+    const mantContactEl = document.getElementById('lev-maintainer-contact');
+    const existing = state.levItems.find(function (it) {
+      return it && String(it.espacio || '').toLowerCase() === area.toLowerCase();
+    });
+    const newItem = {
+      id: (existing && existing.id) || ('L-' + Date.now()),
+      espacio: area,
+      estado: estado,
+      mantenedorNombre: estado === 'No existe' ? '' : (mantNameEl && mantNameEl.value.trim()) || (existing ? existing.mantenedorNombre || '' : ''),
+      mantenedorDatos: estado === 'No existe' ? '' : (mantContactEl && mantContactEl.value.trim()) || (existing ? existing.mantenedorDatos || '' : ''),
+      notas: defaultNote,
+      fotos: existing ? (existing.fotos || []) : [],
+      fotoUrls: existing ? (existing.fotoUrls || []) : [],
+      fotoFileIds: existing ? (existing.fotoFileIds || []) : [],
+      fechaCarpeta: (existing && existing.fechaCarpeta) || getTodayIsoLocal(),
+      backupStatus: (existing && existing.backupStatus) || 'none',
+      hora: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
+    };
+    upsertLevItem(newItem);
+    state.levSavedToDrive = false;
+    saveLevDraft();
+    resetLevForm(true);
+    renderLevItemsList();
+    showToast(area + ' → ' + estado);
+  }
+
+  function openLevantamientoModal() {
+    const user = state.session && state.session.user ? state.session.user : null;
+    if (!user || user.rol !== 'admin') {
+      showToast('Esta modalidad está disponible solo para Administración.', true);
+      return;
+    }
+    const banner = document.getElementById('lev-backup-banner');
+    if (banner) {
+      banner.classList.add('hidden');
+      banner.classList.remove('flex');
+    }
+    state.levSavedToDrive = false;
+    loadLevDraft();
+
+    const bNameEl = document.getElementById('lev-building-name');
+    const bAddrEl = document.getElementById('lev-building-address');
+    const bContEl = document.getElementById('lev-building-contact');
+    if (bNameEl) bNameEl.value = state.levBuildingName || '';
+    if (bAddrEl) bAddrEl.value = state.levAddress || '';
+    if (bContEl) bContEl.value = state.levContact || '';
+
+    updateLevTimerUI();
+    if (state.levStartedAt && !state.levTimerInterval) {
+      state.levTimerInterval = setInterval(updateLevTimerUI, 1000);
+    }
+
+    resetLevForm(false);
+    renderLevItemsList();
+    openModal('modal-levantamiento');
+    syncPendingLevPhotos();
+  }
+
+  function downloadLastLevPdf() {
+    const pdf = state.lastLevPdf;
+    if (!pdf) return;
+    if (pdf.pdfBase64) {
+      try {
+        const blob = base64ToPdfBlob(pdf.pdfBase64);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = pdf.fileName || 'Levantamiento.pdf';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+        return;
+      } catch (e) {}
+    }
+    const target = pdf.downloadUrl || pdf.linkPdf;
+    if (target) window.open(target, '_blank', 'noopener,noreferrer');
+  }
+
+  async function shareLastLevPdf() {
+    const pdf = state.lastLevPdf;
+    if (!pdf) return;
+    const title = 'Levantamiento 25 min — ' + (pdf.edifName || 'Edificio');
+    if (pdf.pdfBase64 && navigator.share && typeof File !== 'undefined') {
+      try {
+        const blob = base64ToPdfBlob(pdf.pdfBase64);
+        const file = new File([blob], pdf.fileName || 'Levantamiento.pdf', { type: 'application/pdf' });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: title,
+            text: title + (pdf.linkPdf ? '\nRespaldo Drive: ' + pdf.linkPdf : ''),
+            files: [file],
+          });
+          return;
+        }
+      } catch (shErr) {
+        if (shErr && shErr.name === 'AbortError') return;
+      }
+    }
+    if (navigator.share && pdf.linkPdf) {
+      try {
+        await navigator.share({ title: title, text: title, url: pdf.linkPdf });
+        return;
+      } catch (shErr2) {
+        if (shErr2 && shErr2.name === 'AbortError') return;
+      }
+    }
+    if (pdf.linkPdf) {
+      const wa = 'https://wa.me/?text=' + encodeURIComponent(title + ': ' + pdf.linkPdf);
+      window.open(wa, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  async function finishAndSaveLevantamientoPdf() {
+    if (!state.levItems || state.levItems.length === 0) return;
+    const bName = (state.levBuildingName || '').trim();
+    if (!bName) {
+      showToast('Escribe el nombre del edificio o comunidad arriba antes de generar el PDF.', true);
+      const bEl = document.getElementById('lev-building-name');
+      if (bEl) bEl.focus();
+      return;
+    }
+    if (!state.session || !state.session.token) {
+      showToast('Sesión expirada. Vuelve a ingresar como Administrador.', true);
+      return;
+    }
+
+    const btnFinish = document.getElementById('btn-lev-finish-pdf');
+    const btnLbl = document.getElementById('lev-pdf-btn-label');
+    const origLbl = btnLbl ? btnLbl.textContent : 'Terminar Levantamiento y Generar PDF';
+    if (btnFinish) btnFinish.disabled = true;
+    if (btnLbl) btnLbl.textContent = 'Subiendo fotos y generando PDF...';
+
+    if (navigator.onLine) {
+      for (let i = 0; i < state.levItems.length; i++) {
+        const it = state.levItems[i];
+        if (it && it.fotos && it.fotos.length > 0 && it.backupStatus !== 'backed_up') {
+          await backupLevItemPhotos(it);
+        }
+      }
+    }
+
+    const horaFin = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+    const duracionMin = state.levStartedAt
+      ? Math.max(1, Math.round((Date.now() - state.levStartedAt) / 60000))
+      : 0;
+    const fechaCarpeta = (state.levItems[0] && state.levItems[0].fechaCarpeta) ? state.levItems[0].fechaCarpeta : getTodayIsoLocal();
+
+    try {
+      const itemsPayload = state.levItems.map(function (it) {
+        const hasIds = it.fotoFileIds && it.fotoFileIds.length > 0;
+        return {
+          espacio: it.espacio,
+          estado: it.estado,
+          mantenedorNombre: it.mantenedorNombre || '',
+          mantenedorDatos: it.mantenedorDatos || '',
+          notas: it.notas || '',
+          hora: it.hora || '',
+          fotoFileIds: hasIds ? it.fotoFileIds : [],
+          fotos: hasIds ? [] : (it.fotos || []),
+        };
+      });
+
+      const res = await postApi({
+        action: 'saveLevantamientoReport',
+        token: state.session.token,
+        edificioNombre: bName,
+        direccion: (state.levAddress || '').trim(),
+        contacto: (state.levContact || '').trim(),
+        horaInicio: state.levStartClock || horaFin,
+        horaFin: horaFin,
+        duracionMin: duracionMin,
+        fechaCarpeta: fechaCarpeta,
+        items: itemsPayload,
+      });
+
+      if (res && res.ok && res.linkPdf) {
+        state.levSavedToDrive = true;
+        if (state.levTimerInterval) {
+          clearInterval(state.levTimerInterval);
+          state.levTimerInterval = null;
+        }
+        state.lastLevPdf = {
+          edifName: bName,
+          fileName: res.fileName || 'Levantamiento.pdf',
+          linkPdf: res.linkPdf,
+          downloadUrl: res.downloadUrl || res.linkPdf,
+          folderUrl: res.folderUrl || '',
+          pdfBase64: res.pdfBase64 || '',
+        };
+        const banner = document.getElementById('lev-backup-banner');
+        const bannerTitle = document.getElementById('lev-backup-title');
+        const pdfLink = document.getElementById('lev-backup-pdf-link');
+        const folderLink = document.getElementById('lev-backup-folder-link');
+        if (bannerTitle) {
+          bannerTitle.textContent = 'Levantamiento guardado en Drive · ' + state.levItems.length + ' puntos · ' + duracionMin + ' min';
+        }
+        if (pdfLink) pdfLink.href = res.linkPdf;
+        if (folderLink && res.folderUrl) folderLink.href = res.folderUrl;
+        if (banner) {
+          banner.classList.remove('hidden');
+          banner.classList.add('flex');
+          banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        showToast(res.message || 'Levantamiento registrado y PDF guardado en Drive');
+      } else if (res && res.queued) {
+        showToast('Sin señal: los datos quedaron respaldados localmente hasta reconectar.');
+      } else {
+        showToast((res && res.error) ? res.error : 'No se pudo generar el PDF del levantamiento.', true);
+      }
+    } catch (err) {
+      showToast('Error al guardar el levantamiento. Revisa tu conexión e intenta nuevamente.', true);
+    }
+
+    if (btnFinish) btnFinish.disabled = state.levItems.length === 0;
+    if (btnLbl) btnLbl.textContent = origLbl;
+  }
+
+  function bindLevantamientoEvents() {
+    const btnOpen = document.getElementById('btn-open-levantamiento');
+    if (btnOpen) {
+      btnOpen.addEventListener('click', openLevantamientoModal);
+    }
+
+    const bNameEl = document.getElementById('lev-building-name');
+    const bAddrEl = document.getElementById('lev-building-address');
+    const bContEl = document.getElementById('lev-building-contact');
+    if (bNameEl) {
+      bNameEl.addEventListener('input', function () {
+        state.levBuildingName = bNameEl.value;
+        saveLevDraft();
+      });
+    }
+    if (bAddrEl) {
+      bAddrEl.addEventListener('input', function () {
+        state.levAddress = bAddrEl.value;
+        saveLevDraft();
+      });
+    }
+    if (bContEl) {
+      bContEl.addEventListener('input', function () {
+        state.levContact = bContEl.value;
+        saveLevDraft();
+      });
+    }
+
+    const btnUseCurrent = document.getElementById('btn-lev-use-current');
+    if (btnUseCurrent) {
+      btnUseCurrent.addEventListener('click', function () {
+        const currentName = (state.data && state.data.edificio && state.data.edificio.nombre) ? state.data.edificio.nombre : '';
+        if (!currentName || currentName.toUpperCase().indexOf('DEMO') !== -1) {
+          showToast('No hay una comunidad real cargada en pantalla.', true);
+          return;
+        }
+        state.levBuildingName = currentName;
+        if (bNameEl) bNameEl.value = currentName;
+        saveLevDraft();
+        showToast('Edificio completado: ' + currentName);
+      });
+    }
+
+    const btnStart = document.getElementById('btn-lev-start');
+    if (btnStart) {
+      btnStart.addEventListener('click', function () {
+        ensureLevStarted();
+        showToast('Levantamiento iniciado (' + state.levStartClock + ') · Meta 25 min');
+      });
+    }
+
+    const areaSel = document.getElementById('lev-area-select');
+    if (areaSel) {
+      areaSel.addEventListener('change', function () {
+        renderLevVisualMap();
+      });
+    }
+
+    const btnAddCustom = document.getElementById('btn-lev-add-custom');
+    const customInput = document.getElementById('lev-custom-area-input');
+    if (btnAddCustom && customInput) {
+      btnAddCustom.addEventListener('click', function () {
+        const val = customInput.value.trim();
+        if (!val) return;
+        if (getLevAllAreas().some(function (a) { return a.toLowerCase() === val.toLowerCase(); })) {
+          populateLevAreas(val, false);
+          customInput.value = '';
+          return;
+        }
+        state.levCustomAreas.push(val);
+        saveLevDraft();
+        populateLevAreas(val, false);
+        customInput.value = '';
+        showToast('Espacio agregado: ' + val);
+      });
+    }
+
+    document.querySelectorAll('.lev-state-chip').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setLevStateUI(btn.getAttribute('data-lev-state') || 'Operativo');
+      });
+    });
+
+    const btnQOk = document.getElementById('btn-lev-quick-ok');
+    if (btnQOk) {
+      btnQOk.addEventListener('click', function () {
+        saveQuickLevPoint('Operativo', 'Espacio revisado operativo, sin observaciones.');
+      });
+    }
+    const btnQNoInfo = document.getElementById('btn-lev-quick-noinfo');
+    if (btnQNoInfo) {
+      btnQNoInfo.addEventListener('click', function () {
+        saveQuickLevPoint('Sin información', 'Sin información ni antecedentes disponibles al momento del levantamiento.');
+      });
+    }
+    const btnQNoExist = document.getElementById('btn-lev-quick-noexist');
+    if (btnQNoExist) {
+      btnQNoExist.addEventListener('click', function () {
+        saveQuickLevPoint('No existe', 'No aplica / no existe en el edificio.');
+      });
+    }
+
+    const btnCancelEdit = document.getElementById('btn-lev-cancel-edit');
+    if (btnCancelEdit) {
+      btnCancelEdit.addEventListener('click', function () {
+        resetLevForm(false);
+      });
+    }
+
+    const btnVoice = document.getElementById('btn-lev-voice');
+    let activeLevRec = null;
+    if (btnVoice) {
+      btnVoice.addEventListener('click', function () {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+          showToast('Tu navegador no soporta dictado directo; usa el micrófono del teclado.', true);
+          return;
+        }
+        const lbl = document.getElementById('lev-voice-label');
+        if (activeLevRec) {
+          activeLevRec.stop();
+          activeLevRec = null;
+          if (lbl) lbl.textContent = 'Dictar';
+          return;
+        }
+        const rec = new SR();
+        rec.lang = 'es-CL';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        activeLevRec = rec;
+        if (lbl) lbl.textContent = 'Escuchando...';
+        rec.onresult = function (ev) {
+          const transcript = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+          const notes = document.getElementById('lev-notes');
+          if (notes && transcript) {
+            notes.value = (notes.value ? notes.value.trim() + ' ' : '') + transcript.trim();
+          }
+        };
+        rec.onerror = function () {
+          showToast('No se pudo capturar el audio. Intenta nuevamente.', true);
+        };
+        rec.onend = function () {
+          activeLevRec = null;
+          if (lbl) lbl.textContent = 'Dictar';
+        };
+        rec.start();
+      });
+    }
+
+    const btnPolish = document.getElementById('btn-lev-ai-polish');
+    if (btnPolish) {
+      btnPolish.addEventListener('click', async function () {
+        if (!state.session) return;
+        const notesEl = document.getElementById('lev-notes');
+        const areaEl = document.getElementById('lev-area-select');
+        const rawText = notesEl ? notesEl.value.trim() : '';
+        if (!rawText) {
+          showToast('Escribe o dicta una observación primero.', true);
+          return;
+        }
+        const origHtml = btnPolish.innerHTML;
+        btnPolish.disabled = true;
+        btnPolish.textContent = 'Mejorando...';
+        const res = await postApi({
+          action: 'polishReportAi',
+          token: state.session.token,
+          espacio: areaEl ? areaEl.value : '',
+          estado: state.levState,
+          checks: [],
+          texto: rawText,
+        });
+        btnPolish.disabled = false;
+        btnPolish.innerHTML = origHtml;
+        if (!res.ok) {
+          showToast(res.error || 'No se pudo mejorar el texto', true);
+          return;
+        }
+        if (notesEl && res.polished) {
+          notesEl.value = res.polished;
+          showToast('Redacción mejorada con IA');
+        }
+      });
+    }
+
+    const btnPhotos = document.getElementById('btn-lev-photos');
+    const photoInput = document.getElementById('lev-photo-input');
+    if (btnPhotos && photoInput) {
+      btnPhotos.addEventListener('click', function () {
+        photoInput.click();
+      });
+      photoInput.addEventListener('change', async function (e) {
+        const files = Array.from(e.target.files || []);
+        let failed = 0;
+        for (let i = 0; i < files.length; i++) {
+          if (state.levPhotos.length >= 10) {
+            showToast('Máximo 10 fotos por espacio en el levantamiento');
+            break;
+          }
+          try {
+            const comp = await compressImage(files[i], 760, 0.7);
+            state.levPhotos.push(comp.dataUrl);
+          } catch (imgErr) {
+            failed++;
+          }
+        }
+        if (failed > 0) {
+          showToast('No se pudieron leer ' + failed + ' foto(s). Intenta en formato JPG/PNG.', true);
+        }
+        renderLevPhotosPreview();
+        e.target.value = '';
+      });
+    }
+
+    const form = document.getElementById('lev-item-form');
+    if (form) {
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const area = document.getElementById('lev-area-select').value;
+        const mantName = (document.getElementById('lev-maintainer-name').value || '').trim();
+        const mantDatos = (document.getElementById('lev-maintainer-contact').value || '').trim();
+        let notes = (document.getElementById('lev-notes').value || '').trim();
+        const prevEditing = (state.levEditingIdx >= 0 && state.levItems[state.levEditingIdx])
+          ? state.levItems[state.levEditingIdx]
+          : state.levItems.find(function (it) { return it && String(it.espacio || '').toLowerCase() === area.toLowerCase(); });
+        const prevHasDrivePhotos = Boolean(prevEditing && prevEditing.fotoFileIds && prevEditing.fotoFileIds.length > 0);
+        const photosCopy = state.levPhotos.slice();
+
+        if ((state.levState === 'Con observación' || state.levState === 'Crítico') && !notes && !mantName && photosCopy.length === 0 && !prevHasDrivePhotos) {
+          showToast('Describe la observación, anota al mantenedor o adjunta una foto.', true);
+          return;
+        }
+        if (!notes) {
+          if (state.levState === 'No existe') notes = 'No existe en el edificio.';
+          else if (state.levState === 'Sin información') notes = 'Sin información disponible al momento del levantamiento.';
+          else if (state.levState === 'Operativo' && !mantName && photosCopy.length === 0) notes = 'Espacio operativo.';
+        }
+
+        ensureLevStarted();
+
+        let savedItem = null;
+        let needPhotoUpload = false;
+
+        if (prevEditing) {
+          const samePhotos = prevEditing.fotos && prevEditing.fotos.length === photosCopy.length && prevEditing.fotos.every(function (p, i) { return p === photosCopy[i]; });
+          const keepDriveOnly = prevHasDrivePhotos && photosCopy.length === 0;
+          const preserveDrive = samePhotos || keepDriveOnly;
+          savedItem = {
+            id: prevEditing.id,
+            espacio: area,
+            estado: state.levState,
+            mantenedorNombre: state.levState === 'No existe' ? '' : mantName,
+            mantenedorDatos: state.levState === 'No existe' ? '' : mantDatos,
+            notas: notes,
+            fotos: photosCopy,
+            fotoUrls: preserveDrive ? (prevEditing.fotoUrls || []) : [],
+            fotoFileIds: preserveDrive ? (prevEditing.fotoFileIds || []) : [],
+            fechaCarpeta: prevEditing.fechaCarpeta || getTodayIsoLocal(),
+            backupStatus: preserveDrive ? (prevEditing.backupStatus || 'none') : (photosCopy.length > 0 ? 'pending' : 'none'),
+            hora: prevEditing.hora || new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
+          };
+          upsertLevItem(savedItem);
+          needPhotoUpload = !preserveDrive && photosCopy.length > 0;
+        } else {
+          savedItem = {
+            id: 'L-' + Date.now(),
+            espacio: area,
+            estado: state.levState,
+            mantenedorNombre: state.levState === 'No existe' ? '' : mantName,
+            mantenedorDatos: state.levState === 'No existe' ? '' : mantDatos,
+            notas: notes,
+            fotos: photosCopy,
+            fotoUrls: [],
+            fotoFileIds: [],
+            fechaCarpeta: getTodayIsoLocal(),
+            backupStatus: photosCopy.length > 0 ? 'pending' : 'none',
+            hora: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
+          };
+          state.levItems.push(savedItem);
+          needPhotoUpload = photosCopy.length > 0;
+        }
+
+        const wasEdit = state.levEditingIdx >= 0;
+        state.levSavedToDrive = false;
+        saveLevDraft();
+        resetLevForm(!wasEdit);
+        renderLevItemsList();
+
+        if (needPhotoUpload) {
+          const hasBName = Boolean((state.levBuildingName || '').trim());
+          showToast(hasBName ? (navigator.onLine ? 'Punto guardado · respaldando fotos...' : 'Guardado · fotos en cola') : 'Punto guardado · escribe el edificio para respaldar fotos');
+          if (hasBName) backupLevItemPhotos(savedItem);
+        } else {
+          showToast(wasEdit ? 'Punto actualizado' : 'Punto guardado');
+        }
+      });
+    }
+
+    function clearLevStateNow(skipConfirm) {
+      if (!skipConfirm && (state.levItems.length > 0 || (state.levBuildingName || '').trim())) {
+        const msg = state.levSavedToDrive
+          ? '¿Limpiar este levantamiento para iniciar uno nuevo?'
+          : 'Aún no generas el PDF en Drive. ¿Seguro que quieres reiniciar el borrador?';
+        if (!window.confirm(msg)) return;
+      }
+      if (state.levTimerInterval) {
+        clearInterval(state.levTimerInterval);
+        state.levTimerInterval = null;
+      }
+      state.levBuildingName = '';
+      state.levAddress = '';
+      state.levContact = '';
+      state.levStartedAt = null;
+      state.levStartClock = '';
+      state.levCustomAreas = [];
+      state.levItems = [];
+      state.lastLevPdf = null;
+      state.levSavedToDrive = false;
+      const bNameEl = document.getElementById('lev-building-name');
+      const bAddrEl = document.getElementById('lev-building-address');
+      const bContEl = document.getElementById('lev-building-contact');
+      if (bNameEl) bNameEl.value = '';
+      if (bAddrEl) bAddrEl.value = '';
+      if (bContEl) bContEl.value = '';
+      saveLevDraft();
+      updateLevTimerUI();
+      resetLevForm(false);
+      renderLevItemsList();
+      const banner = document.getElementById('lev-backup-banner');
+      if (banner) {
+        banner.classList.add('hidden');
+        banner.classList.remove('flex');
+      }
+      showToast('Listo para nuevo levantamiento');
+    }
+
+    const btnClear = document.getElementById('btn-lev-clear');
+    if (btnClear) {
+      btnClear.addEventListener('click', function () {
+        clearLevStateNow(false);
+      });
+    }
+    const btnFinishNew = document.getElementById('btn-lev-finish-new');
+    if (btnFinishNew) {
+      btnFinishNew.addEventListener('click', function () {
+        clearLevStateNow(true);
+      });
+    }
+
+    const btnFinishPdf = document.getElementById('btn-lev-finish-pdf');
+    if (btnFinishPdf) {
+      btnFinishPdf.addEventListener('click', finishAndSaveLevantamientoPdf);
+    }
+
+    const btnDl = document.getElementById('btn-lev-download-pdf');
+    if (btnDl) {
+      btnDl.addEventListener('click', downloadLastLevPdf);
+    }
+
+    const btnShare = document.getElementById('btn-lev-share-pdf');
+    if (btnShare) {
+      btnShare.addEventListener('click', shareLastLevPdf);
     }
   }
 })();
