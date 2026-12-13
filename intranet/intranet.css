@@ -689,6 +689,90 @@ input:focus, select:focus, textarea:focus {
 .concil-row-warn { background: rgba(245, 158, 11, 0.06); }
 .concil-row-skip { opacity: 0.58; }
 
+/* Barra Ecosistema GCO + Módulos integrados App & Control */
+.eco-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: rgba(17, 39, 29, 0.85);
+  border: 1px solid rgba(124, 224, 137, 0.22);
+}
+.eco-pills-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.eco-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: rgba(11, 26, 19, 0.72);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.eco-pill:hover { border-color: var(--emerald); }
+.eco-pill-ok {
+  border-color: rgba(124, 224, 137, 0.35);
+  background: rgba(46, 125, 50, 0.16);
+}
+.eco-pill-warn {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+}
+.control-live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.control-subcard {
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(11, 26, 19, 0.58);
+  border: 1px solid var(--border);
+}
+.control-subcard h3 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  color: var(--emerald);
+}
+.capex-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-top: 6px;
+}
+.capex-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--emerald-strong), var(--emerald));
+}
+.badge-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(124, 224, 137, 0.14);
+  color: var(--emerald);
+  border: 1px solid rgba(124, 224, 137, 0.3);
+}
+
 @media (max-width: 980px) {
   .cartera-grid, .building-split, .two-col-grid, .kv-list, .form-grid-3 {
     grid-template-columns: 1fr;

@@ -5,6 +5,7 @@
   const SESSION_KEY = 'gco_session_v1';
   const LOCAL_GEMELOS_KEY = 'gco_intranet_local_gemelos_v1';
   const LOCAL_BITACORA_KEY = 'gco_intranet_local_bitacora_v1';
+  const PANEL_GCO_STORAGE_KEY = 'gco_panel_state_v2';
 
   const DEFAULT_LEY_ITEMS = [
     { id: 'l1', item: 'Inscripción Registro Nacional de Administradores MINVU vigente', estado: 'En proceso', nota: '' },
@@ -52,6 +53,8 @@
     concilUnits: [],
     concilBanks: [],
     concilFilter: 'ALL',
+    gcoControl: null,
+    gcoControlDict: [],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -205,6 +208,7 @@
           }
         });
         state.bitacora = res.bitacora || [];
+        loadControlStateFromResponse(res.gcoControl);
         showBanner('', false);
       } else {
         throw new Error((res && res.error) || 'Fallback adminData');
@@ -218,8 +222,9 @@
         state.adminSnapshot = adm;
         state.gemelosById = localGemelos;
         state.bitacora = localBitacora;
+        loadControlStateFromResponse(null);
         showBanner(
-          'Conectado en vivo con GCO App (adminData). Para sincronizar Gemelos Digitales y Drive en Google Sheets, actualiza backend/Code.gs en Apps Script. Mientras tanto puedes importar tu JSON local y trabajar normalmente.',
+          'Conectado en vivo con GCO App (adminData). Para sincronizar Gemelos Digitales, Drive y puente Supabase en Google Sheets, actualiza backend/Code.gs en Apps Script.',
           false
         );
       } catch (err2) {
@@ -230,6 +235,7 @@
 
     ensureBaseCommunitiesFromSnapshot();
     populateQuickSelector();
+    renderEcosystemBar();
     renderCartera();
     loadCfStatus();
     if (state.selectedId) {
@@ -469,6 +475,349 @@
     setTimeout(() => { if (state.leafletMap) state.leafletMap.invalidateSize(); }, 80);
   }
 
+  function controlNormKey(s) {
+    return String(s || '')
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\b(edificio|condominio|comunidad|residencial|torre)\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function buildControlSummaryFromRawPanelState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const communities = Array.isArray(raw.communities) ? raw.communities.map((c) => ({
+      id: String(c.id || ''),
+      nombre: String(c.nombre || c.id || ''),
+      diaVencimiento: Number(c.diaVencimiento || 0),
+      banco: String(c.banco || ''),
+      cuenta: String(c.cuenta || ''),
+      rut: String(c.rut || ''),
+      tieneCF: Boolean(c.tieneCF),
+      tieneCartola: Boolean(c.tieneCartola),
+      torres: Array.isArray(c.torres) ? c.torres : [],
+    })) : [];
+
+    const recMap = (raw.recaudacion && typeof raw.recaudacion === 'object') ? raw.recaudacion : {};
+    const units = Array.isArray(raw.units) ? raw.units : [];
+    const bandeja = Array.isArray(raw.bandeja) ? raw.bandeja : [];
+    const pendientes = Array.isArray(raw.pendientes) ? raw.pendientes : [];
+    const convenios = Array.isArray(raw.convenios) ? raw.convenios : [];
+    const auditoriaFacturas = Array.isArray(raw.auditoriaFacturas) ? raw.auditoriaFacturas : [];
+    const flujoEgresos = Array.isArray(raw.flujoEgresos) ? raw.flujoEgresos : [];
+    const cumplimientoMap = (raw.cumplimientoLey && typeof raw.cumplimientoLey === 'object') ? raw.cumplimientoLey : {};
+    const notasComunidad = Array.isArray(raw.notasComunidad) ? raw.notasComunidad : [];
+    const kpiComites = Array.isArray(raw.kpiComites) ? raw.kpiComites : [];
+    const diccionario = Array.isArray(raw.diccionario) ? raw.diccionario : [];
+
+    const hasRealData = units.length > 0 || bandeja.length > 0 || diccionario.length > 0 || Object.keys(recMap).length > 0 || auditoriaFacturas.length > 0;
+    if (!hasRealData) return null;
+
+    const comIds = [];
+    communities.forEach((c) => { if (c.id && comIds.indexOf(c.id) === -1) comIds.push(c.id); });
+    Object.keys(recMap).forEach((k) => { if (k && comIds.indexOf(k) === -1) comIds.push(k); });
+
+    const byCommunity = {};
+    comIds.forEach((cid) => {
+      const cidNorm = controlNormKey(cid);
+      const sameCom = (item) => item && controlNormKey(item.comunidad) === cidNorm;
+
+      const rec = recMap[cid] || {};
+      const emitido = Math.round(Number(rec.emitido || rec.totalEmitido || 0));
+      const recaudado = Math.round(Number(rec.recaudado || rec.pagado || 0));
+      const egresos = Math.round(Number(rec.egresos || 0));
+      const pct = emitido > 0 ? Math.round((recaudado / emitido) * 1000) / 10 : Number(rec.porcentaje || rec.pct || 0);
+
+      const comUnits = units.filter(sameCom);
+      const unitsConDeuda = comUnits.filter((u) => Number(u.deudaVencida || 0) > 0 || Number(u.saldoPendiente || 0) > 0);
+      const comBand = bandeja.filter(sameCom);
+      const comPend = pendientes.filter(sameCom);
+      const comConv = convenios.filter(sameCom);
+      const convVig = comConv.filter((cv) => String(cv.estado || '').toUpperCase() === 'VIGENTE');
+      const comAud = auditoriaFacturas.filter(sameCom);
+      const audSinRev = comAud.filter((f) => !f.revisada);
+      const comEgr = flujoEgresos.filter(sameCom);
+      const comNotas = notasComunidad.filter((n) => sameCom(n) && !n.resuelta);
+
+      byCommunity[cid] = {
+        recaudacion: { emitido, recaudado, egresos, pct },
+        morosidad: {
+          unidadesTotal: comUnits.length,
+          unidadesConDeuda: unitsConDeuda.length,
+          deudaVencidaTotal: comUnits.reduce((a, u) => a + Math.round(Number(u.deudaVencida || 0)), 0),
+          saldoPendienteTotal: comUnits.reduce((a, u) => a + Math.round(Number(u.saldoPendiente || 0)), 0),
+          unidadesCriticas3m: comUnits.filter((u) => Number(u.mesesMora || u.mesesEquivalentes || 0) >= 3 && Number(u.deudaVencida || 0) > 0).length,
+        },
+        bandeja: {
+          total: comBand.length,
+          conciliados: comBand.filter((b) => String(b.categoria || '').toUpperCase() === 'CONCILIADO').length,
+          enRevision: comBand.filter((b) => String(b.categoria || '').toUpperCase() === 'EN_REVISION').length,
+          pendientes: comPend.length,
+          montoTotal: comBand.reduce((a, b) => a + Math.round(Number(b.monto || 0)), 0),
+          items: comBand.slice(0, 12).map((b) => ({
+            unidad: String(b.unidad || ''),
+            monto: Math.round(Number(b.monto || 0)),
+            fecha: String(b.fechaTransferencia || b.fechaRecepcion || ''),
+            banco: String(b.banco || ''),
+            categoria: String(b.categoria || ''),
+          })),
+        },
+        pendientes: {
+          total: comPend.length,
+          items: comPend.slice(0, 12).map((p) => ({
+            unidad: String(p.unidad || ''),
+            monto: Math.round(Number(p.monto || p.deuda || 0)),
+            motivo: String(p.motivo || p.estado || 'Por conciliar'),
+            fecha: String(p.fecha || p.fechaTransferencia || ''),
+          })),
+        },
+        convenios: {
+          total: comConv.length,
+          vigentes: convVig.length,
+          items: convVig.slice(0, 12).map((cv) => ({
+            unidad: String(cv.unidad || ''),
+            estado: String(cv.estado || ''),
+            montoTotal: Math.round(Number(cv.montoTotal || cv.monto || 0)),
+            cuotas: Number(cv.cuotasTotal || cv.cuotas || 0),
+            pagadas: Number(cv.cuotasPagadas || 0),
+          })),
+        },
+        auditoriaFacturas: {
+          total: comAud.length,
+          sinRevisar: audSinRev.length,
+          montoActualTotal: comAud.reduce((a, f) => a + Math.round(Number(f.montoActual || 0)), 0),
+          montoAnteriorTotal: comAud.reduce((a, f) => a + Math.round(Number(f.montoAnterior || 0)), 0),
+          alertas: audSinRev.slice(0, 10).map((f) => ({
+            proveedor: String(f.proveedor || f.concepto || f.categoria || 'Proveedor'),
+            montoActual: Math.round(Number(f.montoActual || 0)),
+            montoAnterior: Math.round(Number(f.montoAnterior || 0)),
+            variacionPct: Number(f.variacionPct || f.variacion || 0),
+            revisada: Boolean(f.revisada),
+          })),
+        },
+        flujoEgresos: {
+          total: comEgr.length,
+          montoActualTotal: comEgr.reduce((a, e) => a + Math.round(Number(e.montoActual || e.monto || 0)), 0),
+          top: comEgr.slice(0, 10).map((e) => ({
+            concepto: String(e.categoria || e.concepto || e.proveedor || 'Egreso'),
+            montoActual: Math.round(Number(e.montoActual || e.monto || 0)),
+          })),
+        },
+        cumplimientoLey: cumplimientoMap[cid] || null,
+        notasPendientes: comNotas.slice(0, 10).map((n) => ({
+          titulo: String(n.titulo || n.categoria || 'Nota'),
+          detalle: String(n.nota || n.detalle || n.contenido || ''),
+          fecha: String(n.fecha || ''),
+        })),
+        kpiComites: kpiComites.filter(sameCom).slice(0, 8),
+        diccionarioCount: diccionario.filter(sameCom).length,
+      };
+    });
+
+    return {
+      configured: true,
+      connected: true,
+      source: 'local_panel_gco',
+      periodoLabel: String(raw.periodoLabel || ''),
+      generatedAt: String(raw.generatedAt || ''),
+      updatedAt: String(raw.generatedAt || ''),
+      sourceFile: String(raw.sourceFile || ''),
+      communities,
+      byCommunity,
+      diccionarioCountTotal: diccionario.length,
+    };
+  }
+
+  function loadLocalControlDictionary() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PANEL_GCO_STORAGE_KEY) || 'null');
+      state.gcoControlDict = (raw && Array.isArray(raw.diccionario))
+        ? raw.diccionario.map((d) => ({
+            comunidad: String(d.comunidad || ''),
+            unidad: String(d.unidad || ''),
+            pagadorCartola: String(d.pagadorCartola || ''),
+            residenteCF: String(d.residenteCF || ''),
+            rut: String(d.rut || ''),
+          }))
+        : [];
+      return raw;
+    } catch (e) {
+      state.gcoControlDict = [];
+      return null;
+    }
+  }
+
+  function loadControlStateFromResponse(serverControl) {
+    const rawLocal = loadLocalControlDictionary();
+    if (serverControl && serverControl.connected) {
+      state.gcoControl = serverControl;
+      return;
+    }
+    const localSummary = buildControlSummaryFromRawPanelState(rawLocal);
+    if (localSummary) {
+      state.gcoControl = localSummary;
+      return;
+    }
+    state.gcoControl = serverControl || { configured: false, connected: false };
+  }
+
+  function findControlDataForGemelo(g) {
+    const ctrl = state.gcoControl;
+    if (!ctrl || !ctrl.connected || !g) return null;
+    const candidates = [controlNormKey(g.nombre), controlNormKey(g.edificioId)].filter(Boolean);
+    const matches = (key) => {
+      const kn = controlNormKey(key);
+      if (!kn) return false;
+      return candidates.some((c) => c === kn || c.indexOf(kn) !== -1 || kn.indexOf(c) !== -1);
+    };
+
+    const byCom = ctrl.byCommunity || {};
+    const matchedKey = Object.keys(byCom).find(matches);
+    const meta = (ctrl.communities || []).find((c) => matches(c.id) || matches(c.nombre)) || null;
+    if (!matchedKey && !meta) return null;
+
+    const dictEntries = (state.gcoControlDict || []).filter((d) => matches(d.comunidad));
+    return {
+      key: matchedKey || (meta && meta.id) || g.nombre,
+      communityMeta: meta,
+      stats: matchedKey ? byCom[matchedKey] : null,
+      diccionario: dictEntries,
+      source: ctrl.source || 'supabase',
+      periodoLabel: ctrl.periodoLabel || '',
+      updatedAt: ctrl.updatedAt || '',
+    };
+  }
+
+  function findAppCommunityProfile(g) {
+    const list = (state.adminSnapshot && state.adminSnapshot.comunidades) || [];
+    if (!g) return null;
+    const byId = list.find((c) => norm(c.edificioId) === norm(g.edificioId));
+    if (byId) return byId;
+    if (state.adminSnapshot && state.adminSnapshot.comunidad && norm(state.adminSnapshot.comunidad.edificioId) === norm(g.edificioId)) {
+      return state.adminSnapshot.comunidad;
+    }
+    return null;
+  }
+
+  function renderEcosystemBar() {
+    const el = $('ecosystem-status-bar');
+    if (!el) return;
+    const snap = state.adminSnapshot || {};
+    const eqCount = (snap.equipos || []).length;
+    const docsCount = (snap.documentos || []).length;
+    const levCount = (snap.levantamientos || []).length;
+    const ctrl = state.gcoControl || {};
+    const ctrlConnected = Boolean(ctrl.connected);
+    const ctrlLabel = ctrlConnected
+      ? (ctrl.source === 'supabase' ? 'Supabase en vivo' : 'Caché local GCO Control')
+      : 'Sin vincular (clic para conectar)';
+    const cfLabel = state.cfStatus && state.cfStatus.connected ? 'API v2 conectada' : 'Por vincular';
+
+    el.innerHTML =
+      '<div class="eco-pills-group">' +
+        '<span class="eco-pill eco-pill-ok" title="Conectado en vivo por Code.gs">' +
+          '<i class="dot dot-ok"></i> <strong>GCO App:</strong> ' + eqCount + ' equipos · ' + docsCount + ' docs · ' + levCount + ' levantamientos' +
+        '</span>' +
+        '<button type="button" id="btn-eco-control" class="eco-pill ' + (ctrlConnected ? 'eco-pill-ok' : 'eco-pill-warn') + '" title="Configurar puente con GCO Control (panel-gco)">' +
+          '<i class="dot ' + (ctrlConnected ? 'dot-ok' : 'dot-warn') + '"></i> <strong>GCO Control:</strong> ' + esc(ctrlLabel) + (ctrl.periodoLabel ? ' (' + esc(ctrl.periodoLabel) + ')' : '') +
+        '</button>' +
+        '<span class="eco-pill ' + (state.cfStatus && state.cfStatus.connected ? 'eco-pill-ok' : '') + '">' +
+          '<i class="dot ' + (state.cfStatus && state.cfStatus.connected ? 'dot-ok' : 'dot-warn') + '"></i> <strong>ComunidadFeliz:</strong> ' + esc(cfLabel) +
+        '</span>' +
+      '</div>' +
+      '<div class="row-actions">' +
+        '<button type="button" id="btn-open-control-modal" class="btn-ghost btn-sm">⚙️ Puente GCO Control</button>' +
+      '</div>';
+
+    const b1 = $('btn-eco-control');
+    const b2 = $('btn-open-control-modal');
+    if (b1) b1.addEventListener('click', openControlBridgeModal);
+    if (b2) b2.addEventListener('click', openControlBridgeModal);
+  }
+
+  function openControlBridgeModal() {
+    const ctrl = state.gcoControl || {};
+    const statusText = ctrl.connected
+      ? ('Conectado (' + (ctrl.source === 'supabase' ? 'Supabase en la nube' : 'caché local de GCO Control en este navegador') + ') · Período: ' + (ctrl.periodoLabel || '--'))
+      : 'No conectado todavía.';
+
+    openModal(
+      'Puente en Vivo con GCO Control (panel-gco)',
+      '<p class="muted-text" style="margin-bottom:10px;">Estado actual: <strong>' + esc(statusText) + '</strong></p>' +
+      '<p class="muted-text" style="font-size:0.82rem;margin-bottom:12px;">' +
+        'Tienes dos formas <strong>100% gratis ($0/mes)</strong> de compartir datos entre GCO Control y esta Intranet:<br>' +
+        '1) <strong>Automático en este navegador:</strong> si abriste <a href="../panel-gco/" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">GCO Control ↗</a> en este mismo navegador, la Intranet ya lee su estado y diccionario automáticamente.<br>' +
+        '2) <strong>En la nube (multidispositivo / celular):</strong> pega abajo la URL y Anon/Service Key de tu proyecto Supabase para leer la tabla <code>gco_snapshots</code> directo desde Apps Script (se guardan solo en <code>PropertiesService</code> privado).' +
+      '</p>' +
+      '<form id="control-bridge-form" class="stack-form">' +
+        '<label class="field"><span>URL de Supabase (opcional para modo nube)</span><input type="url" name="supabaseUrl" placeholder="https://tu-proyecto.supabase.co" required></label>' +
+        '<label class="field"><span>Supabase API Key (service_role o anon con sesión RLS)</span><input type="password" name="supabaseKey" placeholder="eyJ..." required></label>' +
+        '<div id="control-bridge-err" class="alert-error hidden"></div>' +
+        '<div class="row-actions" style="flex-wrap:wrap;">' +
+          '<button type="submit" id="btn-control-save" class="btn-emerald btn-sm">☁️ Guardar y Probar Conexión</button>' +
+          '<button type="button" id="btn-control-reread" class="btn-ghost btn-sm">🔄 Releer Caché Local</button>' +
+          (ctrl.source === 'supabase' ? '<button type="button" id="btn-control-disc" class="btn-ghost btn-sm">Desconectar Nube</button>' : '') +
+        '</div>' +
+      '</form>'
+    );
+
+    $('btn-control-reread').onclick = () => {
+      loadControlStateFromResponse(state.gcoControl && state.gcoControl.source === 'supabase' ? state.gcoControl : null);
+      renderEcosystemBar();
+      renderCartera();
+      if (state.selectedId) renderAllBuildingTabs();
+      closeModal();
+    };
+
+    const discBtn = $('btn-control-disc');
+    if (discBtn) {
+      discBtn.onclick = async () => {
+        if (!confirm('¿Eliminar credenciales de Supabase del servidor Apps Script?')) return;
+        await apiPost({ action: 'controlBridgeDisconnect', token: state.token }).catch(() => {});
+        loadControlStateFromResponse(null);
+        renderEcosystemBar();
+        renderCartera();
+        if (state.selectedId) renderAllBuildingTabs();
+        closeModal();
+      };
+    }
+
+    $('control-bridge-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const errEl = $('control-bridge-err');
+      const btn = $('btn-control-save');
+      errEl.classList.add('hidden');
+      if (!state.backendSupportsIntranet) {
+        errEl.textContent = 'Debes publicar la nueva versión de backend/Code.gs en Apps Script para activar el puente nube.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Probando conexión...';
+      try {
+        const res = await apiPost({
+          action: 'controlBridgeSave',
+          token: state.token,
+          supabaseUrl: ev.target.supabaseUrl.value.trim(),
+          supabaseKey: ev.target.supabaseKey.value.trim(),
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Error conectando puente Supabase.');
+        loadControlStateFromResponse(res.gcoControl);
+        renderEcosystemBar();
+        renderCartera();
+        if (state.selectedId) renderAllBuildingTabs();
+        closeModal();
+        alert(res.message || 'Puente GCO Control activado.');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '☁️ Guardar y Probar Conexión';
+      }
+    };
+  }
+
   function renderCartera() {
     const items = getCommunityList();
     const snap = state.adminSnapshot || {};
@@ -478,17 +827,36 @@
     const totalEquipos = cc.totalEquipos || (snap.equipos ? snap.equipos.length : 0);
     const atrasadas = cc.mantencionesAtrasadas || 0;
     const tickets = cc.ticketsPendientes || (snap.tickets ? snap.tickets.filter((t) => norm(t.estado) !== 'resuelto').length : 0);
+    const cortesActivos = (snap.cortes || []).filter((c) => norm(c.estado) !== 'resuelto' && norm(c.estado) !== 'cerrado').length;
+    const cotizPend = (snap.cotizaciones || []).filter((c) => norm(c.estado).indexOf('pend') !== -1).length;
     const conGemelo = items.filter((it) => (it.gemelo.nivelesUnidades || []).length > 0 || (it.gemelo.fichaLegal && it.gemelo.fichaLegal.recepcionDefinitiva)).length;
 
-    $('cartera-kpis').innerHTML = [
+    const kpiCards = [
       { l: 'Comunidades Activas', v: totalCom, s: conGemelo + ' con Gemelo Digital completo' },
       { l: 'Equipos Monitoreados', v: totalEquipos, s: atrasadas > 0 ? atrasadas + ' mantenciones atrasadas' : 'Sin atrasos críticos' },
-      { l: 'Tickets Abiertos', v: tickets, s: 'Sincronizado en vivo desde GCO App' },
+      { l: 'Operación GCO App', v: tickets + ' / ' + cotizPend, s: 'Tickets abiertos · Cotiz. pendientes' + (cortesActivos ? (' · 🚨 ' + cortesActivos + ' cortes') : '') },
       { l: 'Bitácora Admin', v: state.bitacora.length, s: 'Notas estratégicas privadas' },
-    ].map((k) => (
+    ];
+
+    if (state.gcoControl && state.gcoControl.connected) {
+      const byCom = state.gcoControl.byCommunity || {};
+      const keys = Object.keys(byCom);
+      const totAud = keys.reduce((a, k) => a + Number((byCom[k].auditoriaFacturas && byCom[k].auditoriaFacturas.sinRevisar) || 0), 0);
+      const totRev = keys.reduce((a, k) => a + Number((byCom[k].bandeja && byCom[k].bandeja.enRevision) || 0), 0);
+      const pcts = keys.map((k) => Number((byCom[k].recaudacion && byCom[k].recaudacion.pct) || 0)).filter((p) => p > 0);
+      const avgPct = pcts.length ? (Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10) : 0;
+      kpiCards.push({
+        l: 'GCO Control en Vivo',
+        v: avgPct ? (avgPct + '%') : 'Activo',
+        s: 'Recaudación prom. · ' + totRev + ' pagos en revisión · ' + totAud + ' facturas por revisar',
+      });
+    }
+
+    $('cartera-kpis').innerHTML = kpiCards.map((k) => (
       '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>'
     )).join('');
 
+    renderEcosystemBar();
     initOrUpdateMap(items);
     renderCommunitiesList();
   }
@@ -510,6 +878,9 @@
       const g = it.gemelo;
       const pisos = (g.nivelesUnidades || []).length;
       const planos = (g.planos && g.planos.archivos ? g.planos.archivos.length : 0);
+      const ctrl = findControlDataForGemelo(g);
+      const recPct = ctrl && ctrl.stats && ctrl.stats.recaudacion ? ctrl.stats.recaudacion.pct : null;
+      const audPending = ctrl && ctrl.stats && ctrl.stats.auditoriaFacturas ? ctrl.stats.auditoriaFacturas.sinRevisar : 0;
       const badge = g._localOnly
         ? '<span class="badge-pill badge-warn">Borrador local</span>'
         : (pisos > 0 ? '<span class="badge-pill">Gemelo activo</span>' : '<span class="badge-pill badge-muted">Sin ficha gemelo</span>');
@@ -526,6 +897,8 @@
             '<span>🏢 ' + pisos + ' niveles</span>' +
             '<span>📐 ' + planos + ' planos</span>' +
             (it.cc.equipos !== undefined ? '<span>⚙️ ' + it.cc.equipos + ' equipos</span>' : '') +
+            (recPct !== null && recPct > 0 ? '<span style="color:var(--emerald);">💰 ' + recPct + '% rec.</span>' : '') +
+            (audPending > 0 ? '<span style="color:var(--amber);">🧾 ' + audPending + ' fact.</span>' : '') +
           '</div>' +
         '</div>'
       );
@@ -1119,8 +1492,92 @@
     );
   }
 
+  function renderControlLiveFinanzas(g) {
+    const box = $('finanzas-control-live');
+    if (!box) return;
+    const ctrl = findControlDataForGemelo(g);
+    if (!ctrl || !ctrl.stats) {
+      box.innerHTML =
+        '<div class="card-head" style="margin-bottom:0;">' +
+          '<div>' +
+            '<h2>📊 Pulso en Vivo desde GCO Control</h2>' +
+            '<p>Conecta GCO Control (<code>panel-gco</code> o Supabase) para ver recaudación actual, Bandeja 2.0, convenios y pre-auditoría de facturas aquí.</p>' +
+          '</div>' +
+          '<div class="row-actions">' +
+            '<button type="button" id="btn-fin-connect-control" class="btn-emerald btn-sm">🔗 Conectar GCO Control</button>' +
+            '<a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO Control ↗</a>' +
+          '</div>' +
+        '</div>';
+      const btnC = $('btn-fin-connect-control');
+      if (btnC) btnC.addEventListener('click', openControlBridgeModal);
+      return;
+    }
+
+    const st = ctrl.stats;
+    const rec = st.recaudacion || {};
+    const mor = st.morosidad || {};
+    const band = st.bandeja || {};
+    const conv = st.convenios || {};
+    const aud = st.auditoriaFacturas || {};
+    const egr = st.flujoEgresos || {};
+    const srcLbl = ctrl.source === 'supabase' ? 'Supabase en vivo' : 'Caché local GCO Control';
+
+    box.innerHTML =
+      '<div class="card-head">' +
+        '<div>' +
+          '<h2>📊 Pulso Financiero en Vivo — GCO Control <span class="badge-source">' + esc(srcLbl) + '</span></h2>' +
+          '<p>Corte: ' + esc(ctrl.periodoLabel || 'Vigente') + ' · Banco: ' + esc((ctrl.communityMeta && ctrl.communityMeta.banco) || '--') + ' · Vencimiento día ' + esc((ctrl.communityMeta && ctrl.communityMeta.diaVencimiento) || '--') + '</p>' +
+        '</div>' +
+        '<div class="row-actions">' +
+          '<button type="button" id="btn-fin-cfg-control" class="btn-ghost btn-sm">⚙️ Puente</button>' +
+          '<a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO Control ↗</a>' +
+        '</div>' +
+      '</div>' +
+      '<div class="kpi-strip">' +
+        '<div class="kpi-box"><div class="kpi-label">Recaudado / Emitido</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(rec.recaudado) + '</div><div class="kpi-sub">De ' + fmtClp(rec.emitido) + ' (' + (rec.pct || 0) + '%)</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Deuda Vencida Viva</div><div class="kpi-val" style="font-size:1.25rem;color:var(--amber);">' + fmtClp(mor.deudaVencidaTotal) + '</div><div class="kpi-sub">' + (mor.unidadesConDeuda || 0) + ' unid. con deuda · ' + (mor.unidadesCriticas3m || 0) + ' en corte ≥3m</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Bandeja 2.0</div><div class="kpi-val" style="font-size:1.25rem;">' + (band.conciliados || 0) + ' / ' + (band.total || 0) + '</div><div class="kpi-sub">' + (band.enRevision || 0) + ' en revisión · ' + (band.pendientes || 0) + ' pendientes</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Convenios Vigentes</div><div class="kpi-val" style="font-size:1.25rem;">' + (conv.vigentes || 0) + '</div><div class="kpi-sub">Acuerdos de pago activos</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Pre-Auditoría Facturas</div><div class="kpi-val" style="font-size:1.25rem;color:' + (aud.sinRevisar > 0 ? 'var(--amber)' : 'var(--emerald)') + ';">' + (aud.sinRevisar || 0) + '</div><div class="kpi-sub">Sin revisar de ' + (aud.total || 0) + ' (' + fmtClp(aud.montoActualTotal) + ')</div></div>' +
+      '</div>' +
+      '<div class="control-live-grid">' +
+        '<div class="control-subcard">' +
+          '<h3>🧾 Alertas Pre-Auditoría Facturas</h3>' +
+          '<div class="ops-list" style="max-height:175px;">' +
+            ((aud.alertas && aud.alertas.length)
+              ? aud.alertas.map((f) => '<div class="ops-row"><strong>' + esc(f.proveedor) + '</strong><br><span class="muted-text" style="font-size:0.78rem;">Actual: ' + fmtClp(f.montoActual) + ' · Ant: ' + fmtClp(f.montoAnterior) + (f.variacionPct ? (' · Var: ' + f.variacionPct + '%') : '') + '</span></div>').join('')
+              : '<p class="muted-text" style="font-size:0.82rem;">Todas las facturas del corte revisadas.</p>') +
+          '</div>' +
+        '</div>' +
+        '<div class="control-subcard">' +
+          '<h3>📥 Bandeja 2.0 y Pendientes</h3>' +
+          '<div class="ops-list" style="max-height:175px;">' +
+            (((st.pendientes && st.pendientes.items && st.pendientes.items.length) || (band.items && band.items.length))
+              ? ((st.pendientes && st.pendientes.items) || []).slice(0, 6).map((p) => '<div class="ops-row"><span class="badge-pill badge-warn">Pend.</span> <strong>' + esc(p.unidad || 'Sin unidad') + '</strong> · ' + fmtClp(p.monto) + '</div>')
+                  .concat((band.items || []).slice(0, 4).map((b) => '<div class="ops-row"><span class="badge-pill">' + esc(b.categoria || 'Bandeja') + '</span> <strong>' + esc(b.unidad || '--') + '</strong> · ' + fmtClp(b.monto) + '</div>')).join('')
+              : '<p class="muted-text" style="font-size:0.82rem;">Sin comprobantes pendientes en Bandeja.</p>') +
+          '</div>' +
+        '</div>' +
+        '<div class="control-subcard">' +
+          '<h3>🤝 Convenios y Egresos del Mes</h3>' +
+          '<div class="ops-list" style="max-height:175px;">' +
+            ((conv.items && conv.items.length)
+              ? conv.items.slice(0, 6).map((cv) => '<div class="ops-row"><span class="badge-pill">Convenio</span> <strong>Unidad ' + esc(cv.unidad) + '</strong> · ' + fmtClp(cv.montoTotal) + (cv.cuotas ? (' (' + cv.pagadas + '/' + cv.cuotas + ' cuotas)') : '') + '</div>').join('')
+              : '') +
+            ((egr.top && egr.top.length)
+              ? egr.top.slice(0, 5).map((eg) => '<div class="ops-row"><span class="badge-pill badge-muted">Egreso</span> <strong>' + esc(eg.concepto) + '</strong> · ' + fmtClp(eg.montoActual) + '</div>').join('')
+              : (!conv.items || conv.items.length === 0 ? '<p class="muted-text" style="font-size:0.82rem;">Sin convenios ni egresos detallados.</p>' : '')) +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    const cfgBtn = $('btn-fin-cfg-control');
+    if (cfgBtn) cfgBtn.addEventListener('click', openControlBridgeModal);
+  }
+
   function renderTabFinanzas() {
     const g = getCurrentGemelo();
+    renderControlLiveFinanzas(g);
     const fin = g.finanzasGC;
     if (!fin || !Array.isArray(fin.meses) || fin.meses.length === 0) {
       $('select-fin-month').innerHTML = '<option value="">Sin datos</option>';
@@ -1316,6 +1773,17 @@
     noteEl.textContent = st.connected
       ? 'Sesión vinculada mediante refresh_token seguro en Apps Script (PropertiesService). No se guardan contraseñas ni datos personales en el repositorio público.'
       : 'Haz clic en "Conectar ComunidadFeliz" para vincular tu administrador una sola vez (solo refresh_token seguro en tu servidor Google Apps Script).';
+
+    const dictNoteEl = $('cf-dict-control-note');
+    if (dictNoteEl) {
+      const ctrl = findControlDataForGemelo(g);
+      const localCount = (ctrl && ctrl.diccionario) ? ctrl.diccionario.length : 0;
+      const supaCount = (ctrl && ctrl.stats) ? Number(ctrl.stats.diccionarioCount || 0) : 0;
+      const bestCount = Math.max(localCount, supaCount);
+      dictNoteEl.textContent = bestCount > 0
+        ? ('🧠 Refuerzo activo: ' + bestCount + ' titulares del Diccionario de GCO Control se cruzarán automáticamente al subir una cartola.')
+        : '💡 Tip: Si abres GCO Control en este navegador o activas el puente Supabase, el conciliador usará también tu Diccionario de Pagadores histórico.';
+    }
 
     renderConciliacionBandeja();
   }
@@ -1673,6 +2141,30 @@
     const cancelPol = $('btn-cancel-poliza');
     if (cancelPol) cancelPol.onclick = () => { pf.classList.add('hidden'); $('poliza-view').classList.remove('hidden'); };
 
+    // Ficha Operativa y Gobierno (GCO App Comunidades + GCO Control metadata bancaria)
+    const opsPanel = $('ficha-ops-panel');
+    if (opsPanel) {
+      const comApp = findAppCommunityProfile(g) || {};
+      const ctrl = findControlDataForGemelo(g);
+      const meta = (ctrl && ctrl.communityMeta) || {};
+      opsPanel.innerHTML =
+        '<div class="card-head">' +
+          '<div>' +
+            '<h2>🏛️ Ficha Operativa y Gobierno <span class="badge-source">GCO App + Control</span></h2>' +
+            '<p>Comité de Administración, turnos de conserjería, contactos de emergencia y cuenta bancaria</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="kv-list">' +
+          '<div class="kv-item"><span>Comité de Administración</span>' + esc(comApp.comiteRepresentantes || 'Por registrar en hoja Comunidades (GCO App)') + '</div>' +
+          '<div class="kv-item"><span>Vigencia Comité</span>' + esc(comApp.comiteVigencia || '--') + '</div>' +
+          '<div class="kv-item"><span>Turnos Conserjería</span>' + esc(comApp.personalTurnos || '--') + '</div>' +
+          '<div class="kv-item"><span>Contactos Emergencia</span>' + esc(comApp.contactosEmergencia || '--') + '</div>' +
+          '<div class="kv-item"><span>Responsables GCO</span>' + esc(comApp.responsablesGco || '--') + '</div>' +
+          '<div class="kv-item"><span>Cuenta Bancaria &amp; Vencimiento</span>' + esc((meta.banco ? (meta.banco + ' · Cta ' + (meta.cuenta || '--') + ' · Día ' + (meta.diaVencimiento || '--')) : (comApp.plataformaFinanciera || 'ComunidadFeliz'))) + '</div>' +
+        '</div>' +
+        (comApp.notasGenerales ? '<p class="muted-text" style="margin-top:10px;font-size:0.82rem;"><strong>Notas operativas:</strong> ' + esc(comApp.notasGenerales) + '</p>' : '');
+    }
+
     renderMaterialesList();
   }
 
@@ -1716,12 +2208,21 @@
     const tickets = (snap.tickets || []).filter((t) => norm(t.edificioId) === norm(g.edificioId) && norm(t.estado) !== 'resuelto');
     const ordenes = (snap.ordenes || []).filter((o) => norm(o.edificioId) === norm(g.edificioId) && norm(o.estado) !== 'completada');
     const docs = (snap.documentos || []).filter((d) => norm(d.edificioId) === norm(g.edificioId));
+    const cortes = (snap.cortes || []).filter((c) => norm(c.edificioId) === norm(g.edificioId));
+    const cotizaciones = (snap.cotizaciones || []).filter((c) => norm(c.edificioId) === norm(g.edificioId));
+    const inventarioBajo = (snap.inventario || []).filter((inv) => norm(inv.edificioId) === norm(g.edificioId) && Number(inv.stockActual || 0) <= Number(inv.stockMinimo || 0));
+    const rondas = (snap.rondas || []).filter((r) => norm(r.edificioId) === norm(g.edificioId));
+    const bNorm = controlNormKey(g.nombre || g.edificioId);
+    const levantamientos = (snap.levantamientos || []).filter((lv) => {
+      const ln = controlNormKey(lv.edificioNombre);
+      return ln && bNorm && (ln.indexOf(bNorm) !== -1 || bNorm.indexOf(ln) !== -1);
+    });
 
     $('ops-live-summary').innerHTML =
       '<div class="planos-kpis">' +
         '<div class="kpi-box"><div class="kpi-label">Equipos GCO App</div><div class="kpi-val">' + equipos.length + '</div></div>' +
-        '<div class="kpi-box"><div class="kpi-label">Tickets Abiertos</div><div class="kpi-val">' + tickets.length + '</div></div>' +
-        '<div class="kpi-box"><div class="kpi-label">Órdenes Pendientes</div><div class="kpi-val">' + ordenes.length + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Tickets / Órdenes</div><div class="kpi-val">' + tickets.length + ' / ' + ordenes.length + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Cotiz. / Docs</div><div class="kpi-val">' + cotizaciones.length + ' / ' + docs.length + '</div></div>' +
       '</div>';
 
     $('ops-equipos-list').innerHTML = equipos.length === 0
@@ -1733,12 +2234,69 @@
         }).join('');
 
     const alerts = []
+      .concat(cortes.map((c) => '<div class="ops-row"><span class="badge-pill ' + (norm(c.estado) === 'resuelto' ? 'badge-muted' : 'badge-crit') + '">Corte ' + esc(c.tipo || 'Suministro') + '</span> <strong>' + esc(c.sectorAfectado || 'Edificio') + ':</strong> ' + esc(c.detalle || c.estado) + '</div>'))
       .concat(tickets.map((t) => '<div class="ops-row"><span class="badge-pill badge-warn">Ticket</span> <strong>' + esc(t.equipoId || 'General') + ':</strong> ' + esc(t.descripcion) + '</div>'))
       .concat(ordenes.map((o) => '<div class="ops-row"><span class="badge-pill badge-blue">Orden</span> <strong>' + esc(o.titulo) + '</strong> (' + esc(o.prioridad) + ')</div>'))
-      .concat(docs.filter((d) => d.colorVencimiento === 'rojo' || d.colorVencimiento === 'amarillo')
-        .map((d) => '<div class="ops-row"><span class="badge-pill badge-crit">Vencimiento</span> <strong>' + esc(d.titulo) + '</strong> (' + esc(d.fechaVencimiento) + ')</div>'));
+      .concat(cotizaciones.slice(0, 8).map((c) => '<div class="ops-row"><span class="badge-pill ' + (norm(c.estado).indexOf('aprob') !== -1 ? 'badge-pill' : 'badge-warn') + '">Cotización ' + esc(c.estado || '') + '</span> <strong>' + esc(c.proveedor) + '</strong> · ' + fmtClp(c.montoClp) + ' · ' + esc(c.descripcion || '') + (c.linkPdf ? ' <a href="' + esc(c.linkPdf) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">PDF ↗</a>' : '') + '</div>'))
+      .concat(docs.filter((d) => d.colorVencimiento === 'rojo' || d.colorVencimiento === 'amarillo' || d.fechaVencimiento)
+        .slice(0, 10)
+        .map((d) => '<div class="ops-row"><span class="badge-pill ' + (d.colorVencimiento === 'rojo' ? 'badge-crit' : (d.colorVencimiento === 'amarillo' ? 'badge-warn' : 'badge-muted')) + '">Doc. ' + esc(d.categoria || '') + '</span> <strong>' + esc(d.titulo) + '</strong> (Vence: ' + esc(d.fechaVencimiento || '--') + ')' + (d.linkPdf ? ' <a href="' + esc(d.linkPdf) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">PDF ↗</a>' : '') + '</div>'))
+      .concat(inventarioBajo.map((inv) => '<div class="ops-row"><span class="badge-pill badge-warn">Stock bajo</span> <strong>' + esc(inv.producto) + ':</strong> ' + esc(inv.stockActual) + ' / min ' + esc(inv.stockMinimo) + ' ' + esc(inv.unidad || '') + '</div>'));
 
-    $('ops-alerts-list').innerHTML = alerts.length ? alerts.join('') : '<p class="muted-text">Sin tickets, órdenes ni documentos críticos pendientes.</p>';
+    $('ops-alerts-list').innerHTML = alerts.length ? alerts.join('') : '<p class="muted-text">Sin cortes, tickets, órdenes, cotizaciones ni documentos críticos pendientes.</p>';
+
+    // Radar CapEx + Levantamientos + Rondas en Terreno
+    const capexWrap = $('ops-capex-levantamientos');
+    if (capexWrap) {
+      const capexEquipos = equipos.filter((e) => Number(e.costoReemplazoEst || 0) > 0 || Number(e.vidaUtilAnios || 0) > 0);
+      const totalCapex = capexEquipos.reduce((a, e) => a + Number(e.costoReemplazoEst || 0), 0);
+      const nowY = new Date().getFullYear();
+
+      const capexHtml = capexEquipos.length
+        ? ('<div class="ops-row" style="background:rgba(46,125,50,0.12);"><strong>Exposición CapEx Equipos Evaluados:</strong> ' + fmtClp(totalCapex) + '</div>' +
+          capexEquipos.slice(0, 8).map((eq) => {
+            const age = eq.anioInstalacion ? Math.max(0, nowY - Number(eq.anioInstalacion)) : null;
+            const vida = Number(eq.vidaUtilAnios || 0);
+            const pctVida = (age !== null && vida > 0) ? Math.min(100, Math.round((age / vida) * 100)) : 0;
+            return '<div class="ops-row">' +
+              '<div class="row-actions" style="justify-content:space-between;"><strong>' + esc(eq.nombre) + '</strong><span>' + (eq.costoReemplazoEst ? fmtClp(eq.costoReemplazoEst) : ('Condición ' + (eq.condicion || '--') + '/5')) + '</span></div>' +
+              '<div class="muted-text" style="font-size:0.76rem;">Instalación: ' + esc(eq.anioInstalacion || '--') + ' · Vida útil: ' + esc(vida || '--') + ' años' + (age !== null && vida ? (' (' + pctVida + '% consumido)') : '') + '</div>' +
+              (vida > 0 ? '<div class="capex-bar"><div class="capex-fill" style="width:' + pctVida + '%;"></div></div>' : '') +
+            '</div>';
+          }).join(''))
+        : '';
+
+      const levHtml = levantamientos.slice(0, 5).map((lv) => (
+        '<div class="ops-row"><span class="badge-pill badge-blue">Levantamiento ' + esc(lv.fecha) + '</span> <strong>' + esc(lv.edificioNombre) + '</strong> · ' + lv.operativos + ' OK · ' + lv.observaciones + ' obs · ' + lv.criticos + ' críticos' +
+        (lv.linkPdf ? (' <a href="' + esc(lv.linkPdf) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">Ver PDF ↗</a>') : '') + '</div>'
+      )).join('');
+
+      const rondasHtml = rondas.slice(0, 4).map((r) => (
+        '<div class="ops-row"><span class="badge-pill">Ronda ' + esc(r.fecha) + '</span> ' + r.conformes + '/' + r.totalEspacios + ' conformes · ' + r.urgentes + ' urgentes' +
+        (r.linkPdf ? (' <a href="' + esc(r.linkPdf) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">Informe PDF ↗</a>') : '') + '</div>'
+      )).join('');
+
+      capexWrap.innerHTML = (capexHtml + levHtml + rondasHtml) || '<p class="muted-text">Aún no hay levantamientos, rondas ni valorización CapEx registrados para esta comunidad.</p>';
+    }
+
+    // Cumplimiento y Notas desde GCO Control (si está conectado)
+    const leyCtrl = $('ley-control-panel');
+    if (leyCtrl) {
+      const ctrl = findControlDataForGemelo(g);
+      const cl = ctrl && ctrl.stats ? ctrl.stats.cumplimientoLey : null;
+      const notas = ctrl && ctrl.stats ? (ctrl.stats.notasPendientes || []) : [];
+      if (cl || notas.length > 0) {
+        const clEntries = cl && typeof cl === 'object' ? Object.keys(cl).slice(0, 6) : [];
+        leyCtrl.innerHTML =
+          '<div class="control-subcard" style="margin-bottom:12px;">' +
+            '<h3>⚖️ Sincronizado con GCO Control</h3>' +
+            (clEntries.length ? '<div class="ops-list">' + clEntries.map((k) => '<div class="ops-row"><strong>' + esc(k) + ':</strong> ' + esc(typeof cl[k] === 'object' ? JSON.stringify(cl[k]) : cl[k]) + '</div>').join('') + '</div>' : '') +
+            (notas.length ? '<div class="ops-list" style="margin-top:8px;">' + notas.slice(0, 5).map((n) => '<div class="ops-row"><span class="badge-pill badge-warn">Nota Control</span> <strong>' + esc(n.titulo) + ':</strong> ' + esc(n.detalle) + '</div>').join('') + '</div>' : '') +
+          '</div>';
+      } else {
+        leyCtrl.innerHTML = '';
+      }
+    }
 
     // Checklist Ley 21.442
     if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
@@ -1852,6 +2410,11 @@
     const snap = state.adminSnapshot || {};
     const tickets = (snap.tickets || []).filter((t) => norm(t.edificioId) === norm(g.edificioId) && norm(t.estado) !== 'resuelto');
     const acuerdos = (snap.acuerdos || []).filter((a) => norm(a.edificioId) === norm(g.edificioId));
+    const cotiz = (snap.cotizaciones || []).filter((c) => norm(c.edificioId) === norm(g.edificioId));
+    const ctrlAsam = findControlDataForGemelo(g);
+    const ctrlRec = (ctrlAsam && ctrlAsam.stats && ctrlAsam.stats.recaudacion) || null;
+    const ctrlConv = (ctrlAsam && ctrlAsam.stats && ctrlAsam.stats.convenios) || null;
+    const ctrlAud = (ctrlAsam && ctrlAsam.stats && ctrlAsam.stats.auditoriaFacturas) || null;
     const planos = (g.planos && g.planos.archivos) || [];
     const pol = (g.segurosGarantias && g.segurosGarantias.poliza) || {};
     const leyItems = (g.emergenciasChecklist && g.emergenciasChecklist.ley21442) || DEFAULT_LEY_ITEMS;
@@ -1934,6 +2497,7 @@
             '<div class="kpi-box"><div class="kpi-label">Equipos Monitoreados</div><div class="kpi-val">' + equipos.length + '</div></div>' +
             '<div class="kpi-box"><div class="kpi-label">Al Día (Verde)</div><div class="kpi-val" style="color:var(--emerald);">' + equipos.filter((e) => e.semaforo && e.semaforo.color === 'verde').length + '</div></div>' +
             '<div class="kpi-box"><div class="kpi-label">Tickets Abiertos</div><div class="kpi-val">' + tickets.length + '</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Cotizaciones</div><div class="kpi-val">' + cotiz.length + '</div></div>' +
           '</div>' +
           '<div class="ops-list" style="max-height:280px;">' +
             equipos.map((eq) => '<div class="ops-row"><strong>' + esc(eq.nombre) + '</strong> · ' + esc(eq.empresa || '--') + ' <span class="badge-pill">' + esc(eq.semaforo ? eq.semaforo.etiquetaCorta : '--') + '</span></div>').join('') +
@@ -1941,12 +2505,17 @@
       },
       {
         title: '5. Gasto Común, Recaudación y Morosidad (Anonimizada)',
-        html: lastFin
+        html: (lastFin || (ctrlRec && ctrlRec.emitido > 0))
           ? '<div class="kpi-strip">' +
-              '<div class="kpi-box"><div class="kpi-label">Último Cierre (' + esc(lastFin.periodo) + ')</div><div class="kpi-val" style="font-size:1.3rem;">' + fmtClp(lastFin.totalEmitidoMes) + '</div><div class="kpi-sub">Emitido del mes</div></div>' +
-              '<div class="kpi-box"><div class="kpi-label">Recaudado</div><div class="kpi-val" style="font-size:1.3rem;color:var(--emerald);">' + fmtClp(lastFin.totalPagado) + '</div><div class="kpi-sub">Tasa cobro: ' + (lastFin.tasaRecaudacionPct || 0) + '%</div></div>' +
-              '<div class="kpi-box"><div class="kpi-label">Tramos de Mora</div><div class="kpi-val" style="font-size:1.05rem;">' + lastFin.unidadesAlDia + ' al día · ' + (lastFin.unidadesMora1 + lastFin.unidadesMora2) + ' (1-2m) · ' + lastFin.unidadesMora3Plus + ' (3+m)</div><div class="kpi-sub">Sin nombres ni RUTs</div></div>' +
-            '</div>' + buildFinChartSvg(finMeses)
+              (lastFin
+                ? '<div class="kpi-box"><div class="kpi-label">Último Cierre CF (' + esc(lastFin.periodo) + ')</div><div class="kpi-val" style="font-size:1.3rem;">' + fmtClp(lastFin.totalEmitidoMes) + '</div><div class="kpi-sub">Emitido del mes</div></div>' +
+                  '<div class="kpi-box"><div class="kpi-label">Recaudado CF</div><div class="kpi-val" style="font-size:1.3rem;color:var(--emerald);">' + fmtClp(lastFin.totalPagado) + '</div><div class="kpi-sub">Tasa cobro: ' + (lastFin.tasaRecaudacionPct || 0) + '%</div></div>' +
+                  '<div class="kpi-box"><div class="kpi-label">Tramos de Mora</div><div class="kpi-val" style="font-size:1.05rem;">' + lastFin.unidadesAlDia + ' al día · ' + (lastFin.unidadesMora1 + lastFin.unidadesMora2) + ' (1-2m) · ' + lastFin.unidadesMora3Plus + ' (3+m)</div><div class="kpi-sub">100% Anonimizada (sin RUTs ni nombres)</div></div>'
+                : '') +
+              (ctrlRec && ctrlRec.emitido > 0
+                ? '<div class="kpi-box"><div class="kpi-label">Pulso Vivo GCO Control</div><div class="kpi-val" style="font-size:1.2rem;color:var(--emerald);">' + (ctrlRec.pct || 0) + '%</div><div class="kpi-sub">Recaudado: ' + fmtClp(ctrlRec.recaudado) + ' · Convenios: ' + ((ctrlConv && ctrlConv.vigentes) || 0) + ' · Fact. por rev: ' + ((ctrlAud && ctrlAud.sinRevisar) || 0) + '</div></div>'
+                : '') +
+            '</div>' + (lastFin ? buildFinChartSvg(finMeses) : '')
           : '<p class="muted-text">No hay históricos de gasto común cargados para esta comunidad.</p>',
       },
       {
@@ -2186,7 +2755,7 @@
         'Crear Nueva Ficha de Gemelo Digital',
         '<form id="new-gemelo-form" class="stack-form">' +
           '<label class="field"><span>Edificio_ID (igual que en GCO App)</span><input name="edificioId" placeholder="Ej. CON-ANIBAL" required></label>' +
-          '<label class="field"><span>Nombre Oficial</span><input name="nombre" placeholder="Ej. Edificio Aníbal Pinto" required></label>' +
+          '<label class="field"><span>Nombre Oficial</span><input name="nombre" placeholder="Ej. Comunidad Modelo" required></label>' +
           '<label class="field"><span>Comuna</span><input name="comuna" value="Concepción" required></label>' +
           '<button type="submit" class="btn-emerald">Crear Gemelo Digital</button>' +
         '</form>'
@@ -2526,12 +3095,16 @@
       try {
         const movimientos = await parseBankStatementFile(file);
         if (movimientos.length === 0) throw new Error('No se encontraron abonos mayores a $0 en la cartola.');
+        const ctrlMatch = findControlDataForGemelo(g);
+        const extraDict = (ctrlMatch && Array.isArray(ctrlMatch.diccionario)) ? ctrlMatch.diccionario : [];
         const res = await apiPost({
           action: 'cfReconcileStatement',
           token: state.token,
           edificioId: g.edificioId,
+          edificioNombre: g.nombre,
           cfCommunityId: cfId,
           movimientos: movimientos,
+          extraDictionary: extraDict,
         });
         if (!res || !res.ok) throw new Error((res && res.error) || 'Error ejecutando cruce en servidor.');
         state.concilUnits = res.unitOptions || [];
