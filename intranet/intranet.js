@@ -29,6 +29,7 @@
     gemelosById: {},
     bitacora: [],
     selectedId: '',
+    selectedTower: 'ALL',
     selectedLevel: '',
     activeLayer: 'unidades',
     activeTab: 'edificio',
@@ -346,13 +347,13 @@
       const pt = geoToSvg(g.lat, g.lng, idx);
       const atras = Number(it.cc.atrasadas || 0);
       const tks = Number(it.cc.ticketsAbiertos || 0);
-      const color = atras > 0 ? '#EF4444' : (tks > 0 ? '#F59E0B' : '#7CE86A');
+      const color = atras > 0 ? '#EF4444' : (tks > 0 ? '#F59E0B' : '#7CE089');
       return (
         '<g class="map-pin" data-open-id="' + esc(it.id) + '" transform="translate(' + pt.x + ',' + pt.y + ')">' +
           '<circle class="pin-ring" r="16" fill="' + color + '" fill-opacity="0.18" stroke="' + color + '" stroke-width="2"></circle>' +
           '<circle r="6" fill="' + color + '"></circle>' +
-          '<rect x="14" y="-13" rx="6" ry="6" width="' + Math.max(96, (g.nombre || it.id).length * 7 + 16) + '" height="24" fill="rgba(7,13,20,0.88)" stroke="rgba(255,255,255,0.18)"></rect>' +
-          '<text x="22" y="3" fill="#F1F5F9" font-size="11" font-weight="700">' + esc(g.nombre || it.id) + '</text>' +
+          '<rect x="14" y="-13" rx="6" ry="6" width="' + Math.max(96, (g.nombre || it.id).length * 7 + 16) + '" height="24" fill="rgba(11,26,19,0.92)" stroke="rgba(124,224,137,0.3)"></rect>' +
+          '<text x="22" y="3" fill="#F4F7F5" font-size="11" font-weight="700">' + esc(g.nombre || it.id) + '</text>' +
         '</g>'
       );
     }).join('');
@@ -407,9 +408,18 @@
     });
   }
 
+  function pickDefaultFinPeriod(meses) {
+    if (!meses || meses.length === 0) return '';
+    for (let i = meses.length - 1; i >= 0; i--) {
+      if (Number(meses[i].totalPagado || 0) > 0) return meses[i].periodo;
+    }
+    return meses[meses.length - 1].periodo;
+  }
+
   function openBuilding(edificioId) {
     if (!edificioId || !state.gemelosById[edificioId]) return;
     state.selectedId = edificioId;
+    state.selectedTower = 'ALL';
     const g = state.gemelosById[edificioId];
     $('select-building-quick').value = edificioId;
     $('btn-nav-cartera').classList.remove('active');
@@ -442,9 +452,9 @@
 
     const finMeses = (g.finanzasGC && g.finanzasGC.meses) || [];
     if (finMeses.length > 0) {
-      const lastPer = finMeses[finMeses.length - 1].periodo;
-      if (!finMeses.some((m) => m.periodo === state.finPeriod)) state.finPeriod = lastPer;
-      if (!finMeses.some((m) => m.periodo === state.timelinePeriod)) state.timelinePeriod = lastPer;
+      const defPer = pickDefaultFinPeriod(finMeses);
+      if (!finMeses.some((m) => m.periodo === state.finPeriod)) state.finPeriod = defPer;
+      if (!finMeses.some((m) => m.periodo === state.timelinePeriod)) state.timelinePeriod = defPer;
     } else {
       state.finPeriod = '';
       state.timelinePeriod = '';
@@ -558,6 +568,7 @@
     }
     const meses = (g.finanzasGC && g.finanzasGC.meses) || [];
     const hist = finUnit.historial || {};
+    const histCount = Object.keys(hist).length;
     const subs = (finUnit.subunidades || []).map((s) => s.nombre + ' (' + ((Number(s.prorrateo || 0) * 100).toFixed(3)) + '%)').join(', ');
 
     let html =
@@ -566,6 +577,7 @@
         '<div class="kpi-box"><div class="kpi-label">Balance Actual</div><div class="kpi-val" style="color:' + (finUnit.balanceActual < 0 ? 'var(--red)' : 'var(--emerald)') + ';">' + fmtClp(finUnit.balanceActual) + '</div></div>' +
         '<div class="kpi-box"><div class="kpi-label">Subunidades</div><div class="kpi-val" style="font-size:0.95rem;">' + esc(subs || 'Sin subunidades') + '</div></div>' +
       '</div>' +
+      (meses.length > histCount && histCount > 0 ? '<p class="muted-text" style="margin-bottom:8px;font-size:0.78rem;">Mostrando los últimos ' + histCount + ' meses de detalle por unidad (el resumen global del edificio conserva ' + meses.length + ' meses).</p>' : '') +
       '<div class="fin-table-wrap"><table class="fin-table">' +
         '<thead><tr><th>Mes</th><th>GC Egresos</th><th>F. Reserva</th><th>Otros Fondos</th><th>Total Mes</th><th>Cap. Atrasado</th><th>Total Cobrado</th><th>Pagado</th><th>Saldo Pend.</th><th>Forma Pago</th><th>Estado</th></tr></thead><tbody>';
 
@@ -601,20 +613,62 @@
     return (snap.equipos || []).filter((eq) => norm(eq.edificioId) === norm(edificioId));
   }
 
+  function planMatchesNivel(planoNivel, targetNivel) {
+    const pn = String(planoNivel || '').trim();
+    const tn = String(targetNivel || '').trim();
+    if (!pn || !tn) return false;
+    if (pn === tn) return true;
+    if (pn.indexOf(',') !== -1) {
+      return pn.split(',').map((s) => s.trim()).indexOf(tn) !== -1;
+    }
+    if (pn === '2-6' && /^\d+$/.test(tn) && Number(tn) >= 2 && Number(tn) <= 6) return true;
+    return false;
+  }
+
   function renderTabEdificio() {
     const g = getCurrentGemelo();
     const niveles = g.nivelesUnidades || [];
     const stack = $('tower-levels');
+    const towerBar = $('tower-filter-bar');
     const finMeses = (g.finanzasGC && g.finanzasGC.meses) || [];
     const finMap = getFinUnitMap(g);
     const isFinLayer = (state.activeLayer === 'morosidad' || state.activeLayer === 'gc');
+
+    const towers = Array.from(new Set(niveles.map((n) => n.torre).filter(Boolean)));
+    if (towerBar) {
+      if (towers.length >= 2) {
+        towerBar.classList.remove('hidden');
+        const tChips = [{ id: 'ALL', lbl: 'Todas (' + niveles.length + ' niveles)' }].concat(
+          towers.map((t) => ({ id: t, lbl: t }))
+        );
+        towerBar.innerHTML = tChips.map((c) => (
+          '<button type="button" class="chip-btn' + (state.selectedTower === c.id ? ' active' : '') + '" data-tower="' + esc(c.id) + '">' + esc(c.lbl) + '</button>'
+        )).join('');
+        towerBar.querySelectorAll('[data-tower]').forEach((b) => {
+          b.addEventListener('click', () => {
+            state.selectedTower = b.getAttribute('data-tower');
+            renderTabEdificio();
+          });
+        });
+      } else {
+        towerBar.classList.add('hidden');
+        towerBar.innerHTML = '';
+      }
+    }
+
+    const nivelesVisibles = (towers.length >= 2 && state.selectedTower !== 'ALL')
+      ? niveles.filter((n) => n.torre === state.selectedTower)
+      : niveles;
+    if (nivelesVisibles.length > 0 && !nivelesVisibles.some((n) => n.nivel === state.selectedLevel)) {
+      state.selectedLevel = nivelesVisibles[0].nivel;
+    }
 
     const tlBar = $('timeline-bar');
     if (isFinLayer && finMeses.length > 0) {
       tlBar.classList.remove('hidden');
       const selTl = $('select-timeline-month');
       selTl.innerHTML = finMeses.map((m) => '<option value="' + esc(m.periodo) + '">' + esc(m.etiqueta || m.periodo) + '</option>').join('');
-      selTl.value = state.timelinePeriod || finMeses[finMeses.length - 1].periodo;
+      selTl.value = state.timelinePeriod || pickDefaultFinPeriod(finMeses);
     } else {
       tlBar.classList.add('hidden');
       if (state.timelineTimer) {
@@ -624,22 +678,22 @@
       }
     }
 
-    if (niveles.length === 0) {
-      stack.innerHTML = '<div class="lguc-item"><p>Este edificio aún no tiene estructura de pisos cargada.</p><button type="button" class="btn-emerald btn-sm" id="btn-seed-hint">📥 Importar JSON (ej. Montemare)</button></div>';
+    if (nivelesVisibles.length === 0) {
+      stack.innerHTML = '<div class="lguc-item"><p>Este edificio aún no tiene estructura de pisos cargada.</p><button type="button" class="btn-emerald btn-sm" id="btn-seed-hint">📥 Importar JSON</button></div>';
       const hint = $('btn-seed-hint');
       if (hint) hint.onclick = () => $('hidden-json-input').click();
       $('level-detail-card').innerHTML = '<p class="muted-text">Selecciona o importa una estructura de pisos para explorar unidades y planos por nivel.</p>';
     } else {
       const planosAll = (g.planos && g.planos.archivos) || [];
       const equiposAll = getEquiposForBuilding(g.edificioId);
-      const activePer = state.timelinePeriod || (finMeses.length ? finMeses[finMeses.length - 1].periodo : '');
+      const activePer = state.timelinePeriod || pickDefaultFinPeriod(finMeses);
 
-      stack.innerHTML = niveles.map((nv) => {
+      stack.innerHTML = nivelesVisibles.map((nv) => {
         const isSub = String(nv.nivel).indexOf('-') === 0;
         const active = nv.nivel === state.selectedLevel ? ' active' : '';
         const subCls = isSub ? ' subterranean' : '';
         const units = nv.unidades || [];
-        const levelPlanos = planosAll.filter((p) => p.nivel === nv.nivel || (p.nivel === '2-6' && Number(nv.nivel) >= 2 && Number(nv.nivel) <= 6));
+        const levelPlanos = planosAll.filter((p) => planMatchesNivel(p.nivel, nv.nivel));
 
         let metricBadge = '';
         let badgeCls = 'badge-muted';
@@ -671,9 +725,10 @@
           metricBadge = isSub && nv.nivel === '-3' ? equiposAll.length + ' eq. centrales' : (nv.espaciosComunes || []).length + ' zonas';
         }
 
+        const codeTxt = nv.codigoCorto || ('Piso ' + nv.nivel);
         return (
           '<div class="level-row' + active + subCls + '" data-nivel="' + esc(nv.nivel) + '">' +
-            '<div class="level-code">Piso ' + esc(nv.nivel) + '</div>' +
+            '<div class="level-code">' + esc(codeTxt) + '</div>' +
             '<div><strong>' + esc(nv.nombre) + '</strong><div class="level-uso">' + esc(nv.uso) + '</div></div>' +
             '<span class="badge-pill ' + badgeCls + '">' + esc(metricBadge) + '</span>' +
           '</div>'
@@ -687,7 +742,7 @@
         });
       });
 
-      const currentNv = niveles.find((n) => n.nivel === state.selectedLevel) || niveles[0];
+      const currentNv = nivelesVisibles.find((n) => n.nivel === state.selectedLevel) || nivelesVisibles[0];
       renderLevelDetail(currentNv, g);
     }
 
@@ -697,18 +752,19 @@
   function renderLevelDetail(nv, g) {
     const units = nv.unidades || [];
     const planosAll = (g.planos && g.planos.archivos) || [];
-    const levelPlanos = planosAll.filter((p) => p.nivel === nv.nivel || (p.nivel === '2-6' && Number(nv.nivel) >= 2 && Number(nv.nivel) <= 6));
+    const levelPlanos = planosAll.filter((p) => planMatchesNivel(p.nivel, nv.nivel));
     const equipos = getEquiposForBuilding(g.edificioId);
     const finMap = getFinUnitMap(g);
     const finMeses = (g.finanzasGC && g.finanzasGC.meses) || [];
-    const activePer = state.timelinePeriod || (finMeses.length ? finMeses[finMeses.length - 1].periodo : '');
+    const activePer = state.timelinePeriod || pickDefaultFinPeriod(finMeses);
 
     const totalM2 = units.reduce((acc, u) => acc + Number(u.m2 || 0), 0);
+    const m2Txt = totalM2 > 0 ? (' (' + totalM2.toFixed(2) + ' m²)') : '';
 
     let html =
       '<div class="card-head">' +
-        '<div><h2>' + esc(nv.nombre) + '</h2><p>' + esc(nv.uso) + ' · ' + units.length + ' unidades (' + totalM2.toFixed(2) + ' m²)</p></div>' +
-        '<span class="badge-pill">Nivel ' + esc(nv.nivel) + '</span>' +
+        '<div><h2>' + esc(nv.nombre) + '</h2><p>' + esc(nv.uso) + ' · ' + units.length + ' unidades' + m2Txt + '</p></div>' +
+        '<span class="badge-pill">' + esc(nv.codigoCorto || ('Nivel ' + nv.nivel)) + '</span>' +
       '</div>';
 
     if ((nv.espaciosComunes || []).length > 0) {
@@ -747,13 +803,14 @@
               const mora = hVal(h, 'mesesMora', 'mm');
               cls += ' mora-' + Math.min(3, mora);
               extra = state.activeLayer === 'gc'
-                ? '<div style="margin-top:3px;font-size:0.75rem;color:#CBD5E1;">Mes: ' + fmtClp(hVal(h, 'totalMes', 'tm')) + '</div>'
-                : '<div style="margin-top:3px;font-size:0.75rem;color:#CBD5E1;">' + (mora === 0 ? '✓ Al día' : ('Saldo: ' + fmtClp(hVal(h, 'saldoPendiente', 'sp')))) + '</div>';
+                ? '<div style="margin-top:3px;font-size:0.75rem;color:var(--text);">Mes: ' + fmtClp(hVal(h, 'totalMes', 'tm')) + '</div>'
+                : '<div style="margin-top:3px;font-size:0.75rem;color:var(--text);">' + (mora === 0 ? '✓ Al día' : ('Saldo: ' + fmtClp(hVal(h, 'saldoPendiente', 'sp')))) + '</div>';
             } else if (u.prorrateoPct) {
               extra = '<div style="margin-top:3px;font-size:0.74rem;color:var(--emerald);">Prorr: ' + Number(u.prorrateoPct).toFixed(3) + '%</div>';
             }
           }
-          return '<div class="unit-tile' + cls + '"' + (fu ? ' data-unit-code="' + esc(u.codigo) + '"' : '') + '><strong>' + esc(u.codigo) + '</strong><span>' + esc(u.destino) + ' · ' + esc(u.m2) + ' m²</span>' + extra + '</div>';
+          const subMeta = esc(u.destino) + (u.m2 ? (' · ' + esc(u.m2) + ' m²') : '');
+          return '<div class="unit-tile' + cls + '"' + (fu ? ' data-unit-code="' + esc(u.codigo) + '"' : '') + '><strong>' + esc(u.codigo) + '</strong><span>' + subMeta + '</span>' + extra + '</div>';
         }).join('') +
       '</div></div>';
     }
@@ -888,44 +945,47 @@
      ====================================================================== */
   function buildFinChartSvg(meses) {
     if (!meses || meses.length === 0) return '<p class="muted-text">Sin datos mensuales aún.</p>';
-    const w = 640, h = 230, padL = 56, padR = 16, padT = 18, padB = 34;
+    const displayMeses = meses.length > 12 ? meses.slice(meses.length - 12) : meses;
+    const w = 680, h = 230, padL = 56, padR = 16, padT = 18, padB = 34;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
-    const maxVal = Math.max(1, ...meses.map((m) => Math.max(m.totalCobrado || 0, m.totalPagado || 0, m.totalEgresos || 0, m.totalEmitidoMes || 0)));
-    const grpW = plotW / meses.length;
-    const barW = Math.min(20, Math.max(8, (grpW - 14) / 3));
+    const maxVal = Math.max(1, ...displayMeses.map((m) => Math.max(m.totalCobrado || 0, m.totalPagado || 0, m.totalEgresos || 0, m.totalEmitidoMes || 0)));
+    const grpW = plotW / displayMeses.length;
+    const barW = Math.min(20, Math.max(5, (grpW - 10) / 3));
 
     let bars = '';
-    meses.forEach((m, i) => {
-      const x0 = padL + i * grpW + (grpW - barW * 3 - 6) / 2;
+    displayMeses.forEach((m, i) => {
+      const x0 = padL + i * grpW + (grpW - barW * 3 - 4) / 2;
       const items = [
-        { val: m.totalEmitidoMes || 0, col: '#38BDF8' },
-        { val: m.totalPagado || 0, col: '#7CE86A' },
+        { val: m.totalEmitidoMes || 0, col: '#2E7D32' },
+        { val: m.totalPagado || 0, col: '#7CE089' },
         { val: m.totalEgresos || 0, col: '#F59E0B' },
       ];
       items.forEach((it, bi) => {
         const bh = Math.round((it.val / maxVal) * plotH);
-        const bx = x0 + bi * (barW + 3);
+        const bx = x0 + bi * (barW + 2);
         const by = padT + (plotH - bh);
-        bars += '<rect x="' + bx.toFixed(1) + '" y="' + by + '" width="' + barW + '" height="' + bh + '" rx="3" fill="' + it.col + '"><title>' + esc(m.periodo + ': ' + fmtClp(it.val)) + '</title></rect>';
+        bars += '<rect x="' + bx.toFixed(1) + '" y="' + by + '" width="' + barW.toFixed(1) + '" height="' + bh + '" rx="2" fill="' + it.col + '"><title>' + esc(m.periodo + ': ' + fmtClp(it.val)) + '</title></rect>';
       });
-      bars += '<text x="' + (padL + i * grpW + grpW / 2).toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#94A3B8" font-size="11">' + esc(m.periodo) + '</text>';
+      const shortLbl = displayMeses.length > 7 ? String(m.periodo).slice(2) : String(m.periodo);
+      bars += '<text x="' + (padL + i * grpW + grpW / 2).toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="10">' + esc(shortLbl) + '</text>';
     });
 
     const midY = padT + plotH / 2;
     const grid =
-      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(148,163,184,0.14)"/>' +
-      '<line x1="' + padL + '" y1="' + midY + '" x2="' + (w - padR) + '" y2="' + midY + '" stroke="rgba(148,163,184,0.14)"/>' +
-      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.28)"/>' +
-      '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#94A3B8" font-size="10">$' + Math.round(maxVal / 1000000 * 10) / 10 + 'M</text>' +
-      '<text x="' + (padL - 6) + '" y="' + (midY + 4) + '" text-anchor="end" fill="#94A3B8" font-size="10">$' + Math.round(maxVal / 2000000 * 10) / 10 + 'M</text>';
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + midY + '" x2="' + (w - padR) + '" y2="' + midY + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.3)"/>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="10">$' + Math.round(maxVal / 1000000 * 10) / 10 + 'M</text>' +
+      '<text x="' + (padL - 6) + '" y="' + (midY + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="10">$' + Math.round(maxVal / 2000000 * 10) / 10 + 'M</text>';
 
     return (
       '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + grid + bars + '</svg>' +
       '<div class="chart-legend">' +
-        '<span><i class="dot" style="background:#38BDF8"></i> Emitido Mes</span>' +
-        '<span><i class="dot" style="background:#7CE86A"></i> Recaudado / Pagado</span>' +
+        '<span><i class="dot" style="background:#2E7D32"></i> Emitido Mes</span>' +
+        '<span><i class="dot" style="background:#7CE089"></i> Recaudado / Pagado</span>' +
         '<span><i class="dot" style="background:#F59E0B"></i> Egresos Reales</span>' +
+        (meses.length > 12 ? '<span class="muted-text">(Últimos 12 de ' + meses.length + ' meses)</span>' : '') +
       '</div>'
     );
   }
@@ -947,7 +1007,7 @@
     sel.innerHTML = fin.meses.map((m) => '<option value="' + esc(m.periodo) + '">' + esc(m.etiqueta || m.periodo) + '</option>').join('');
     const activePer = state.finPeriod && fin.meses.some((m) => m.periodo === state.finPeriod)
       ? state.finPeriod
-      : fin.meses[fin.meses.length - 1].periodo;
+      : pickDefaultFinPeriod(fin.meses);
     state.finPeriod = activePer;
     sel.value = activePer;
 
@@ -1323,7 +1383,7 @@
               '</select>' +
             '</div>' +
             '<strong style="display:block;margin-top:6px;">' + esc(b.titulo) + '</strong>' +
-            '<p style="margin:4px 0 6px;color:#CBD5E1;">' + esc(b.contenido) + '</p>' +
+            '<p style="margin:4px 0 6px;color:var(--text);">' + esc(b.contenido) + '</p>' +
             '<div class="row-actions" style="justify-content:space-between;font-size:0.76rem;color:var(--text-muted);">' +
               '<span>' + esc(b.fecha) + ' · ' + esc(b.creadoPor || 'Admin') + '</span>' +
               '<button type="button" class="btn-ghost btn-sm bit-del-btn" data-id="' + esc(b.id) + '">🗑️ Eliminar</button>' +
@@ -1397,14 +1457,15 @@
 
     const fin = g.finanzasGC;
     const finMeses = (fin && fin.meses) || [];
-    const lastFin = finMeses.length ? finMeses[finMeses.length - 1] : null;
+    const lastFinPer = pickDefaultFinPeriod(finMeses);
+    const lastFin = finMeses.find((m) => m.periodo === lastFinPer) || (finMeses.length ? finMeses[finMeses.length - 1] : null);
 
     const slides = [
       {
         title: '1. Portada y Ficha Ejecutiva del Edificio',
         html:
           '<h1 style="font-size:2rem;margin:0 0 8px;color:var(--emerald);">' + esc(g.nombre) + '</h1>' +
-          '<p style="font-size:1.1rem;color:#CBD5E1;margin:0 0 18px;">' + esc(asamb.titulo || 'Presentación a la Comunidad') + ' · ' + esc(f.direccion || g.comuna || '') + '</p>' +
+          '<p style="font-size:1.1rem;color:var(--text-muted);margin:0 0 18px;">' + esc(asamb.titulo || 'Presentación a la Comunidad') + ' · ' + esc(f.direccion || g.comuna || '') + '</p>' +
           '<div class="kpi-strip">' +
             '<div class="kpi-box"><div class="kpi-label">Superficie Edificada</div><div class="kpi-val">' + esc(f.superficieTotalM2 || '--') + ' m²</div></div>' +
             '<div class="kpi-box"><div class="kpi-label">Recepción Municipal</div><div class="kpi-val" style="font-size:1.15rem;">' + esc(f.recepcionDefinitiva || '--') + '</div></div>' +
@@ -1467,7 +1528,7 @@
         title: '6. Infraestructura por Pisos y Catastro de Planos',
         html:
           '<div class="kv-list">' +
-            (g.nivelesUnidades || []).map((nv) => '<div class="kv-item"><span>Piso ' + esc(nv.nivel) + '</span>' + esc(nv.nombre + ' · ' + (nv.unidades || []).length + ' unid.') + '</div>').join('') +
+            (g.nivelesUnidades || []).map((nv) => '<div class="kv-item"><span>' + esc(nv.codigoCorto || ('Piso ' + nv.nivel)) + '</span>' + esc(nv.nombre + ' · ' + (nv.unidades || []).length + ' unid.') + '</div>').join('') +
           '</div>' +
           '<p class="muted-text" style="margin-top:12px;">Especialidades documentadas: ' + ((g.planos && g.planos.categorias) || []).map((c) => esc(c.nombre + ' (' + c.cantidad + ')')).join(', ') + '</p>',
       },
