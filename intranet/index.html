@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#0B131E">
+  <title>GCO Intranet | Gemelos Digitales de Comunidades</title>
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="stylesheet" href="intranet.css">
+</head>
+<body>
+  <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
+  <section id="view-login" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <img src="../img/logo.png" alt="GCO" class="login-logo" onerror="this.style.display='none'">
+        <div>
+          <span class="badge-pill">Acceso Restringido · Rol Admin</span>
+          <h1>GCO Intranet</h1>
+          <p>Gemelos Digitales, Planos y Memoria Técnica</p>
+        </div>
+      </div>
+
+      <div id="login-existing-session" class="session-resume hidden">
+        <p>Detectamos tu sesión activa de administrador: <strong id="resume-user-label"></strong></p>
+        <div class="row-actions">
+          <button type="button" id="btn-resume-session" class="btn-emerald">Entrar con sesión activa</button>
+          <button type="button" id="btn-switch-account" class="btn-ghost">Usar otra cuenta</button>
+        </div>
+      </div>
+
+      <form id="login-form" class="login-form">
+        <label class="field">
+          <span>Correo Administrador</span>
+          <input type="email" id="login-email" autocomplete="username" placeholder="admin@gcoadmin.cl" required>
+        </label>
+        <label class="field">
+          <span>Contraseña</span>
+          <input type="password" id="login-password" autocomplete="current-password" placeholder="••••••••" required>
+        </label>
+        <div id="login-error" class="alert-error hidden"></div>
+        <button type="submit" id="btn-login-submit" class="btn-emerald btn-full">Ingresar a Intranet</button>
+      </form>
+
+      <div class="login-footer">
+        <a href="../index.html">← Volver a gcoadmin.cl</a>
+        <span>Cero datos privados en el código público</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- SHELL PRINCIPAL AUTENTICADO -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- BARRA SUPERIOR -->
+    <header class="topbar" id="main-topbar">
+      <div class="topbar-left">
+        <a href="../index.html" class="brand-mini" title="Ir a web pública">
+          <img src="../img/logo.png" alt="GCO" onerror="this.style.display='none'">
+        </a>
+        <div class="topbar-title-wrap">
+          <span class="topbar-eyebrow">GCO · INTRANET GEMELOS DIGITALES</span>
+          <strong id="topbar-context-title">Gran Concepción — Cartera de Comunidades</strong>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <button type="button" id="btn-nav-cartera" class="nav-pill active">🗺️ Cartera y Mapa</button>
+        <select id="select-building-quick" class="select-quick" aria-label="Seleccionar comunidad">
+          <option value="">Seleccionar comunidad...</option>
+        </select>
+      </div>
+
+      <div class="topbar-right">
+        <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">GCO App ↗</a>
+        <a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Finanzas ↗</a>
+        <button type="button" id="btn-import-seed" class="btn-ghost btn-sm" title="Importar ficha JSON local de un edificio">📥 Importar JSON</button>
+        <button type="button" id="btn-sync-cloud" class="btn-emerald btn-sm hidden" title="Guardar ficha local en Google Sheets">☁️ Sincronizar Nube</button>
+        <button type="button" id="btn-logout" class="btn-ghost btn-sm" title="Cerrar sesión">Salir</button>
+      </div>
+    </header>
+
+    <!-- BANNER DE ESTADO BACKEND / SEED LOCAL -->
+    <div id="status-banner" class="status-banner hidden"></div>
+
+    <!-- VISTA 1: CARTERA Y MAPA GRAN CONCEPCIÓN -->
+    <main id="view-cartera" class="main-container">
+      <section class="kpi-strip" id="cartera-kpis"></section>
+
+      <section class="cartera-grid">
+        <!-- Mapa SVG Gran Concepción -->
+        <div class="panel-card map-card">
+          <div class="card-head">
+            <div>
+              <h2>Mapa Territorial — Gran Concepción</h2>
+              <p>Talcahuano · Hualpén · Concepción · San Pedro de la Paz · Chiguayante</p>
+            </div>
+            <div class="map-legend">
+              <span><i class="dot dot-ok"></i> Al día</span>
+              <span><i class="dot dot-warn"></i> Atención</span>
+              <span><i class="dot dot-crit"></i> Urgente</span>
+            </div>
+          </div>
+
+          <div class="svg-map-wrap">
+            <svg id="biobio-map" viewBox="0 0 820 520" class="biobio-svg" role="img" aria-label="Mapa del Gran Concepción con comunidades administradas">
+              <defs>
+                <radialGradient id="mapGlow" cx="50%" cy="50%" r="60%">
+                  <stop offset="0%" stop-color="#1A3A2F" stop-opacity="0.45"/>
+                  <stop offset="100%" stop-color="#09111B" stop-opacity="0.95"/>
+                </radialGradient>
+                <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+                  <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(124,232,106,0.06)" stroke-width="1"/>
+                </pattern>
+              </defs>
+              <rect width="820" height="520" fill="url(#mapGlow)"/>
+              <rect width="820" height="520" fill="url(#gridPattern)"/>
+
+              <!-- Bahía de Talcahuano / San Vicente / Océano Pacífico -->
+              <path d="M 0,0 L 310,0 C 295,60 250,95 230,130 C 190,145 145,120 115,155 C 95,190 135,235 120,275 C 95,315 65,365 75,520 L 0,520 Z" fill="#0D2235" opacity="0.88"/>
+              <!-- Río Biobío -->
+              <path d="M 85,295 C 185,290 280,315 390,340 C 485,365 570,425 690,520 L 635,520 C 535,435 450,385 370,362 C 265,335 170,315 80,322 Z" fill="#102C44" opacity="0.92"/>
+              <!-- Laguna San Pedro / Chica -->
+              <ellipse cx="265" cy="405" rx="22" ry="14" fill="#102C44" stroke="rgba(125,211,252,0.2)" stroke-width="1"/>
+              <ellipse cx="295" cy="422" rx="15" ry="11" fill="#102C44" stroke="rgba(125,211,252,0.2)" stroke-width="1"/>
+
+              <!-- Ejes viales esquemáticos -->
+              <path d="M 240,120 L 325,210 L 455,270 L 610,415" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-dasharray="5 5"/>
+              <path d="M 455,270 L 315,345 L 220,445" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-dasharray="5 5"/>
+              <path d="M 455,270 L 580,205" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+              <!-- Etiquetas geográficas -->
+              <text x="58" y="88" class="map-water-label">BAHÍA CONCEPCIÓN</text>
+              <text x="155" y="314" class="map-water-label">RÍO BIOBÍO</text>
+              <text x="235" y="95" class="map-comuna-label">TALCAHUANO</text>
+              <text x="245" y="232" class="map-comuna-label">HUALPÉN</text>
+              <text x="455" y="242" class="map-comuna-label">CONCEPCIÓN CENTRO</text>
+              <text x="545" y="185" class="map-comuna-label">LOMAS / BARRIO UNIV.</text>
+              <text x="210" y="380" class="map-comuna-label">SAN PEDRO DE LA PAZ</text>
+              <text x="595" y="440" class="map-comuna-label">CHIGUAYANTE</text>
+
+              <!-- Capa dinámica de pines de comunidades -->
+              <g id="map-pins-layer"></g>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Lista de Comunidades -->
+        <div class="panel-card list-card">
+          <div class="card-head">
+            <div>
+              <h2>Comunidades</h2>
+              <p>Selecciona un edificio para abrir su Gemelo Digital</p>
+            </div>
+            <button type="button" id="btn-new-gemelo" class="btn-emerald btn-sm">+ Crear Ficha</button>
+          </div>
+
+          <input type="search" id="search-communities" class="search-input" placeholder="Buscar por nombre, comuna o ID...">
+          <div id="communities-list" class="communities-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- VISTA 2: GEMELO DIGITAL DEL EDIFICIO -->
+    <main id="view-building" class="main-container hidden">
+      <!-- Cabecera del Edificio -->
+      <section class="building-hero panel-card">
+        <div class="building-hero-info">
+          <button type="button" id="btn-back-cartera" class="btn-ghost btn-sm">← Volver al Mapa</button>
+          <div class="building-title-row">
+            <h1 id="bld-title">Edificio</h1>
+            <span id="bld-id-badge" class="badge-pill">--</span>
+            <span id="bld-sync-badge" class="badge-pill badge-muted">--</span>
+          </div>
+          <p id="bld-subtitle" class="muted-text"></p>
+        </div>
+
+        <div class="building-hero-actions">
+          <button type="button" id="btn-save-gemelo-cloud" class="btn-emerald btn-sm">💾 Guardar Cambios</button>
+          <button type="button" id="btn-export-gemelo-json" class="btn-ghost btn-sm">📤 Exportar JSON</button>
+          <button type="button" id="btn-enter-asamblea-full" class="btn-accent btn-sm">🎬 Presentar Asamblea</button>
+        </div>
+      </section>
+
+      <!-- Pestañas del Gemelo Digital -->
+      <nav class="tabs-bar" aria-label="Módulos del Gemelo Digital">
+        <button type="button" class="tab-btn active" data-tab="edificio">🏢 Edificio &amp; Pisos</button>
+        <button type="button" class="tab-btn" data-tab="planos">📐 Planos &amp; Carpeta Cero</button>
+        <button type="button" class="tab-btn" data-tab="ficha">🛡️ Ficha, Garantías &amp; Seguros</button>
+        <button type="button" class="tab-btn" data-tab="operacion">⚙️ Operación &amp; Ley 21.442</button>
+        <button type="button" class="tab-btn" data-tab="bitacora">🧠 Bitácora Admin &amp; IA</button>
+        <button type="button" class="tab-btn" data-tab="asamblea">🎤 Modo Asamblea</button>
+      </nav>
+
+      <!-- TAB 1: EDIFICIO & PISOS -->
+      <section id="tab-edificio" class="tab-pane active">
+        <div class="building-split">
+          <!-- Torre Interactiva por Niveles -->
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h2>Corte Interactivo por Niveles</h2>
+                <p>Haz clic en cualquier piso para ver unidades, m², planos y equipos</p>
+              </div>
+              <div class="segmented" id="layer-switcher">
+                <button type="button" class="seg-btn active" data-layer="unidades">Unidades</button>
+                <button type="button" class="seg-btn" data-layer="planos">Planos</button>
+                <button type="button" class="seg-btn" data-layer="equipos">Equipos</button>
+              </div>
+            </div>
+            <div id="tower-levels" class="tower-stack"></div>
+          </div>
+
+          <!-- Detalle del Nivel Seleccionado + Puntos Críticos -->
+          <div class="stack-col">
+            <div class="panel-card" id="level-detail-card"></div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Puntos Críticos y Cortes de Emergencia</h2>
+                  <p>Llaves de paso, tableros, red inerte y evacuación</p>
+                </div>
+                <button type="button" id="btn-edit-critical" class="btn-ghost btn-sm">✏️ Editar</button>
+              </div>
+              <div id="critical-points-view"></div>
+              <form id="critical-points-form" class="hidden stack-form"></form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: PLANOS & CARPETA CERO -->
+      <section id="tab-planos" class="tab-pane hidden">
+        <div class="panel-card">
+          <div class="card-head">
+            <div>
+              <h2>Biblioteca de Planos y Carpeta Cero</h2>
+              <p id="planos-meta-text">Sincroniza la carpeta de Drive del edificio para abrir o previsualizar cada PDF al instante.</p>
+            </div>
+            <div class="row-actions">
+              <button type="button" id="btn-add-plano-manual" class="btn-ghost btn-sm">+ Agregar enlace manual</button>
+            </div>
+          </div>
+
+          <div class="drive-sync-bar">
+            <input type="text" id="input-drive-folder" class="search-input" placeholder="Pega URL o ID de carpeta de Planos en Google Drive...">
+            <button type="button" id="btn-scan-drive" class="btn-emerald">🔄 Indexar desde Google Drive</button>
+          </div>
+
+          <div id="planos-kpis" class="planos-kpis"></div>
+          <div id="planos-alerts"></div>
+
+          <div class="planos-toolbar">
+            <div id="planos-spec-chips" class="chips-wrap"></div>
+            <input type="search" id="search-planos" class="search-input" placeholder="Buscar plano por nombre, especialidad o piso...">
+          </div>
+
+          <div id="planos-table-wrap" class="planos-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: FICHA, GARANTÍAS LGUC, SEGUROS & MATERIALES -->
+      <section id="tab-ficha" class="tab-pane hidden">
+        <div class="two-col-grid">
+          <!-- ADN Legal y Garantías Art. 18 LGUC -->
+          <div class="stack-col">
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>ADN Legal, Constructivo y Recepción</h2>
+                  <p>Permisos, CBR, certificados SEC/Essbio y profesionales</p>
+                </div>
+                <button type="button" id="btn-edit-ficha" class="btn-ghost btn-sm">✏️ Editar Ficha</button>
+              </div>
+              <div id="ficha-legal-view"></div>
+              <form id="ficha-legal-form" class="hidden stack-form"></form>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Reloj de Garantías Legales (Art. 18 LGUC)</h2>
+                  <p>Cálculo automático de plazos de 3, 5 y 10 años desde la Recepción Final</p>
+                </div>
+              </div>
+              <div id="lguc-garantias-view"></div>
+            </div>
+          </div>
+
+          <!-- Seguros y Guía Siniestros + Materiales -->
+          <div class="stack-col">
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Póliza Multirriesgo y Protocolo Siniestros</h2>
+                  <p>Coberturas, deducibles, asistencia gratis y plazos fatales</p>
+                </div>
+                <button type="button" id="btn-edit-poliza" class="btn-ghost btn-sm">✏️ Editar Póliza</button>
+              </div>
+              <div id="poliza-view"></div>
+              <form id="poliza-form" class="hidden stack-form"></form>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Biblia de Materiales y Terminaciones</h2>
+                  <p>Pinturas, cerámicos, grifería, cerraduras y contratistas de obra</p>
+                </div>
+                <button type="button" id="btn-add-material" class="btn-ghost btn-sm">+ Agregar</button>
+              </div>
+              <input type="search" id="search-materiales" class="search-input" placeholder="Buscar pintura, cerámico, calefont, proveedor...">
+              <div id="materiales-list" class="materiales-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: OPERACIÓN EN VIVO & LEY 21.442 -->
+      <section id="tab-operacion" class="tab-pane hidden">
+        <div class="two-col-grid">
+          <div class="stack-col">
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Estado Técnico en Vivo (GCO App)</h2>
+                  <p>Equipos, semáforos, tickets, órdenes y rondas recientes</p>
+                </div>
+                <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO App ↗</a>
+              </div>
+              <div id="ops-live-summary"></div>
+              <div id="ops-equipos-list" class="ops-list"></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Tickets, Órdenes y Vencimientos Documentales</h2>
+                  <p>Alertas operativas activas</p>
+                </div>
+              </div>
+              <div id="ops-alerts-list" class="ops-list"></div>
+            </div>
+          </div>
+
+          <div class="stack-col">
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Termómetro de Cumplimiento Ley 21.442</h2>
+                  <p>Checklist normativo y auditoría de gestión por comunidad</p>
+                </div>
+                <span id="ley-score-badge" class="badge-pill">--%</span>
+              </div>
+              <div id="ley-checklist-wrap" class="checklist-wrap"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: BITÁCORA PRIVADA ADMIN & IA -->
+      <section id="tab-bitacora" class="tab-pane hidden">
+        <div class="two-col-grid">
+          <!-- Bitácora Privada -->
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h2>Bitácora Privada del Administrador</h2>
+                <p>Memoria estratégica, riesgos, inmobiliaria, comité y lecciones (nunca visible en Modo Asamblea)</p>
+              </div>
+              <button type="button" id="btn-copy-whatsapp" class="btn-ghost btn-sm">📋 Copiar Resumen Comité</button>
+            </div>
+
+            <form id="bitacora-form" class="bitacora-form">
+              <div class="form-grid-3">
+                <select id="bit-categoria">
+                  <option value="Comité">Comité</option>
+                  <option value="Inmobiliaria / Garantías">Inmobiliaria / Garantías</option>
+                  <option value="Legal / DT">Legal / DT</option>
+                  <option value="Proveedores">Proveedores</option>
+                  <option value="Riesgos">Riesgos</option>
+                  <option value="Lección aprendida">Lección aprendida</option>
+                </select>
+                <select id="bit-prioridad">
+                  <option value="Alta">Prioridad Alta</option>
+                  <option value="Media" selected>Prioridad Media</option>
+                  <option value="Baja">Prioridad Baja</option>
+                </select>
+                <input type="text" id="bit-titulo" placeholder="Título breve de la gestión..." required>
+              </div>
+              <textarea id="bit-contenido" rows="2" placeholder="Detalle, compromisos, acuerdos o criterio técnico para recordar a futuro..." required></textarea>
+              <button type="submit" class="btn-emerald btn-sm">+ Registrar en Bitácora Privada</button>
+            </form>
+
+            <div class="bitacora-filters">
+              <select id="bit-filter-cat" class="select-quick">
+                <option value="ALL">Todas las categorías</option>
+                <option value="Comité">Comité</option>
+                <option value="Inmobiliaria / Garantías">Inmobiliaria / Garantías</option>
+                <option value="Legal / DT">Legal / DT</option>
+                <option value="Proveedores">Proveedores</option>
+                <option value="Riesgos">Riesgos</option>
+                <option value="Lección aprendida">Lección aprendida</option>
+              </select>
+              <select id="bit-filter-estado" class="select-quick">
+                <option value="ALL">Todos los estados</option>
+                <option value="Pendiente">Pendiente</option>
+                <option value="En gestión">En gestión</option>
+                <option value="Cerrado">Cerrado</option>
+              </select>
+            </div>
+
+            <div id="bitacora-list" class="bitacora-list"></div>
+          </div>
+
+          <!-- GCO IA -->
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h2>Asistente GCO IA sobre este Edificio</h2>
+                <p>Consulta en lenguaje natural sobre equipos, tickets, rondas y documentos cargados</p>
+              </div>
+            </div>
+            <div class="ia-prompts-quick">
+              <button type="button" class="chip-btn ia-quick-btn" data-q="Resume el estado técnico actual del edificio, equipos vencidos o por vencer y riesgos urgentes para presentar al comité.">Resumen para Comité</button>
+              <button type="button" class="chip-btn ia-quick-btn" data-q="¿Qué mantenciones están atrasadas, qué tickets siguen abiertos y qué acciones recomiendas priorizar esta semana?">Prioridades de la semana</button>
+              <button type="button" class="chip-btn ia-quick-btn" data-q="Prepara un guion breve y ejecutivo para exponer el estado operacional en asamblea de copropietarios.">Guion Asamblea</button>
+            </div>
+            <form id="ia-form" class="stack-form">
+              <textarea id="ia-question" rows="3" placeholder="Pregunta sobre equipos, mantenciones, documentos o tickets de esta comunidad..." required></textarea>
+              <button type="submit" id="btn-ask-ia" class="btn-emerald">✨ Consultar GCO IA</button>
+            </form>
+            <div id="ia-answer-box" class="ia-answer-box hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: MODO ASAMBLEA (REEMPLAZO DE POWERPOINT) -->
+      <section id="tab-asamblea" class="tab-pane hidden">
+        <div class="asamblea-shell" id="asamblea-stage">
+          <div class="asamblea-top">
+            <div>
+              <span class="badge-pill">MODO ASAMBLEA SEGURO (Bitácora privada oculta)</span>
+              <h2 id="asamblea-slide-title">Presentación</h2>
+            </div>
+            <div class="row-actions">
+              <button type="button" id="btn-asamblea-prev" class="btn-ghost btn-sm">← Anterior</button>
+              <span id="asamblea-counter" class="muted-text">1 / 7</span>
+              <button type="button" id="btn-asamblea-next" class="btn-ghost btn-sm">Siguiente →</button>
+              <button type="button" id="btn-asamblea-print" class="btn-ghost btn-sm">🖨️ Imprimir / PDF</button>
+              <button type="button" id="btn-asamblea-fullscreen" class="btn-emerald btn-sm">⛶ Pantalla Completa</button>
+            </div>
+          </div>
+
+          <div id="asamblea-slide-body" class="asamblea-slide-body"></div>
+
+          <div id="asamblea-dots" class="asamblea-dots"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL GENÉRICO (VISOR PDF, IMPORTAR JSON, AGREGAR MATERIAL/PLANO/GEMELO) -->
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-box" id="modal-box">
+      <div class="modal-head">
+        <h3 id="modal-title">Detalle</h3>
+        <button type="button" id="modal-close" class="btn-ghost btn-sm">✕ Cerrar</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
+  <script src="intranet.js"></script>
+</body>
+</html>

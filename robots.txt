@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
+Disallow: /intranet/
 
 Sitemap: https://gcoadmin.cl/sitemap.xml
