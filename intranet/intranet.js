@@ -41,7 +41,7 @@
     timelineTimer: null,
     asambleaSlide: 0,
     quorumPresentMap: {},
-    mapStyle: 'dark',
+    mapStyle: 'gmaps',
     leafletMap: null,
     leafletBaseLayer: null,
     leafletLabelLayer: null,
@@ -219,6 +219,16 @@
       try {
         const adm = await apiGet({ action: 'adminData', token: state.token, edificio: 'ALL' });
         if (!adm || !adm.ok) throw new Error((adm && adm.error) || 'Sesión expirada.');
+        // Poblar perfiles de cada comunidad desde hoja Comunidades si Code.gs aún está en adminData
+        if (!Array.isArray(adm.comunidades) && Array.isArray(adm.edificios)) {
+          const realEds = adm.edificios.filter((ed) => ed && ed.id && norm(ed.id) !== 'demo');
+          const profiles = await Promise.all(
+            realEds.map((ed) => apiGet({ action: 'adminData', token: state.token, edificio: ed.id }).catch(() => null))
+          );
+          adm.comunidades = profiles
+            .map((p) => (p && p.ok && p.comunidad ? p.comunidad : null))
+            .filter(Boolean);
+        }
         state.adminSnapshot = adm;
         state.gemelosById = localGemelos;
         state.bitacora = localBitacora;
@@ -257,16 +267,31 @@
   function ensureBaseCommunitiesFromSnapshot() {
     const snap = state.adminSnapshot || {};
     const list = (snap.edificios || []).filter((e) => norm(e.id) !== 'demo');
+    const comList = Array.isArray(snap.comunidades) ? snap.comunidades : [];
+
     list.forEach((ed) => {
+      const prof = comList.find((c) => norm(c.edificioId) === norm(ed.id)) || {};
+      const realName = resolveBuildingRealName(ed.id, prof.nombre || ed.nombre);
       if (!state.gemelosById[ed.id]) {
-        state.gemelosById[ed.id] = createEmptyGemelo(ed.id, resolveBuildingRealName(ed.id, ed.nombre));
+        state.gemelosById[ed.id] = createEmptyGemelo(ed.id, realName);
       } else {
-        state.gemelosById[ed.id].nombre = resolveBuildingRealName(ed.id, state.gemelosById[ed.id].nombre || ed.nombre);
+        state.gemelosById[ed.id].nombre = resolveBuildingRealName(ed.id, state.gemelosById[ed.id].nombre || realName);
+      }
+      const g = state.gemelosById[ed.id];
+      if (!g.comuna && prof.comuna) g.comuna = String(prof.comuna).trim();
+      if (prof.direccion && g.fichaLegal && !g.fichaLegal.direccion) {
+        g.fichaLegal.direccion = String(prof.direccion).trim();
       }
     });
     Object.keys(state.gemelosById).forEach((id) => {
-      if (state.gemelosById[id]) {
-        state.gemelosById[id].nombre = resolveBuildingRealName(id, state.gemelosById[id].nombre);
+      const g = state.gemelosById[id];
+      if (g) {
+        const prof = comList.find((c) => norm(c.edificioId) === norm(id)) || {};
+        g.nombre = resolveBuildingRealName(id, prof.nombre || g.nombre);
+        if (!g.comuna && prof.comuna) g.comuna = String(prof.comuna).trim();
+        if (prof.direccion && g.fichaLegal && !g.fichaLegal.direccion) {
+          g.fichaLegal.direccion = String(prof.direccion).trim();
+        }
       }
     });
   }
@@ -275,9 +300,9 @@
     return {
       edificioId: edificioId,
       nombre: nombre || edificioId,
-      comuna: 'Concepción',
-      lat: -36.8270,
-      lng: -73.0503,
+      comuna: '',
+      lat: null,
+      lng: null,
       driveFolderId: '',
       fichaLegal: {
         tipoCondominio: '',
@@ -342,11 +367,9 @@
   }
 
   const COMUNA_COORDS = {
-    talcahuano: [-36.7249, -73.1168],
-    concepcion: [-36.8201, -73.0444],
-    'concepción': [-36.8201, -73.0444],
+    talcahuano: [-36.7185, -73.1155],
+    concepcion: [-36.8150, -73.0560],
     hualpen: [-36.7916, -73.1187],
-    'hualpén': [-36.7916, -73.1187],
     'san pedro de la paz': [-36.8414, -73.1030],
     chiguayante: [-36.9255, -73.0285],
     penco: [-36.7405, -72.9953],
@@ -355,16 +378,24 @@
 
   function normalizeCoordNum(val, maxAbs) {
     let n = Number(val);
-    if (!val || isNaN(n) || n === 0) return null;
+    if (val === null || val === undefined || val === '' || isNaN(n) || n === 0) return null;
     while (Math.abs(n) > maxAbs) n = n / 10;
     return n;
+  }
+
+  function normComunaKey(comuna) {
+    return String(comuna || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
   }
 
   function resolveCommunityCoords(g, idx) {
     const lat = normalizeCoordNum(g.lat, 90);
     const lng = normalizeCoordNum(g.lng, 180);
     if (lat !== null && lng !== null) return [lat, lng];
-    const com = norm(g.comuna);
+    const com = normComunaKey(g.comuna);
     if (com && COMUNA_COORDS[com]) {
       const base = COMUNA_COORDS[com];
       return [base[0] + ((idx % 3) * 0.002), base[1] + (Math.floor(idx / 3) * 0.002)];
@@ -382,27 +413,23 @@
       state.leafletLabelLayer = null;
     }
 
-    if (state.mapStyle === 'satellite') {
+    if (state.mapStyle === 'gsat' || state.mapStyle === 'satellite') {
       box.classList.remove('gco-dark-tint');
       state.leafletBaseLayer = L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        { attribution: '© Esri', maxZoom: 19 }
+        'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&hl=es',
+        { subdomains: ['0', '1', '2', '3'], attribution: '© Google Maps', maxZoom: 20 }
       ).addTo(state.leafletMap);
-      state.leafletLabelLayer = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png',
-        { subdomains: 'abcd', maxZoom: 19, opacity: 0.9 }
-      ).addTo(state.leafletMap);
-    } else if (state.mapStyle === 'streets') {
-      box.classList.remove('gco-dark-tint');
-      state.leafletBaseLayer = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-        { attribution: '© OpenStreetMap · CARTO', subdomains: 'abcd', maxZoom: 19 }
-      ).addTo(state.leafletMap);
-    } else {
+    } else if (state.mapStyle === 'dark') {
       box.classList.add('gco-dark-tint');
       state.leafletBaseLayer = L.tileLayer(
         'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
         { attribution: '© OpenStreetMap · CARTO', subdomains: 'abcd', maxZoom: 19 }
+      ).addTo(state.leafletMap);
+    } else {
+      box.classList.remove('gco-dark-tint');
+      state.leafletBaseLayer = L.tileLayer(
+        'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=es',
+        { subdomains: ['0', '1', '2', '3'], attribution: '© Google Maps', maxZoom: 20 }
       ).addTo(state.leafletMap);
     }
   }
@@ -449,14 +476,23 @@
       });
 
       const marker = L.marker(coords, { icon: icon }).addTo(state.leafletMarkersLayer);
+      const dirStr = (g.fichaLegal && g.fichaLegal.direccion) ? String(g.fichaLegal.direccion).trim() : '';
+      const gmQuery = encodeURIComponent(dirStr ? (dirStr + ', ' + comunaLbl + ', Chile') : (coords[0] + ',' + coords[1]));
+      const gmapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + gmQuery;
+      const svUrl = 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + coords[0] + ',' + coords[1];
+
       const statusTxt = atras > 0 ? (atras + ' mant. atrasadas') : (tks > 0 ? (tks + ' tickets abiertos') : 'Operación al día');
       const popupHtml =
         '<div style="font-size:0.84rem;line-height:1.45;">' +
           '<strong style="font-size:0.96rem;color:#7CE089;display:block;">' + esc(displayName) + '</strong>' +
-          '<div style="color:#A9C2B3;margin-bottom:8px;">📍 ' + esc(comunaLbl) + ' · ID ' + esc(it.id) + '</div>' +
+          '<div style="color:#A9C2B3;margin-bottom:6px;">📍 ' + esc(comunaLbl) + (dirStr ? (' · ' + esc(dirStr)) : '') + ' · ID ' + esc(it.id) + '</div>' +
           '<div style="margin-bottom:8px;">' +
             '⚙️ <strong>' + eqCnt + '</strong> equipos · 📐 <strong>' + planosCnt + '</strong> planos<br>' +
             '🔔 Estado: <strong style="color:' + color + ';">' + esc(statusTxt) + '</strong>' +
+          '</div>' +
+          '<div class="row-actions" style="gap:6px;margin-bottom:8px;">' +
+            '<a href="' + esc(gmapsUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="flex:1;text-align:center;text-decoration:none;">🗺️ Google Maps</a>' +
+            '<a href="' + esc(svUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="flex:1;text-align:center;text-decoration:none;">🚶 Street View</a>' +
           '</div>' +
           '<button type="button" class="btn-emerald btn-sm btn-full leaflet-open-gemelo" data-open-id="' + esc(it.id) + '">Abrir Gemelo Digital →</button>' +
         '</div>';
@@ -470,7 +506,7 @@
 
     if (bounds.length > 0) {
       state.leafletBounds = L.latLngBounds(bounds);
-      state.leafletMap.fitBounds(state.leafletBounds, { padding: [65, 65], maxZoom: 14 });
+      state.leafletMap.fitBounds(state.leafletBounds, { padding: [70, 70], maxZoom: 13 });
     }
     setTimeout(() => { if (state.leafletMap) state.leafletMap.invalidateSize(); }, 80);
   }
@@ -2641,7 +2677,7 @@
     if (fitBtn) {
       fitBtn.addEventListener('click', () => {
         if (state.leafletMap && state.leafletBounds) {
-          state.leafletMap.fitBounds(state.leafletBounds, { padding: [65, 65], maxZoom: 14 });
+          state.leafletMap.fitBounds(state.leafletBounds, { padding: [70, 70], maxZoom: 13 });
         }
       });
     }

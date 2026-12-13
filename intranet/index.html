@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261213e">
+  <link rel="stylesheet" href="intranet.css?v=20261213f">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -104,9 +104,9 @@
             </div>
             <div class="row-actions">
               <div class="segmented" id="map-style-switcher" title="Estilo de mapa">
-                <button type="button" class="seg-btn active" data-map-style="dark">Oscuro GCO</button>
-                <button type="button" class="seg-btn" data-map-style="satellite">Satélite</button>
-                <button type="button" class="seg-btn" data-map-style="streets">Calles</button>
+                <button type="button" class="seg-btn active" data-map-style="gmaps">Google Maps</button>
+                <button type="button" class="seg-btn" data-map-style="gsat">Satélite Google</button>
+                <button type="button" class="seg-btn" data-map-style="dark">Oscuro GCO</button>
               </div>
               <button type="button" id="btn-map-fit" class="btn-ghost btn-sm" title="Encuadrar comunidades">🎯 Encuadrar</button>
             </div>
@@ -612,6 +612,6 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="intranet.js?v=20261213e"></script>
+  <script src="intranet.js?v=20261213f"></script>
 </body>
 </html>
