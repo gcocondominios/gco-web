@@ -186,6 +186,7 @@
       <nav class="tabs-bar" aria-label="Módulos del Gemelo Digital">
         <button type="button" class="tab-btn active" data-tab="edificio">🏢 Edificio &amp; Pisos</button>
         <button type="button" class="tab-btn" data-tab="planos">📐 Planos &amp; Carpeta Cero</button>
+        <button type="button" class="tab-btn" data-tab="finanzas">💰 Gasto Común &amp; Morosidad</button>
         <button type="button" class="tab-btn" data-tab="ficha">🛡️ Ficha, Garantías &amp; Seguros</button>
         <button type="button" class="tab-btn" data-tab="operacion">⚙️ Operación &amp; Ley 21.442</button>
         <button type="button" class="tab-btn" data-tab="bitacora">🧠 Bitácora Admin &amp; IA</button>
@@ -200,14 +201,31 @@
             <div class="card-head">
               <div>
                 <h2>Corte Interactivo por Niveles</h2>
-                <p>Haz clic en cualquier piso para ver unidades, m², planos y equipos</p>
+                <p>Haz clic en cualquier piso o unidad para ver m², prorrateo y evolución</p>
               </div>
               <div class="segmented" id="layer-switcher">
                 <button type="button" class="seg-btn active" data-layer="unidades">Unidades</button>
+                <button type="button" class="seg-btn" data-layer="morosidad">Morosidad</button>
+                <button type="button" class="seg-btn" data-layer="gc">Gasto Común</button>
                 <button type="button" class="seg-btn" data-layer="planos">Planos</button>
                 <button type="button" class="seg-btn" data-layer="equipos">Equipos</button>
               </div>
             </div>
+
+            <div id="timeline-bar" class="timeline-bar hidden">
+              <div class="row-actions">
+                <button type="button" id="btn-play-timeline" class="btn-emerald btn-sm">▶ Reproducir</button>
+                <select id="select-timeline-month" class="select-quick" style="min-width:155px;"></select>
+              </div>
+              <div class="mora-legend">
+                <span><i class="dot dot-ok"></i> Al día</span>
+                <span><i class="dot dot-m1"></i> 1 mes</span>
+                <span><i class="dot dot-m2"></i> 2 meses</span>
+                <span><i class="dot dot-crit"></i> 3+ meses</span>
+                <span class="muted-text">(Solo N° unidad)</span>
+              </div>
+            </div>
+
             <div id="tower-levels" class="tower-stack"></div>
           </div>
 
@@ -257,6 +275,58 @@
           </div>
 
           <div id="planos-table-wrap" class="planos-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2B: GASTO COMÚN, PRORRATEOS & MOROSIDAD -->
+      <section id="tab-finanzas" class="tab-pane hidden">
+        <div class="panel-card" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h2>Gasto Común, Recaudación, Prorrateos y Morosidad</h2>
+              <p>Datos anonimizados por unidad (sin nombres ni RUTs) — apto para análisis gerencial y proyección en comité/asamblea</p>
+            </div>
+            <div class="row-actions">
+              <label class="muted-text" for="select-fin-month">Período:</label>
+              <select id="select-fin-month" class="select-quick" style="min-width:165px;"></select>
+            </div>
+          </div>
+
+          <div id="finanzas-kpis" class="kpi-strip"></div>
+
+          <div class="two-col-grid">
+            <div class="panel-card" style="background:rgba(7,13,20,0.55);">
+              <div class="card-head">
+                <div>
+                  <h2>Evolución Mensual (Emitido vs Recaudado vs Egresos)</h2>
+                  <p>Comparativa histórica en CLP</p>
+                </div>
+              </div>
+              <div id="finanzas-chart-wrap"></div>
+            </div>
+
+            <div class="panel-card" style="background:rgba(7,13,20,0.55);">
+              <div class="card-head">
+                <div>
+                  <h2>Fondos de la Comunidad</h2>
+                  <p>Saldos y recaudación según cartola de Fondos</p>
+                </div>
+              </div>
+              <div id="finanzas-fondos-wrap" class="ops-list" style="max-height:260px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="card-head">
+            <div>
+              <h2>Explorador de Unidades, Prorrateos y Morosidad</h2>
+              <p>Haz clic en cualquier unidad para abrir su cartola histórica mes a mes</p>
+            </div>
+            <div id="finanzas-mora-chips" class="chips-wrap" style="margin-bottom:0;"></div>
+          </div>
+          <input type="search" id="search-fin-units" class="search-input" placeholder="Buscar por N° de unidad o subunidad (ej. 101, Estacionamiento)...">
+          <div id="finanzas-units-table" class="fin-table-wrap"></div>
         </div>
       </section>
 
