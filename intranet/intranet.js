@@ -40,6 +40,12 @@
     timelineTimer: null,
     asambleaSlide: 0,
     quorumPresentMap: {},
+    mapStyle: 'dark',
+    leafletMap: null,
+    leafletBaseLayer: null,
+    leafletLabelLayer: null,
+    leafletMarkersLayer: null,
+    leafletBounds: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -167,6 +173,9 @@
     $('view-login').classList.add('hidden');
     $('app-shell').classList.remove('hidden');
     await loadAllData();
+    if (state.leafletMap) {
+      setTimeout(() => state.leafletMap.invalidateSize(), 120);
+    }
   }
 
   async function loadAllData() {
@@ -221,14 +230,30 @@
     }
   }
 
+  function resolveBuildingRealName(edificioId, candidateName) {
+    const clean = String(candidateName || '').trim();
+    if (clean && norm(clean) !== norm(edificioId)) return clean;
+    const snap = state.adminSnapshot || {};
+    const edMatch = (snap.edificios || []).find((e) => norm(e.id) === norm(edificioId));
+    if (edMatch && edMatch.nombre && norm(edMatch.nombre) !== norm(edificioId)) return edMatch.nombre;
+    const eqMatch = (snap.equipos || []).find((eq) => norm(eq.edificioId) === norm(edificioId) && eq.nombreEdificio);
+    if (eqMatch && eqMatch.nombreEdificio && norm(eqMatch.nombreEdificio) !== norm(edificioId)) return eqMatch.nombreEdificio;
+    return clean || edificioId;
+  }
+
   function ensureBaseCommunitiesFromSnapshot() {
     const snap = state.adminSnapshot || {};
     const list = (snap.edificios || []).filter((e) => norm(e.id) !== 'demo');
     list.forEach((ed) => {
       if (!state.gemelosById[ed.id]) {
-        state.gemelosById[ed.id] = createEmptyGemelo(ed.id, ed.nombre);
-      } else if (!state.gemelosById[ed.id].nombre) {
-        state.gemelosById[ed.id].nombre = ed.nombre;
+        state.gemelosById[ed.id] = createEmptyGemelo(ed.id, resolveBuildingRealName(ed.id, ed.nombre));
+      } else {
+        state.gemelosById[ed.id].nombre = resolveBuildingRealName(ed.id, state.gemelosById[ed.id].nombre || ed.nombre);
+      }
+    });
+    Object.keys(state.gemelosById).forEach((id) => {
+      if (state.gemelosById[id]) {
+        state.gemelosById[id].nombre = resolveBuildingRealName(id, state.gemelosById[id].nombre);
       }
     });
   }
@@ -303,21 +328,138 @@
     sel.value = state.selectedId || '';
   }
 
-  // Conversión aproximada Lat/Lng del Gran Concepción a SVG (820x520)
-  function geoToSvg(lat, lng, idx) {
-    if (typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng)) {
-      const minLng = -73.18;
-      const maxLng = -72.97;
-      const minLat = -36.89;
-      const maxLat = -36.70;
-      const x = ((lng - minLng) / (maxLng - minLng)) * 700 + 60;
-      const y = ((maxLat - lat) / (maxLat - minLat)) * 420 + 50;
-      return {
-        x: Math.max(70, Math.min(760, Math.round(x))),
-        y: Math.max(55, Math.min(470, Math.round(y))),
-      };
+  const COMUNA_COORDS = {
+    talcahuano: [-36.7249, -73.1168],
+    concepcion: [-36.8201, -73.0444],
+    'concepción': [-36.8201, -73.0444],
+    hualpen: [-36.7916, -73.1187],
+    'hualpén': [-36.7916, -73.1187],
+    'san pedro de la paz': [-36.8414, -73.1030],
+    chiguayante: [-36.9255, -73.0285],
+    penco: [-36.7405, -72.9953],
+    coronel: [-37.0298, -73.1429],
+  };
+
+  function normalizeCoordNum(val, maxAbs) {
+    let n = Number(val);
+    if (!val || isNaN(n) || n === 0) return null;
+    while (Math.abs(n) > maxAbs) n = n / 10;
+    return n;
+  }
+
+  function resolveCommunityCoords(g, idx) {
+    const lat = normalizeCoordNum(g.lat, 90);
+    const lng = normalizeCoordNum(g.lng, 180);
+    if (lat !== null && lng !== null) return [lat, lng];
+    const com = norm(g.comuna);
+    if (com && COMUNA_COORDS[com]) {
+      const base = COMUNA_COORDS[com];
+      return [base[0] + ((idx % 3) * 0.002), base[1] + (Math.floor(idx / 3) * 0.002)];
     }
-    return { x: 430 + ((idx % 4) * 35), y: 245 + (Math.floor(idx / 4) * 35) };
+    return [-36.815 + ((idx % 4) * 0.004), -73.055 + (Math.floor(idx / 4) * 0.004)];
+  }
+
+  function applyMapBaseLayer() {
+    if (!state.leafletMap || typeof window.L === 'undefined') return;
+    const L = window.L;
+    const box = $('biobio-map');
+    if (state.leafletBaseLayer) state.leafletMap.removeLayer(state.leafletBaseLayer);
+    if (state.leafletLabelLayer) {
+      state.leafletMap.removeLayer(state.leafletLabelLayer);
+      state.leafletLabelLayer = null;
+    }
+
+    if (state.mapStyle === 'satellite') {
+      box.classList.remove('gco-dark-tint');
+      state.leafletBaseLayer = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { attribution: '© Esri', maxZoom: 19 }
+      ).addTo(state.leafletMap);
+      state.leafletLabelLayer = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png',
+        { subdomains: 'abcd', maxZoom: 19, opacity: 0.9 }
+      ).addTo(state.leafletMap);
+    } else if (state.mapStyle === 'streets') {
+      box.classList.remove('gco-dark-tint');
+      state.leafletBaseLayer = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        { attribution: '© OpenStreetMap · CARTO', subdomains: 'abcd', maxZoom: 19 }
+      ).addTo(state.leafletMap);
+    } else {
+      box.classList.add('gco-dark-tint');
+      state.leafletBaseLayer = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+        { attribution: '© OpenStreetMap · CARTO', subdomains: 'abcd', maxZoom: 19 }
+      ).addTo(state.leafletMap);
+    }
+  }
+
+  function initOrUpdateMap(items) {
+    const box = $('biobio-map');
+    if (!box) return;
+    if (typeof window.L === 'undefined') {
+      box.innerHTML = '<div style="padding:24px;color:var(--text-muted);">Mapa interactivo no disponible sin conexión a CDN. Usa el listado de la derecha para abrir cada comunidad.</div>';
+      return;
+    }
+    const L = window.L;
+    if (!state.leafletMap) {
+      state.leafletMap = L.map('biobio-map', { zoomControl: true, scrollWheelZoom: true }).setView([-36.77, -73.08], 12);
+      applyMapBaseLayer();
+      state.leafletMarkersLayer = L.layerGroup().addTo(state.leafletMap);
+    }
+
+    state.leafletMarkersLayer.clearLayers();
+    const bounds = [];
+
+    items.forEach((it, idx) => {
+      const g = it.gemelo;
+      const coords = resolveCommunityCoords(g, idx);
+      bounds.push(coords);
+
+      const atras = Number(it.cc.atrasadas || 0);
+      const tks = Number(it.cc.ticketsAbiertos || 0);
+      const eqCnt = it.cc.equipos !== undefined ? it.cc.equipos : getEquiposForBuilding(it.id).length;
+      const planosCnt = (g.planos && g.planos.archivos ? g.planos.archivos.length : 0);
+      const color = atras > 0 ? '#EF4444' : (tks > 0 ? '#F59E0B' : '#7CE089');
+      const displayName = resolveBuildingRealName(it.id, g.nombre);
+      const comunaLbl = g.comuna || 'Gran Concepción';
+
+      const icon = L.divIcon({
+        className: 'gco-div-icon',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+        html:
+          '<div class="gco-map-pin" title="' + esc(displayName + ' · ' + comunaLbl) + '">' +
+            '<span class="gco-pin-dot" style="background:' + color + ';"></span>' +
+            '<div class="gco-pin-tag"><strong>' + esc(displayName) + '</strong><span>' + esc(comunaLbl) + '</span></div>' +
+          '</div>',
+      });
+
+      const marker = L.marker(coords, { icon: icon }).addTo(state.leafletMarkersLayer);
+      const statusTxt = atras > 0 ? (atras + ' mant. atrasadas') : (tks > 0 ? (tks + ' tickets abiertos') : 'Operación al día');
+      const popupHtml =
+        '<div style="font-size:0.84rem;line-height:1.45;">' +
+          '<strong style="font-size:0.96rem;color:#7CE089;display:block;">' + esc(displayName) + '</strong>' +
+          '<div style="color:#A9C2B3;margin-bottom:8px;">📍 ' + esc(comunaLbl) + ' · ID ' + esc(it.id) + '</div>' +
+          '<div style="margin-bottom:8px;">' +
+            '⚙️ <strong>' + eqCnt + '</strong> equipos · 📐 <strong>' + planosCnt + '</strong> planos<br>' +
+            '🔔 Estado: <strong style="color:' + color + ';">' + esc(statusTxt) + '</strong>' +
+          '</div>' +
+          '<button type="button" class="btn-emerald btn-sm btn-full leaflet-open-gemelo" data-open-id="' + esc(it.id) + '">Abrir Gemelo Digital →</button>' +
+        '</div>';
+
+      marker.bindPopup(popupHtml);
+      marker.on('popupopen', () => {
+        const btn = document.querySelector('.leaflet-open-gemelo[data-open-id="' + it.id + '"]');
+        if (btn) btn.onclick = () => openBuilding(it.id);
+      });
+    });
+
+    if (bounds.length > 0) {
+      state.leafletBounds = L.latLngBounds(bounds);
+      state.leafletMap.fitBounds(state.leafletBounds, { padding: [65, 65], maxZoom: 14 });
+    }
+    setTimeout(() => { if (state.leafletMap) state.leafletMap.invalidateSize(); }, 80);
   }
 
   function renderCartera() {
@@ -340,28 +482,7 @@
       '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>'
     )).join('');
 
-    // Pines en mapa SVG
-    const pinsLayer = $('map-pins-layer');
-    pinsLayer.innerHTML = items.map((it, idx) => {
-      const g = it.gemelo;
-      const pt = geoToSvg(g.lat, g.lng, idx);
-      const atras = Number(it.cc.atrasadas || 0);
-      const tks = Number(it.cc.ticketsAbiertos || 0);
-      const color = atras > 0 ? '#EF4444' : (tks > 0 ? '#F59E0B' : '#7CE089');
-      return (
-        '<g class="map-pin" data-open-id="' + esc(it.id) + '" transform="translate(' + pt.x + ',' + pt.y + ')">' +
-          '<circle class="pin-ring" r="16" fill="' + color + '" fill-opacity="0.18" stroke="' + color + '" stroke-width="2"></circle>' +
-          '<circle r="6" fill="' + color + '"></circle>' +
-          '<rect x="14" y="-13" rx="6" ry="6" width="' + Math.max(96, (g.nombre || it.id).length * 7 + 16) + '" height="24" fill="rgba(11,26,19,0.92)" stroke="rgba(124,224,137,0.3)"></rect>' +
-          '<text x="22" y="3" fill="#F4F7F5" font-size="11" font-weight="700">' + esc(g.nombre || it.id) + '</text>' +
-        '</g>'
-      );
-    }).join('');
-
-    pinsLayer.querySelectorAll('[data-open-id]').forEach((el) => {
-      el.addEventListener('click', () => openBuilding(el.getAttribute('data-open-id')));
-    });
-
+    initOrUpdateMap(items);
     renderCommunitiesList();
   }
 
@@ -1633,6 +1754,24 @@
     });
 
     $('search-communities').addEventListener('input', renderCommunitiesList);
+    const mapStyleBar = $('map-style-switcher');
+    if (mapStyleBar) {
+      mapStyleBar.querySelectorAll('[data-map-style]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.mapStyle = btn.getAttribute('data-map-style');
+          mapStyleBar.querySelectorAll('[data-map-style]').forEach((b) => b.classList.toggle('active', b === btn));
+          applyMapBaseLayer();
+        });
+      });
+    }
+    const fitBtn = $('btn-map-fit');
+    if (fitBtn) {
+      fitBtn.addEventListener('click', () => {
+        if (state.leafletMap && state.leafletBounds) {
+          state.leafletMap.fitBounds(state.leafletBounds, { padding: [65, 65], maxZoom: 14 });
+        }
+      });
+    }
     $('search-planos').addEventListener('input', renderTabPlanos);
     $('search-materiales').addEventListener('input', renderMaterialesList);
     $('search-fin-units').addEventListener('input', () => {

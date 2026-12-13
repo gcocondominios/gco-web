@@ -10,7 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="intranet.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <link rel="stylesheet" href="intranet.css?v=20261213c">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -91,61 +93,31 @@
       <section class="kpi-strip" id="cartera-kpis"></section>
 
       <section class="cartera-grid">
-        <!-- Mapa SVG Gran Concepción -->
+        <!-- Mapa Real Gran Concepción (Leaflet) -->
         <div class="panel-card map-card">
           <div class="card-head">
             <div>
               <h2>Mapa Territorial — Gran Concepción</h2>
               <p>Talcahuano · Hualpén · Concepción · San Pedro de la Paz · Chiguayante</p>
             </div>
-            <div class="map-legend">
-              <span><i class="dot dot-ok"></i> Al día</span>
-              <span><i class="dot dot-warn"></i> Atención</span>
-              <span><i class="dot dot-crit"></i> Urgente</span>
+            <div class="row-actions">
+              <div class="segmented" id="map-style-switcher" title="Estilo de mapa">
+                <button type="button" class="seg-btn active" data-map-style="dark">Oscuro GCO</button>
+                <button type="button" class="seg-btn" data-map-style="satellite">Satélite</button>
+                <button type="button" class="seg-btn" data-map-style="streets">Calles</button>
+              </div>
+              <button type="button" id="btn-map-fit" class="btn-ghost btn-sm" title="Encuadrar comunidades">🎯 Encuadrar</button>
             </div>
           </div>
 
-          <div class="svg-map-wrap">
-            <svg id="biobio-map" viewBox="0 0 820 520" class="biobio-svg" role="img" aria-label="Mapa del Gran Concepción con comunidades administradas">
-              <defs>
-                <radialGradient id="mapGlow" cx="50%" cy="50%" r="60%">
-                  <stop offset="0%" stop-color="#163A2B" stop-opacity="0.65"/>
-                  <stop offset="100%" stop-color="#0B1A13" stop-opacity="0.98"/>
-                </radialGradient>
-                <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
-                  <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(124,224,137,0.07)" stroke-width="1"/>
-                </pattern>
-              </defs>
-              <rect width="820" height="520" fill="url(#mapGlow)"/>
-              <rect width="820" height="520" fill="url(#gridPattern)"/>
-
-              <!-- Bahía de Talcahuano / San Vicente / Océano Pacífico -->
-              <path d="M 0,0 L 310,0 C 295,60 250,95 230,130 C 190,145 145,120 115,155 C 95,190 135,235 120,275 C 95,315 65,365 75,520 L 0,520 Z" fill="#0C231E" opacity="0.9"/>
-              <!-- Río Biobío -->
-              <path d="M 85,295 C 185,290 280,315 390,340 C 485,365 570,425 690,520 L 635,520 C 535,435 450,385 370,362 C 265,335 170,315 80,322 Z" fill="#11312A" opacity="0.92"/>
-              <!-- Laguna San Pedro / Chica -->
-              <ellipse cx="265" cy="405" rx="22" ry="14" fill="#11312A" stroke="rgba(124,224,137,0.22)" stroke-width="1"/>
-              <ellipse cx="295" cy="422" rx="15" ry="11" fill="#11312A" stroke="rgba(124,224,137,0.22)" stroke-width="1"/>
-
-              <!-- Ejes viales esquemáticos -->
-              <path d="M 240,120 L 325,210 L 455,270 L 610,415" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-dasharray="5 5"/>
-              <path d="M 455,270 L 315,345 L 220,445" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-dasharray="5 5"/>
-              <path d="M 455,270 L 580,205" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1.5" stroke-dasharray="4 4"/>
-
-              <!-- Etiquetas geográficas -->
-              <text x="58" y="88" class="map-water-label">BAHÍA CONCEPCIÓN</text>
-              <text x="155" y="314" class="map-water-label">RÍO BIOBÍO</text>
-              <text x="235" y="95" class="map-comuna-label">TALCAHUANO</text>
-              <text x="245" y="232" class="map-comuna-label">HUALPÉN</text>
-              <text x="455" y="242" class="map-comuna-label">CONCEPCIÓN CENTRO</text>
-              <text x="545" y="185" class="map-comuna-label">LOMAS / BARRIO UNIV.</text>
-              <text x="210" y="380" class="map-comuna-label">SAN PEDRO DE LA PAZ</text>
-              <text x="595" y="440" class="map-comuna-label">CHIGUAYANTE</text>
-
-              <!-- Capa dinámica de pines de comunidades -->
-              <g id="map-pins-layer"></g>
-            </svg>
+          <div class="map-legend" style="margin-bottom:10px;">
+            <span><i class="dot dot-ok"></i> Al día</span>
+            <span><i class="dot dot-warn"></i> Atención (tickets)</span>
+            <span><i class="dot dot-crit"></i> Urgente (atrasos)</span>
+            <span class="muted-text" style="margin-left:auto;font-size:0.75rem;">Haz clic en cualquier pin para ver resumen y abrir el Gemelo</span>
           </div>
+
+          <div id="biobio-map" class="leaflet-map-box" role="region" aria-label="Mapa interactivo del Gran Concepción"></div>
         </div>
 
         <!-- Lista de Comunidades -->
@@ -548,6 +520,6 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="intranet.js"></script>
+  <script src="intranet.js?v=20261213c"></script>
 </body>
 </html>
