@@ -687,6 +687,7 @@ input:focus, select:focus, textarea:focus {
 }
 .concil-row-ok { background: rgba(124, 224, 137, 0.05); }
 .concil-row-warn { background: rgba(245, 158, 11, 0.06); }
+.concil-row-crit { background: rgba(239, 68, 68, 0.09); }
 .concil-row-skip { opacity: 0.58; }
 
 /* Barra Ecosistema GCO + Módulos integrados App & Control */

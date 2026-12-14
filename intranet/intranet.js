@@ -1843,6 +1843,7 @@
 
     const cntSeg = items.filter((i) => i.semaforo === 'SEGURO').length;
     const cntRev = items.filter((i) => i.semaforo === 'REVISAR').length;
+    const cntConf = items.filter((i) => i.semaforo === 'CONFLICTO').length;
     const cntSkip = items.filter((i) => i.semaforo === 'DUPLICADO' || i.semaforo === 'IGNORAR').length;
     const selected = items.filter((i) => i.checked && i.propertyId);
     const sumSel = selected.reduce((acc, i) => acc + Number(i.monto || 0), 0);
@@ -1850,10 +1851,11 @@
     kpiBox.classList.remove('hidden');
     kpiBox.innerHTML = [
       { l: 'Abonos Leídos', v: items.length, s: 'Movimientos bancarios > $0' },
-      { l: '🟢 Match Seguro', v: cntSeg, s: 'RUT / unidad / deuda confirmada' },
+      { l: '🟢 Doble Candado', v: cntSeg, s: 'RUT / identidad + monto/glosa' },
       { l: '🟡 Por Revisar', v: cntRev, s: 'Confirmar unidad manualmente' },
-      { l: '⚪ Ignorar / Dup.', v: cntSkip, s: 'Ya en CF o recaudación online' },
-      { l: 'A Cargar Ahora', v: selected.length + ' (' + fmtClp(sumSel) + ')', s: 'Marcados y listos' },
+      { l: '🔴 Conflicto / Multi', v: cntConf, s: 'Bloqueados por seguridad' },
+      { l: '⚪ Ignorar / Dup.', v: cntSkip, s: 'Ya en CF o recaudación web' },
+      { l: 'A Cargar Ahora', v: selected.length + ' (' + fmtClp(sumSel) + ')', s: 'Marcados y verificados' },
     ].map((k) => '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val" style="font-size:1.18rem;">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>').join('');
 
     toolbar.classList.remove('hidden');
@@ -1868,19 +1870,37 @@
 
     const filters = [
       { id: 'ALL', lbl: 'Todos (' + items.length + ')' },
-      { id: 'SEGURO', lbl: '🟢 Seguros (' + cntSeg + ')' },
+      { id: 'SEGURO', lbl: '🟢 Doble Candado (' + cntSeg + ')' },
       { id: 'REVISAR', lbl: '🟡 Revisar (' + cntRev + ')' },
-      { id: 'SKIP', lbl: '⚪ Duplicados/Ignorados (' + cntSkip + ')' },
+      { id: 'CONFLICTO', lbl: '🔴 Conflictos (' + cntConf + ')' },
+      { id: 'SKIP', lbl: '⚪ Dup./Web (' + cntSkip + ')' },
     ];
     $('concil-filter-chips').innerHTML = filters.map((f) => (
       '<button type="button" class="chip-btn' + (state.concilFilter === f.id ? ' active' : '') + '" data-cf-filter="' + f.id + '">' + esc(f.lbl) + '</button>'
-    )).join('');
+    )).join('') +
+      '<button type="button" class="chip-btn" id="btn-cf-mark-seguros" title="Marcar únicamente pagos con Doble Candado verde">☑️ Solo 🟢 Seguros</button>' +
+      '<button type="button" class="chip-btn" id="btn-cf-unmark-all" title="Desmarcar todas las filas">☐ Desmarcar todo</button>';
+
     $('concil-filter-chips').querySelectorAll('[data-cf-filter]').forEach((b) => {
       b.onclick = () => {
         state.concilFilter = b.getAttribute('data-cf-filter');
         renderConciliacionBandeja();
       };
     });
+    const btnMarkSeg = $('btn-cf-mark-seguros');
+    if (btnMarkSeg) {
+      btnMarkSeg.onclick = () => {
+        items.forEach((it) => { it.checked = (it.semaforo === 'SEGURO' && Boolean(it.propertyId)); });
+        renderConciliacionBandeja();
+      };
+    }
+    const btnUnmarkAll = $('btn-cf-unmark-all');
+    if (btnUnmarkAll) {
+      btnUnmarkAll.onclick = () => {
+        items.forEach((it) => { it.checked = false; });
+        renderConciliacionBandeja();
+      };
+    }
 
     expBtn.disabled = selected.length === 0;
     subBtn.disabled = selected.length === 0;
@@ -1888,6 +1908,7 @@
     const visible = items.filter((it) => {
       if (state.concilFilter === 'SEGURO') return it.semaforo === 'SEGURO';
       if (state.concilFilter === 'REVISAR') return it.semaforo === 'REVISAR';
+      if (state.concilFilter === 'CONFLICTO') return it.semaforo === 'CONFLICTO';
       if (state.concilFilter === 'SKIP') return it.semaforo === 'DUPLICADO' || it.semaforo === 'IGNORAR';
       return true;
     });
@@ -1895,19 +1916,50 @@
     const unitOptsHtml = '<option value="">-- Seleccionar unidad --</option>' +
       (state.concilUnits || []).map((u) => '<option value="' + esc(u.propertyId) + '">' + esc(u.unidad) + (u.deuda > 0 ? (' (Deuda ' + fmtClp(u.deuda) + ')') : '') + '</option>').join('');
 
-    let html = '<table class="fin-table"><thead><tr><th>Cargar</th><th>Fecha</th><th>Monto</th><th>Glosa / Operación</th><th>Estado</th><th>Unidad CF</th><th>Medio</th></tr></thead><tbody>';
+    let html = '<table class="fin-table"><thead><tr><th>Cargar</th><th>Fecha</th><th>Monto</th><th>Cartola Bancaria</th><th>Verificación CF &amp; Deuda</th><th>Estado</th><th>Unidad CF</th><th>Medio</th></tr></thead><tbody>';
     visible.forEach((it) => {
       const idx = items.indexOf(it);
-      const rowCls = it.semaforo === 'SEGURO' ? 'concil-row-ok' : (it.semaforo === 'REVISAR' ? 'concil-row-warn' : 'concil-row-skip');
-      const bCls = it.semaforo === 'SEGURO' ? '' : (it.semaforo === 'REVISAR' ? 'badge-warn' : 'badge-muted');
-      const iconLbl = it.semaforo === 'SEGURO' ? '🟢 Seguro' : (it.semaforo === 'REVISAR' ? '🟡 Revisar' : ('⚪ ' + it.semaforo));
+      const rowCls = it.semaforo === 'SEGURO' ? 'concil-row-ok'
+        : (it.semaforo === 'CONFLICTO' ? 'concil-row-crit'
+          : (it.semaforo === 'REVISAR' ? 'concil-row-warn' : 'concil-row-skip'));
+      const bCls = it.semaforo === 'SEGURO' ? ''
+        : (it.semaforo === 'CONFLICTO' ? 'badge-crit'
+          : (it.semaforo === 'REVISAR' ? 'badge-warn' : 'badge-muted'));
+      const iconLbl = it.semaforo === 'SEGURO' ? '🟢 Doble Candado'
+        : (it.semaforo === 'CONFLICTO' ? '🔴 Conflicto'
+          : (it.semaforo === 'REVISAR' ? '🟡 Revisar' : ('⚪ ' + it.semaforo)));
+
+      const deudaVal = Number(it.deudaUnidad || 0);
+      let diffHtml = '';
+      if (it.propertyId && deudaVal > 0) {
+        const diff = Number(it.monto || 0) - deudaVal;
+        if (Math.abs(diff) <= 50) {
+          diffHtml = '<span class="badge-pill">✓ Calza exacto con deuda</span>';
+        } else if (diff < 0) {
+          diffHtml = '<span class="badge-pill badge-warn">Abono parcial (faltan ' + fmtClp(Math.abs(diff)) + ')</span>';
+        } else {
+          diffHtml = '<span class="badge-pill badge-blue">Excede deuda (+' + fmtClp(diff) + ')</span>';
+        }
+      } else if (it.propertyId) {
+        diffHtml = '<span class="badge-pill badge-muted">Saldo vencido CF: $0</span>';
+      }
+
+      const candList = Array.isArray(it.candidatasMultiUnidad) && it.candidatasMultiUnidad.length > 0
+        ? ('<div class="muted-text" style="font-size:0.73rem;color:#fca5a5;">Candidatas: ' + esc(it.candidatasMultiUnidad.join(' · ')) + '</div>')
+        : '';
 
       html +=
         '<tr class="' + rowCls + '">' +
           '<td><input type="checkbox" class="concil-chk" data-cidx="' + idx + '"' + (it.checked ? ' checked' : '') + '></td>' +
           '<td>' + esc(it.fecha) + '</td>' +
           '<td><strong>' + fmtClp(it.monto) + '</strong></td>' +
-          '<td style="max-width:300px;white-space:normal;"><div>' + esc(it.glosa) + '</div><div class="muted-text" style="font-size:0.74rem;">Op: ' + esc(it.operacion || '--') + ' · ' + esc(it.motivo) + '</div></td>' +
+          '<td style="max-width:260px;white-space:normal;"><div>' + esc(it.glosa) + '</div><div class="muted-text" style="font-size:0.73rem;">' + (it.rutDetectado ? ('RUT ' + esc(it.rutDetectado) + ' · ') : '') + 'Op: ' + esc(it.operacion || '--') + '</div></td>' +
+          '<td style="max-width:250px;white-space:normal;">' +
+            (it.residenteCF ? ('<div><strong>' + esc(it.residenteCF) + '</strong></div>') : '') +
+            '<div style="margin:2px 0;">' + diffHtml + '</div>' +
+            candList +
+            '<div class="muted-text" style="font-size:0.73rem;">' + esc(it.motivo) + '</div>' +
+          '</td>' +
           '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span></td>' +
           '<td><select class="concil-select-unit" data-uidx="' + idx + '">' + unitOptsHtml + '</select></td>' +
           '<td><select class="concil-select-unit" style="min-width:110px;" data-tidx="' + idx + '">' +
@@ -1929,6 +1981,7 @@
         const foundU = (state.concilUnits || []).find((u) => Number(u.propertyId) === pid);
         items[i].propertyId = pid || null;
         items[i].unidad = foundU ? foundU.unidad : '';
+        items[i].deudaUnidad = foundU ? Number(foundU.deuda || 0) : 0;
         items[i].checked = Boolean(pid);
         renderConciliacionBandeja();
       };
@@ -2014,7 +2067,7 @@
             const gLow = norm(glosa);
             if (gLow.indexOf('saldo final') !== -1 || gLow.indexOf('saldo inicial') !== -1 || /^(traspaso a:|app-traspaso a:|pago: proveedores)/.test(gLow)) continue;
             const op = colDocto >= 0 ? String(row[colDocto] || '').replace(/\.0$/, '').trim() : '';
-            const ruts = (glosa.match(/\b\d{1,2}\.?\d{3}\.?\d{3}-?[0-9kK]\b/g) || []);
+            const ruts = (glosa.match(/\b0?\d{1,2}\.?\d{3}\.?\d{3}-?[0-9kK]\b|\b0\d{7,8}[0-9kK]\b|\b\d{7,8}-[0-9kK]\b/g) || []);
             const hash = [fecha, monto, gLow.replace(/\s+/g, ' '), op].join('|');
             out.push({ hash: hash, fecha: fecha, monto: monto, glosa: glosa, operacion: op, ruts: ruts });
           }
