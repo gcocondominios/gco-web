@@ -1176,6 +1176,7 @@
     try {
       const clean = JSON.parse(JSON.stringify(g));
       delete clean._localOnly;
+      delete clean._dirtyConvenios;
       const res = await apiPost({
         action: 'saveGemeloBuilding',
         token: state.token,
@@ -2195,7 +2196,9 @@
     const rowsHtml = list.map((item, idx) => {
       if (!item.porMes) item.porMes = {};
       const entry = item.porMes[mes] || {};
-      const ctrlMatch = (!entry.montoActual) ? matchControlFactura(item.nombre) : null;
+      const ctrlMatch = (entry.montoActual === undefined || entry.montoActual === null || entry.montoActual === '')
+        ? matchControlFactura(item.nombre)
+        : null;
       const st = entry.estado || (ctrlMatch ? 'Recibida' : 'Pendiente');
       const mAct = Number(entry.montoActual || (ctrlMatch && ctrlMatch.montoActual) || 0);
       const mAnt = Number(entry.montoAnterior || (ctrlMatch && ctrlMatch.montoAnterior) || 0);
@@ -2329,8 +2332,8 @@
     const mora3Plus = [];
     unidades.forEach((u) => {
       const h = (u.historial && lastPer && u.historial[lastPer]) ? u.historial[lastPer] : null;
-      const sp = h ? Number(h.sp || 0) : Math.max(0, Number(u.balanceActual || 0));
-      const mm = h ? Number(h.mm || 0) : (sp > 500 ? 1 : 0);
+      const sp = h ? Number(hVal(h, 'saldoPendiente', 'sp') || 0) : Math.max(0, Number(u.balanceActual || 0));
+      const mm = h ? Number(hVal(h, 'mesesMora', 'mm') || 0) : (sp > 500 ? 1 : 0);
       if (sp <= 500 && mm <= 0) return;
       const rec = { unidad: u.unidad, deuda: sp, meses: Math.max(1, mm) };
       if (rec.meses >= 3) mora3Plus.push(rec);
@@ -2404,7 +2407,10 @@
                 '</div>' +
               '</div>'
             )).join('') +
-          '</div><div style="margin-top:8px;"><button type="button" id="btn-conv-save-cloud" class="btn-emerald btn-sm">💾 Guardar Convenios en Nube</button></div>'
+          '</div>'
+        : '') +
+      ((convenios.length > 0 || g._dirtyConvenios)
+        ? '<div style="margin-top:8px;"><button type="button" id="btn-conv-save-cloud" class="btn-emerald btn-sm">💾 Guardar Convenios en Nube</button></div>'
         : '');
 
     wrap.querySelectorAll('.conv-soft-btn').forEach((b) => {
@@ -2419,6 +2425,7 @@
         if (!c) return;
         c.cuotasPagadas = Math.min(Number(c.cuotasTotales || 1), Number(c.cuotasPagadas || 0) + 1);
         if (c.cuotasPagadas >= Number(c.cuotasTotales || 1)) c.estado = 'Cumplido';
+        g._dirtyConvenios = true;
         persistLocalGemelo(g);
         renderConveniosPanel(g);
       });
@@ -2426,6 +2433,7 @@
     wrap.querySelectorAll('.conv-del-btn').forEach((b) => {
       b.addEventListener('click', () => {
         convenios.splice(Number(b.getAttribute('data-ci')), 1);
+        g._dirtyConvenios = true;
         persistLocalGemelo(g);
         renderConveniosPanel(g);
       });
@@ -3414,6 +3422,8 @@
           try {
             const r = await apiPost({ action: 'sendDailyBriefingNow', token: state.token });
             $('briefing-res-msg').textContent = (r && r.message) || (r && r.error) || 'Enviado.';
+          } catch (sendErr) {
+            $('briefing-res-msg').textContent = 'Error al enviar briefing: ' + (sendErr && sendErr.message ? sendErr.message : 'Fallo de red');
           } finally {
             b.disabled = false;
             b.textContent = '📧 Enviar Briefing de Prueba Ahora';
@@ -3941,7 +3951,40 @@
         (r.linkPdf ? (' <a href="' + esc(r.linkPdf) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">Informe PDF ↗</a>') : '') + '</div>'
       )).join('');
 
-      capexWrap.innerHTML = (capexHtml + levHtml + rondasHtml) || '<p class="muted-text">Aún no hay levantamientos, rondas ni valorización CapEx registrados para esta comunidad.</p>';
+      const hace14d = Date.now() - 14 * 86400000;
+      const parseNovDate = (raw) => {
+        const s = String(raw || '').trim();
+        let t = Date.parse(s.replace(' ', 'T'));
+        if (isNaN(t) && /^\d{2}\/\d{2}\/\d{4}/.test(s)) {
+          const p = s.split(/[\/\s:]/);
+          t = new Date(Number(p[2]), Number(p[1]) - 1, Number(p[0]), Number(p[3] || 0), Number(p[4] || 0)).getTime();
+        }
+        return t;
+      };
+      const novs14d = (state.novedadesTurno || []).filter((n) => {
+        if (norm(n.edificioId) !== norm(g.edificioId)) return false;
+        const t = parseNovDate(n.fecha);
+        return isNaN(t) || t >= hace14d;
+      });
+      const novCatCounts = {};
+      novs14d.forEach((n) => {
+        const k = norm(n.categoria || 'general');
+        novCatCounts[k] = (novCatCounts[k] || 0) + 1;
+      });
+      const novsHtml = novs14d.length
+        ? ('<h4 style="margin:12px 0 6px;font-size:0.84rem;color:var(--text-muted);">📝 Novedades de Conserjería (últimos 14 días · ' + novs14d.length + ')</h4>' +
+          novs14d.slice(0, 10).map((n) => {
+            const rep = novCatCounts[norm(n.categoria || 'general')] || 0;
+            return '<div class="ops-row">' +
+              '<span class="badge-pill ' + (rep >= 2 ? 'badge-warn' : 'badge-muted') + '">' + esc(n.categoria || 'General') + (rep >= 2 ? (' · 🔁 ' + rep + 'x') : '') + '</span> ' +
+              '<strong>' + esc(n.fecha || '--') + '</strong>' + (n.reportadoPor ? (' (' + esc(n.reportadoPor) + ')') : '') + ': ' +
+              esc(n.detalle || '') +
+              (n.fotoUrl ? (' <a href="' + esc(n.fotoUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">Foto ↗</a>') : '') +
+            '</div>';
+          }).join(''))
+        : '';
+
+      capexWrap.innerHTML = (capexHtml + levHtml + rondasHtml + novsHtml) || '<p class="muted-text">Aún no hay levantamientos, rondas, novedades ni valorización CapEx registrados para esta comunidad.</p>';
     }
 
     // Cumplimiento y Notas desde GCO Control (si está conectado)
@@ -5558,6 +5601,7 @@
             nota: fm.nota.value.trim(),
             estado: 'Vigente',
           });
+          g._dirtyConvenios = true;
           persistLocalGemelo(g);
           closeModal();
           renderConveniosPanel(g);

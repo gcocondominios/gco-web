@@ -149,8 +149,12 @@
     if (navigator.onLine) {
       syncOfflineQueue();
     }
-    initLevAutoRecovery();
-    initRondaAutoRecovery();
+    const bootParams = new URLSearchParams(window.location.search);
+    const isContractorBoot = Boolean((bootParams.get('ot') || '').trim() && (bootParams.get('k') || '').trim());
+    if (!isContractorBoot) {
+      initLevAutoRecovery();
+      initRondaAutoRecovery();
+    }
   });
 
   function readUrlAndLoad() {
@@ -286,6 +290,15 @@
     });
     if (name !== 'equipment' && name !== 'directory') {
       renderActiveOutagesBanner([]);
+    }
+    if (name === 'contractor') {
+      ['role-actions-bar', 'role-preview-banner', 'lev-resume-banner', 'ronda-resume-banner'].forEach(function (bid) {
+        const bEl = document.getElementById(bid);
+        if (bEl) {
+          bEl.classList.add('hidden');
+          bEl.classList.remove('flex');
+        }
+      });
     }
 
     const btnReport = document.getElementById('btn-open-report');
@@ -1931,7 +1944,11 @@
       const tkLbl = document.getElementById('maint-close-tickets-label');
       if (tkWrap && tkChk) {
         const rawTks = (state.equipoId && state.data)
-          ? (Array.isArray(state.data.ticketsAbiertos) ? state.data.ticketsAbiertos : (Array.isArray(state.data.tickets) ? state.data.tickets : []))
+          ? (Array.isArray(state.data.ticketsActivos)
+              ? state.data.ticketsActivos
+              : (Array.isArray(state.data.ticketsAbiertos)
+                  ? state.data.ticketsAbiertos
+                  : (Array.isArray(state.data.tickets) ? state.data.tickets : [])))
           : [];
         const openTks = rawTks.filter(function (t) { return String(t.estado || '').trim().toLowerCase() !== 'resuelto'; });
         if (openTks.length > 0) {
@@ -4780,7 +4797,7 @@
   }
 
   async function postApi(payload) {
-    const queueable = ['createTicket', 'addMaintenance', 'updateTicket', 'saveRondaReport'].indexOf(payload.action) !== -1;
+    const queueable = ['createTicket', 'addMaintenance', 'updateTicket', 'saveRondaReport', 'addShiftNote'].indexOf(payload.action) !== -1;
 
     if (!navigator.onLine && queueable) {
       const q = loadOfflineQueue();
@@ -5152,6 +5169,7 @@
     if (!parsed) return;
     if (Array.isArray(parsed)) {
       state.rondaItems = parsed;
+      state.rondaClientId = '';
       state.rondaCurrentForm = null;
       state.rondaSavedToDrive = false;
       state.lastRondaPdf = null;
@@ -5160,6 +5178,7 @@
     }
     if (typeof parsed !== 'object') return;
     state.rondaItems = Array.isArray(parsed.items) ? parsed.items : [];
+    state.rondaClientId = String(parsed.clientId || '');
     state.rondaSavedToDrive = Boolean(parsed.savedToDrive);
     state.lastRondaPdf = parsed.lastPdf || null;
     state.rondaCurrentForm = parsed.currentForm || null;
@@ -5315,6 +5334,7 @@
       updatedAt: Date.now(),
       wasOpen: Boolean(state.rondaModalOpen),
       edificioId: state.edificioId || 'DEMO',
+      clientId: String(state.rondaClientId || ''),
       savedToDrive: Boolean(state.rondaSavedToDrive),
       lastPdf: state.lastRondaPdf ? Object.assign({}, state.lastRondaPdf) : null,
       currentForm: cf ? Object.assign({}, cf) : null,
@@ -5847,6 +5867,7 @@
           hora: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
         };
         state.rondaItems.push(newItem);
+        state.rondaClientId = '';
         state.rondaSavedToDrive = false;
         saveRondaDraft();
         resetRondaForm(true);
@@ -6026,11 +6047,11 @@
             hora: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
           };
           state.rondaItems.push(savedItem);
-          if (!state.rondaClientId) state.rondaClientId = 'RND-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
           needPhotoUpload = photosCopy.length > 0;
         }
 
         const wasEdit = state.rondaEditingIdx >= 0;
+        state.rondaClientId = '';
         state.rondaSavedToDrive = false;
         resetRondaForm(!wasEdit);
         saveRondaDraft(true);
@@ -6200,6 +6221,8 @@
       btn.addEventListener('click', function () {
         const rmIdx = Number(btn.getAttribute('data-rm-ronda-item'));
         state.rondaItems.splice(rmIdx, 1);
+        state.rondaClientId = '';
+        state.rondaSavedToDrive = false;
         if (state.rondaEditingIdx === rmIdx) resetRondaForm(false);
         saveRondaDraft();
         populateRondaAreas(undefined, false);
@@ -6320,6 +6343,8 @@
       if (!state.rondaClientId) {
         state.rondaClientId = 'RND-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
       }
+      saveRondaDraft(true);
+      const prevPdfB64 = (state.lastRondaPdf && state.lastRondaPdf.pdfBase64) ? state.lastRondaPdf.pdfBase64 : '';
       const backupRes = await postApi({
         action: 'saveRondaReport',
         token: state.session.token,
@@ -6338,7 +6363,7 @@
           linkPdf: backupRes.linkPdf,
           downloadUrl: backupRes.downloadUrl || backupRes.linkPdf,
           folderUrl: backupRes.folderUrl || '',
-          pdfBase64: backupRes.pdfBase64 || '',
+          pdfBase64: backupRes.pdfBase64 || (backupRes.cachedIdem ? prevPdfB64 : ''),
         };
         const banner = document.getElementById('ronda-backup-banner');
         const bannerTitle = document.getElementById('ronda-backup-title');
@@ -8191,10 +8216,12 @@
       ciBadge.textContent = o.checkInHora ? ('✓ Llegada: ' + o.checkInHora) : 'Sin check-in aún';
     }
 
+    const checkinBox = document.getElementById('ctr-checkin-box');
     const formClose = document.getElementById('ctr-complete-form');
     const doneBox = document.getElementById('ctr-done-box');
     const doneMeta = document.getElementById('ctr-done-meta');
     if (estLow === 'completada') {
+      if (checkinBox) checkinBox.classList.add('hidden');
       if (formClose) formClose.classList.add('hidden');
       if (doneBox) {
         doneBox.classList.remove('hidden');
@@ -8204,6 +8231,7 @@
         doneMeta.textContent = 'Técnico: ' + (o.tecnicoExterno || '--') + ' · Salida: ' + (o.checkOutHora || '--') + (o.observacionCierre ? ' · ' + o.observacionCierre : '');
       }
     } else {
+      if (checkinBox) checkinBox.classList.remove('hidden');
       if (formClose) formClose.classList.remove('hidden');
       if (doneBox) {
         doneBox.classList.add('hidden');
@@ -8301,13 +8329,13 @@
   }
 
   async function loadShiftNotesIntoModal() {
-    if (!state.session || !state.session.token) return;
+    if (!state.session || !state.session.token || !state.edificioId) return;
     const list = document.getElementById('novedad-recent-list');
     if (list) list.innerHTML = '<p class="font-body text-body-sm text-on-surface-variant">Cargando novedades...</p>';
     const res = await postApi({
       action: 'getShiftNotes',
       token: state.session.token,
-      edificioId: state.edificioId || 'DEMO',
+      edificioId: state.edificioId,
     });
     if (res && res.ok) {
       renderShiftNotesList(res.notes || [], res.catCounts7d || {});
@@ -8320,14 +8348,19 @@
     const btnOpen = document.getElementById('btn-open-novedad');
     if (btnOpen) {
       btnOpen.addEventListener('click', function () {
+        if (!state.edificioId) {
+          showToast('Selecciona primero una comunidad para registrar una novedad.', true);
+          return;
+        }
         novedadPhotoDataUrl = '';
         const lbl = document.getElementById('novedad-photo-label');
         if (lbl) lbl.textContent = 'Adjuntar foto (opcional)';
         const pInp = document.getElementById('novedad-photo-input');
         if (pInp) pInp.value = '';
         const sub = document.getElementById('novedad-building-subtitle');
-        if (sub && state.data && state.data.edificio) {
-          sub.textContent = state.data.edificio.nombre + ' · Registro rápido de turno';
+        if (sub) {
+          const edNom = (state.data && state.data.edificio && state.data.edificio.nombre) || state.edificioId;
+          sub.textContent = edNom + ' · Registro rápido de turno';
         }
         openModal('modal-novedad');
         loadShiftNotesIntoModal();
@@ -8391,6 +8424,10 @@
       form.addEventListener('submit', async function (e) {
         e.preventDefault();
         if (!state.session || !state.session.token) return;
+        if (!state.edificioId) {
+          showToast('Selecciona una comunidad antes de enviar una novedad.', true);
+          return;
+        }
         const cat = (document.getElementById('novedad-cat') && document.getElementById('novedad-cat').value) || 'Conserjería';
         const detalle = (document.getElementById('novedad-text') && document.getElementById('novedad-text').value || '').trim();
         if (!detalle) {
@@ -8402,7 +8439,7 @@
         const res = await postApi({
           action: 'addShiftNote',
           token: state.session.token,
-          edificioId: state.edificioId || 'DEMO',
+          edificioId: state.edificioId,
           categoria: cat,
           detalle: detalle,
           photoBase64: novedadPhotoDataUrl,
