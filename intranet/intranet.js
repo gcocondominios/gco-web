@@ -87,6 +87,7 @@
     gcoControl: null,
     gcoControlDict: [],
     checkpointMonth: new Date().toISOString().slice(0, 7),
+    preEmisionMonth: new Date().toISOString().slice(0, 7),
   };
 
   const CARTERA_CHECKPOINT_ITEMS = [
@@ -2074,9 +2075,159 @@
     if (cfgBtn) cfgBtn.addEventListener('click', openControlBridgeModal);
   }
 
+  function renderPreEmisionPanel(g) {
+    const wrap = $('finanzas-preemision-wrap');
+    const monthInp = $('preemision-month');
+    if (!g || !wrap) return;
+    const mes = (monthInp && monthInp.value) || state.preEmisionMonth || new Date().toISOString().slice(0, 7);
+    state.preEmisionMonth = mes;
+    if (monthInp && !monthInp.value) monthInp.value = mes;
+
+    if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+    if (!Array.isArray(g.emergenciasChecklist.facturasRecurrentes) || g.emergenciasChecklist.facturasRecurrentes.length === 0) {
+      const eqMaintainers = [];
+      getEquiposForBuilding(g.edificioId).forEach((eq) => {
+        const emp = String(eq.empresa || '').trim();
+        if (emp && norm(emp) !== 'por asignar' && eqMaintainers.indexOf(emp) === -1) eqMaintainers.push(emp);
+      });
+      const baseList = [
+        { id: 'fr_luz', nombre: 'Electricidad Espacios Comunes (CGE)' },
+        { id: 'fr_agua', nombre: 'Agua Potable (Essbio)' },
+        { id: 'fr_guardias', nombre: 'Guardias / Conserjería' },
+        { id: 'fr_aseo', nombre: 'Servicio de Aseo / Insumos' },
+        { id: 'fr_seguro', nombre: 'Cuota Seguro Multirriesgo' },
+        { id: 'fr_cf', nombre: 'Licencia ComunidadFeliz' },
+        { id: 'fr_admin', nombre: 'Honorarios Administración GCO' },
+      ];
+      eqMaintainers.slice(0, 5).forEach((emp, i) => {
+        baseList.push({ id: 'fr_eq_' + i, nombre: 'Mantención: ' + emp });
+      });
+      g.emergenciasChecklist.facturasRecurrentes = baseList.map((b) => ({
+        id: b.id,
+        nombre: b.nombre,
+        porMes: {},
+      }));
+    }
+
+    const list = g.emergenciasChecklist.facturasRecurrentes;
+    const ctrl = findControlDataForGemelo(g);
+    const audAlerts = (ctrl && ctrl.stats && ctrl.stats.auditoriaFacturas && ctrl.stats.auditoriaFacturas.alertas) || [];
+    const egrTop = (ctrl && ctrl.stats && ctrl.stats.flujoEgresos && ctrl.stats.flujoEgresos.top) || [];
+
+    const matchControlFactura = (nombre) => {
+      const nk = controlNormKey(nombre);
+      const tokens = nk.split(' ').filter((w) => w.length >= 4);
+      for (const a of audAlerts) {
+        const ak = controlNormKey(a.proveedor);
+        if (ak && (ak.indexOf(nk) !== -1 || tokens.some((t) => ak.indexOf(t) !== -1))) {
+          return { montoActual: a.montoActual, montoAnterior: a.montoAnterior, fuente: 'Pre-Auditoría Control' };
+        }
+      }
+      for (const e of egrTop) {
+        const ek = controlNormKey(e.concepto);
+        if (ek && (ek.indexOf(nk) !== -1 || tokens.some((t) => ek.indexOf(t) !== -1))) {
+          return { montoActual: e.montoActual, montoAnterior: 0, fuente: 'Flujo Egresos Control' };
+        }
+      }
+      return null;
+    };
+
+    let recibidas = 0;
+    let alzasCrit = 0;
+    const rowsHtml = list.map((item, idx) => {
+      if (!item.porMes) item.porMes = {};
+      const entry = item.porMes[mes] || {};
+      const ctrlMatch = (!entry.montoActual) ? matchControlFactura(item.nombre) : null;
+      const st = entry.estado || (ctrlMatch ? 'Recibida' : 'Pendiente');
+      const mAct = Number(entry.montoActual || (ctrlMatch && ctrlMatch.montoActual) || 0);
+      const mAnt = Number(entry.montoAnterior || (ctrlMatch && ctrlMatch.montoAnterior) || 0);
+      if (st === 'Recibida') recibidas++;
+
+      let varHtml = '<span class="muted-text">--</span>';
+      if (mAct > 0 && mAnt > 0) {
+        const pct = Math.round(((mAct - mAnt) / mAnt) * 1000) / 10;
+        if (pct > 20) {
+          alzasCrit++;
+          varHtml = '<span class="badge-pill badge-crit">⚠️ +' + pct + '%</span>';
+        } else if (pct < -15) {
+          varHtml = '<span class="badge-pill">↓ ' + pct + '%</span>';
+        } else {
+          varHtml = '<span class="badge-pill badge-muted">' + (pct >= 0 ? '+' : '') + pct + '%</span>';
+        }
+      }
+
+      return (
+        '<tr>' +
+          '<td><strong>' + esc(item.nombre) + '</strong>' + (ctrlMatch ? '<br><span class="badge-source">' + esc(ctrlMatch.fuente) + '</span>' : '') + '</td>' +
+          '<td><button type="button" class="chk-pill ' + (st === 'Recibida' ? 'chk-ok' : '') + '" data-pre-toggle="' + idx + '">' + (st === 'Recibida' ? '✓ Recibida' : '○ Pendiente') + '</button></td>' +
+          '<td><input type="number" class="concil-select-unit pre-monto-act" data-pre-idx="' + idx + '" value="' + (mAct || '') + '" placeholder="$ Actual" style="width:115px;"></td>' +
+          '<td><input type="number" class="concil-select-unit pre-monto-ant" data-pre-idx="' + idx + '" value="' + (mAnt || '') + '" placeholder="$ Mes ant." style="width:115px;"></td>' +
+          '<td>' + varHtml + '</td>' +
+          '<td><button type="button" class="btn-ghost btn-sm" data-pre-del="' + idx + '" title="Quitar cuenta fija">🗑️</button></td>' +
+        '</tr>'
+      );
+    }).join('');
+
+    const faltantes = Math.max(0, list.length - recibidas);
+    wrap.innerHTML =
+      '<div class="preemision-summary">' +
+        '<div><span class="badge-pill">' + recibidas + ' / ' + list.length + ' recibidas</span> ' +
+        (faltantes > 0 ? ('<span class="badge-pill badge-warn">Faltan ' + faltantes + ' por recibir</span> ') : '<span class="badge-pill">✓ Lista completa para emitir GC</span> ') +
+        (alzasCrit > 0 ? ('<span class="badge-pill badge-crit">⚠️ ' + alzasCrit + ' alza(s) &gt; 20%</span>') : '') +
+        '</div>' +
+        '<button type="button" id="btn-pre-save-cloud" class="btn-emerald btn-sm">💾 Guardar Control Facturas</button>' +
+      '</div>' +
+      '<div class="fin-table-wrap" style="max-height:320px;"><table class="fin-table"><thead><tr><th>Cuenta / Proveedor Fijo</th><th>Estado (' + esc(mes) + ')</th><th>Monto Actual (CLP)</th><th>Mes Anterior (CLP)</th><th>Variación</th><th></th></tr></thead><tbody>' +
+      rowsHtml +
+      '</tbody></table></div>';
+
+    wrap.querySelectorAll('[data-pre-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const it = list[Number(btn.getAttribute('data-pre-toggle'))];
+        if (!it.porMes) it.porMes = {};
+        if (!it.porMes[mes]) it.porMes[mes] = {};
+        const cur = it.porMes[mes].estado || 'Pendiente';
+        it.porMes[mes].estado = cur === 'Recibida' ? 'Pendiente' : 'Recibida';
+        persistLocalGemelo(g);
+        renderPreEmisionPanel(g);
+      });
+    });
+    wrap.querySelectorAll('.pre-monto-act').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const it = list[Number(inp.getAttribute('data-pre-idx'))];
+        if (!it.porMes) it.porMes = {};
+        if (!it.porMes[mes]) it.porMes[mes] = {};
+        it.porMes[mes].montoActual = Number(inp.value || 0);
+        if (it.porMes[mes].montoActual > 0) it.porMes[mes].estado = 'Recibida';
+        persistLocalGemelo(g);
+        renderPreEmisionPanel(g);
+      });
+    });
+    wrap.querySelectorAll('.pre-monto-ant').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const it = list[Number(inp.getAttribute('data-pre-idx'))];
+        if (!it.porMes) it.porMes = {};
+        if (!it.porMes[mes]) it.porMes[mes] = {};
+        it.porMes[mes].montoAnterior = Number(inp.value || 0);
+        persistLocalGemelo(g);
+        renderPreEmisionPanel(g);
+      });
+    });
+    wrap.querySelectorAll('[data-pre-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        list.splice(Number(btn.getAttribute('data-pre-del')), 1);
+        persistLocalGemelo(g);
+        renderPreEmisionPanel(g);
+      });
+    });
+    const saveBtn = $('btn-pre-save-cloud');
+    if (saveBtn) saveBtn.addEventListener('click', syncCurrentToCloud);
+  }
+
   function renderTabFinanzas() {
     const g = getCurrentGemelo();
     renderControlLiveFinanzas(g);
+    renderPreEmisionPanel(g);
     const ctrlFin = findControlDataForGemelo(g);
     const fin = g.finanzasGC;
     const ctrlWrap = $('finanzas-chart-controls');
@@ -2451,6 +2602,19 @@
         ? '<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;padding:3px 7px;font-size:0.72rem;" data-gmail-idx="' + idx + '" title="Buscar comprobante en Gmail por monto y fecha">📧 Gmail</button>'
         : '';
       const curatedTag = it.manualCurated ? '<div style="margin-top:3px;"><span class="badge-pill">✓ Curado manual</span></div>' : '';
+      let hintHtml = '';
+      if (it.gmailHint) {
+        const gh = it.gmailHint;
+        const quickBtn = (gh.suggestedPropertyId && gh.suggestedUnidad)
+          ? ('<button type="button" class="btn-emerald btn-sm" style="margin-top:4px;padding:3px 8px;font-size:0.72rem;" data-gquick-idx="' + idx + '" data-gquick-pid="' + esc(gh.suggestedPropertyId) + '">✓ Usar ' + esc(gh.suggestedUnidad) + ' (Gmail)</button> ')
+          : '';
+        hintHtml =
+          '<div class="gmail-hint-box">' +
+            '<div><strong>📧 Pista Gmail (' + esc(gh.fecha) + '):</strong> ' + esc(gh.asunto || gh.snippet) + '</div>' +
+            (gh.unidadesDetectadas && gh.unidadesDetectadas.length ? ('<div class="muted-text" style="font-size:0.71rem;">Unidades detectadas: ' + esc(gh.unidadesDetectadas.join(', ')) + '</div>') : '') +
+            '<div style="margin-top:3px;">' + quickBtn + '<a href="' + esc(gh.linkGmail) + '" target="_blank" rel="noopener noreferrer" style="color:#38BDF8;">Ver correo ↗</a></div>' +
+          '</div>';
+      }
 
       html +=
         '<tr class="' + rowCls + '">' +
@@ -2463,6 +2627,7 @@
             '<div style="margin:2px 0;">' + diffHtml + '</div>' +
             candList +
             '<div class="muted-text" style="font-size:0.73rem;">' + esc(it.motivo) + '</div>' +
+            hintHtml +
           '</td>' +
           '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + (gmailBtn ? ('<div>' + gmailBtn + '</div>') : '') + '</td>' +
           '<td><select class="concil-select-unit" data-uidx="' + idx + '">' + unitOptsHtml + '</select></td>' +
@@ -2495,6 +2660,21 @@
       btn.onclick = () => {
         const gCur = getCurrentGemelo();
         openGmailSearchModal(gCur, Number(btn.getAttribute('data-gmail-idx')));
+      };
+    });
+    wrap.querySelectorAll('[data-gquick-idx]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-gquick-idx'));
+        const pid = Number(btn.getAttribute('data-gquick-pid') || 0);
+        const foundU = (state.concilUnits || []).find((u) => Number(u.propertyId) === pid);
+        if (!foundU || !items[idx]) return;
+        items[idx].propertyId = pid;
+        items[idx].unidad = foundU.unidad;
+        items[idx].deudaUnidad = Number(foundU.deuda || 0);
+        items[idx].manualCurated = true;
+        items[idx].checked = true;
+        items[idx].motivo = 'Confirmado manualmente vía pista automática Gmail';
+        renderConciliacionBandeja();
       };
     });
     wrap.querySelectorAll('[data-tidx]').forEach((sel) => {
@@ -2953,6 +3133,427 @@
       renderTabAsamblea();
       syncCurrentToCloud();
     });
+  }
+
+  /* ======================================================================
+     PILOTO AUTOMÁTICO OPERATIVO: BRIEFING, WHATSAPP, COMUNICADOS, PDFS GMAIL, INFORME PDF
+     ====================================================================== */
+  async function openBriefingModal() {
+    openModal(
+      '☀️ Briefing Matinal Automático (08:00 AM L–V)',
+      '<p class="muted-text">Consultando estado del trigger en Google Apps Script...</p>'
+    );
+    const renderStatus = async () => {
+      try {
+        const st = await apiPost({ action: 'getDailyBriefingStatus', token: state.token });
+        if (!st || !st.ok) throw new Error((st && st.error) || 'No se pudo consultar el estado.');
+        $('modal-body').innerHTML =
+          '<div class="kpi-strip">' +
+            '<div class="kpi-box"><div class="kpi-label">Estado del Trigger</div><div class="kpi-val" style="color:' + (st.enabled ? 'var(--emerald)' : 'var(--amber)') + ';">' + (st.enabled ? '✓ ACTIVO' : 'INACTIVO') + '</div><div class="kpi-sub">Lunes a Viernes · ~08:00 hrs</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Correo Destino</div><div class="kpi-val" style="font-size:1rem;">' + esc(st.recipient || '--') + '</div><div class="kpi-sub">Configurable en EMAIL_ALERTAS_ADMIN</div></div>' +
+          '</div>' +
+          '<p class="muted-text">Cada mañana hábil resume en 1 correo corto: equipos atrasados, documentos por vencer (≤20 días), cortes activos, tickets +48h, órdenes abiertas, checkpoints del mes y pulso GCO Control.</p>' +
+          '<div class="row-actions" style="flex-wrap:wrap;gap:10px;margin-top:14px;">' +
+            '<button type="button" id="btn-toggle-briefing" class="' + (st.enabled ? 'btn-ghost' : 'btn-emerald') + '">' + (st.enabled ? '⏸️ Desactivar Trigger 08:00' : '✅ Activar Trigger 08:00 AM') + '</button>' +
+            '<button type="button" id="btn-send-briefing-now" class="btn-accent">📧 Enviar Briefing de Prueba Ahora</button>' +
+          '</div>' +
+          '<div id="briefing-res-msg" class="muted-text" style="margin-top:10px;font-size:0.84rem;"></div>';
+
+        $('btn-toggle-briefing').addEventListener('click', async () => {
+          const b = $('btn-toggle-briefing');
+          b.disabled = true;
+          const r = await apiPost({ action: 'setupDailyBriefingTrigger', token: state.token, enable: !st.enabled });
+          alert((r && r.message) || 'Actualizado.');
+          renderStatus();
+        });
+        $('btn-send-briefing-now').addEventListener('click', async () => {
+          const b = $('btn-send-briefing-now');
+          b.disabled = true;
+          b.textContent = 'Enviando...';
+          try {
+            const r = await apiPost({ action: 'sendDailyBriefingNow', token: state.token });
+            $('briefing-res-msg').textContent = (r && r.message) || (r && r.error) || 'Enviado.';
+          } finally {
+            b.disabled = false;
+            b.textContent = '📧 Enviar Briefing de Prueba Ahora';
+          }
+        });
+      } catch (err) {
+        $('modal-body').innerHTML = '<div class="alert-error">' + esc(err.message) + '</div>';
+      }
+    };
+    renderStatus();
+  }
+
+  function buildWeeklyCommitteeSummaryText(g) {
+    const snap = state.adminSnapshot || {};
+    const sameEd = (x) => x && norm(x.edificioId) === norm(g.edificioId);
+    const equipos = getEquiposForBuilding(g.edificioId);
+    const verdes = equipos.filter((e) => e.semaforo && e.semaforo.color === 'verde').length;
+    const rojos = equipos.filter((e) => e.semaforo && e.semaforo.color === 'rojo');
+    const tickets = (snap.tickets || []).filter(sameEd);
+    const tkRes = tickets.filter((t) => norm(t.estado) === 'resuelto').length;
+    const tkOpen = tickets.length - tkRes;
+    const rondas = (snap.rondas || []).filter(sameEd);
+    const hace7d = Date.now() - 7 * 86400000;
+    const rondas7d = rondas.filter((r) => {
+      const t = Date.parse(String(r.fecha || '').replace(' ', 'T'));
+      return !isNaN(t) && t >= hace7d;
+    }).length;
+    const docsAlert = (snap.documentos || []).filter((d) => sameEd(d) && d.diasRestantes !== null && d.diasRestantes <= 45);
+    const acuerdosPend = (snap.acuerdos || []).filter((a) => sameEd(a) && norm(a.estado) !== 'cumplido');
+    const ctrl = findControlDataForGemelo(g);
+    const recPct = ctrl && ctrl.stats && ctrl.stats.recaudacion ? ctrl.stats.recaudacion.pct : null;
+    const fin = g.finanzasGC;
+    const lastFin = (fin && fin.meses && fin.meses.length) ? fin.meses[fin.meses.length - 1] : null;
+    const recFinal = recPct > 0 ? recPct : (lastFin ? lastFin.tasaRecaudacionPct : null);
+
+    return (
+      '*Reporte Semanal GCO — ' + g.nombre + '*\n' +
+      '📅 Fecha: ' + new Date().toLocaleDateString('es-CL') + '\n\n' +
+      '• *Rondas en terreno:* ' + rondas7d + ' en últimos 7 días (' + rondas.length + ' acumuladas)\n' +
+      '• *Equipos y mantenciones:* ' + verdes + '/' + equipos.length + ' al día' + (rojos.length ? (' (⚠️ ' + rojos.map((r) => r.nombre).join(', ') + ')') : ' ✓') + '\n' +
+      '• *Tickets residentes:* ' + tkRes + ' resueltos · ' + tkOpen + ' en gestión\n' +
+      (recFinal !== null ? ('• *Recaudación GC:* ' + recFinal + '% (datos anonimizados)\n') : '') +
+      (docsAlert.length ? ('• *Vencimientos próximos (≤45d):* ' + docsAlert.slice(0, 3).map((d) => d.titulo + ' [' + (d.fechaVencimiento || '--') + ']').join('; ') + '\n') : '') +
+      (acuerdosPend.length ? ('• *Acuerdos en seguimiento:* ' + acuerdosPend.length + ' (' + acuerdosPend[0].materia + ')\n') : '') +
+      '\n🔗 *Portal Comité en vivo:* https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(g.edificioId)
+    );
+  }
+
+  function copyWeeklyCommitteeWhatsapp(g) {
+    if (!g) return;
+    const txt = buildWeeklyCommitteeSummaryText(g);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt)
+        .then(() => alert('Resumen Semanal para Comité copiado al portapapeles. ¡Listo para pegar en WhatsApp!'))
+        .catch(() => openModal('📲 Resumen Semanal WhatsApp — ' + g.nombre, '<textarea rows="12" style="width:100%;">' + esc(txt) + '</textarea>'));
+    } else {
+      openModal('📲 Resumen Semanal WhatsApp — ' + g.nombre, '<textarea rows="12" style="width:100%;">' + esc(txt) + '</textarea>');
+    }
+  }
+
+  function openComunicadosModal(g) {
+    if (!g) return;
+    const ctrl = findControlDataForGemelo(g);
+    const meta = (ctrl && ctrl.communityMeta) || {};
+    const f = g.fichaLegal || {};
+    const dir = f.direccion || g.comuna || '';
+    const bancoTxt = meta.banco ? (meta.banco + ' · Cuenta ' + (meta.cuenta || '--') + ' · RUT ' + (f.rutComunidad || meta.rut || '--')) : ('RUT Comunidad: ' + (f.rutComunidad || '--'));
+    const qrUrl = 'https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(g.edificioId);
+
+    const templates = {
+      corte: {
+        label: '🚰 Corte Programado',
+        subject: '[' + g.nombre + '] Aviso de Corte Programado / Trabajos en Espacios Comunes',
+        body:
+          'Estimada comunidad de ' + g.nombre + ' (' + dir + '):\n\n' +
+          'Informamos que el día [FECHA] entre las [HORA INICIO] y [HORA TÉRMINO] hrs se realizará un corte programado de [AGUA / ELECTRICIDAD / GAS] debido a [MOTIVO: lavado de estanques / mantención preventiva].\n\n' +
+          'Recomendaciones:\n' +
+          '• Tomar las precauciones necesarias antes del horario indicado.\n' +
+          '• Ante cualquier emergencia comunicarse con Conserjería o reportar en GCO App: ' + qrUrl + '\n\n' +
+          'Agradecemos su comprensión.\nAdministración GCO Gestión de Condominios',
+      },
+      recordatorio_gc: {
+        label: '💳 Recordatorio Vencimiento GC',
+        subject: '[' + g.nombre + '] Recordatorio de Vencimiento Gasto Común',
+        body:
+          'Estimados copropietarios y residentes de ' + g.nombre + ':\n\n' +
+          'Recordamos que el vencimiento del Gasto Común del mes en curso es el día ' + (meta.diaVencimiento || '[DÍA]') + '.\n\n' +
+          'Datos de transferencia:\n' +
+          '• ' + bancoTxt + '\n' +
+          '• Indicar en el asunto o comentario el número de Departamento/Unidad y enviar comprobante a gco.condominios@gmail.com para agilizar su conciliación.\n\n' +
+          'Saludos cordiales,\nAdministración GCO Gestión de Condominios',
+      },
+      mantencion: {
+        label: '🛗 Mantención Equipos',
+        subject: '[' + g.nombre + '] Aviso de Mantención Preventiva Programada',
+        body:
+          'Estimada comunidad de ' + g.nombre + ':\n\n' +
+          'Comunicamos que el día [FECHA] a las [HORA] hrs el proveedor técnico [PROVEEDOR] realizará mantención preventiva de [ASCENSORES / PORTÓN / BOMBAS].\n' +
+          'Durante las pruebas el equipo podrá quedar momentáneamente fuera de servicio.\n\n' +
+          'El certificado/informe quedará disponible en el portal del edificio: ' + qrUrl + '\n\n' +
+          'Administración GCO Gestión de Condominios',
+      },
+      cobranza: {
+        label: '🤝 Cobranza Amistosa (1-2m)',
+        subject: '[' + g.nombre + '] Aviso Amistoso de Saldo Pendiente de Gasto Común',
+        body:
+          'Estimado(a) residente / copropietario de la Unidad [DEPTO]:\n\n' +
+          'Junto con saludar, le informamos que según nuestros registros en ComunidadFeliz presenta un saldo pendiente de gasto común.\n' +
+          'Si ya efectuó el pago, por favor reenvíenos el comprobante indicando su unidad. De lo contrario, le invitamos a regularizar o solicitar un convenio de pago escribiendo a gco.condominios@gmail.com.\n\n' +
+          'Datos de pago: ' + bancoTxt + '\n\n' +
+          'Atentamente,\nAdministración GCO — ' + g.nombre,
+      },
+      comite: {
+        label: '📲 Resumen Comité',
+        subject: '[' + g.nombre + '] Reporte Semanal de Gestión para Comité',
+        body: buildWeeklyCommitteeSummaryText(g),
+      },
+    };
+
+    let activeKey = 'corte';
+    openModal(
+      '📣 Generador 1-Clic de Comunicados — ' + g.nombre,
+      '<div class="comunicado-tabs" id="com-tabs">' +
+        Object.keys(templates).map((k) => '<button type="button" class="chip-btn' + (k === activeKey ? ' active' : '') + '" data-ck="' + k + '">' + esc(templates[k].label) + '</button>').join('') +
+      '</div>' +
+      '<div class="stack-form">' +
+        '<label class="field"><span>Asunto (para correo / ComunidadFeliz)</span><input type="text" id="com-subject" value="' + esc(templates[activeKey].subject) + '"></label>' +
+        '<label class="field"><span>Mensaje editable (listo para WhatsApp o Correo)</span><textarea id="com-body" rows="11">' + esc(templates[activeKey].body) + '</textarea></label>' +
+        '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+          '<button type="button" id="btn-com-copy" class="btn-emerald">📋 Copiar Mensaje</button>' +
+          '<a id="btn-com-gmail" href="#" target="_blank" rel="noopener noreferrer" class="btn-accent">✉️ Abrir Borrador en Gmail ↗</a>' +
+        '</div>' +
+      '</div>'
+    );
+
+    const refreshGmailHref = () => {
+      const sub = encodeURIComponent($('com-subject').value);
+      const bod = encodeURIComponent($('com-body').value);
+      $('btn-com-gmail').href = 'https://mail.google.com/mail/?view=cm&fs=1&su=' + sub + '&body=' + bod;
+    };
+    refreshGmailHref();
+    $('com-subject').addEventListener('input', refreshGmailHref);
+    $('com-body').addEventListener('input', refreshGmailHref);
+
+    $('com-tabs').querySelectorAll('[data-ck]').forEach((b) => {
+      b.addEventListener('click', () => {
+        activeKey = b.getAttribute('data-ck');
+        $('com-tabs').querySelectorAll('[data-ck]').forEach((x) => x.classList.toggle('active', x === b));
+        $('com-subject').value = templates[activeKey].subject;
+        $('com-body').value = templates[activeKey].body;
+        refreshGmailHref();
+      });
+    });
+    $('btn-com-copy').addEventListener('click', () => {
+      navigator.clipboard.writeText($('com-body').value).then(() => alert('Comunicado copiado al portapapeles.'));
+    });
+  }
+
+  async function openGmailPdfScannerModal(g) {
+    openModal(
+      '📥 Escáner de Certificados e Informes PDF en Gmail',
+      '<p class="muted-text">Buscando correos de los últimos 21 días con PDFs técnicos adjuntos...</p>'
+    );
+    try {
+      const res = await apiPost({ action: 'scanGmailTechnicalPdfs', token: state.token });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo escanear Gmail.');
+      const pdfs = res.pdfs || [];
+      if (pdfs.length === 0) {
+        $('modal-body').innerHTML = '<p class="muted-text">' + esc(res.message || 'Sin PDFs recientes.') + '</p>';
+        return;
+      }
+
+      const renderPdfList = () => {
+        $('modal-body').innerHTML =
+          '<p class="muted-text" style="margin-top:0;font-size:0.82rem;">' + esc(res.message) + ' Haz clic en <strong>✨ Leer con IA y Archivar</strong> para clasificar y subir a Drive + GCO App:</p>' +
+          pdfs.map((p, i) => (
+            '<div class="pdf-scan-card">' +
+              '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+                '<strong>📄 ' + esc(p.fileName) + ' <span class="muted-text" style="font-size:0.75rem;">(' + p.sizeKb + ' KB)</span></strong>' +
+                '<span class="muted-text" style="font-size:0.76rem;">' + esc(p.fecha) + '</span>' +
+              '</div>' +
+              '<div class="muted-text" style="font-size:0.78rem;margin:3px 0;">Asunto: ' + esc(p.asunto) + ' · De: ' + esc(p.remitente) + '</div>' +
+              '<div class="row-actions" style="margin-top:6px;">' +
+                '<button type="button" class="btn-emerald btn-sm pdf-ai-btn" data-pidx="' + i + '">✨ Leer con IA y Archivar</button>' +
+                '<a href="' + esc(p.linkGmail) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Ver correo ↗</a>' +
+              '</div>' +
+            '</div>'
+          )).join('');
+
+        $('modal-body').querySelectorAll('.pdf-ai-btn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const p = pdfs[Number(btn.getAttribute('data-pidx'))];
+            btn.disabled = true;
+            btn.textContent = 'Analizando PDF con Gemini...';
+            try {
+              const prev = await apiPost({
+                action: 'archiveGmailPdfToGco',
+                token: state.token,
+                mode: 'preview',
+                messageId: p.messageId,
+                attachmentIndex: p.attachmentIndex,
+              });
+              if (!prev || !prev.ok) throw new Error((prev && prev.error) || 'No se pudo leer el PDF.');
+              const meta = prev.meta || {};
+              const comOpts = getCommunityList().map((c) => (
+                '<option value="' + esc(c.id) + '"' + (g && c.id === g.edificioId ? ' selected' : '') + '>' + esc(c.gemelo.nombre || c.id) + '</option>'
+              )).join('');
+              const buildEqOpts = (edId) => '<option value="">-- Seleccionar equipo --</option>' +
+                getEquiposForBuilding(edId).map((eq) => '<option value="' + esc(eq.equipoId) + '">' + esc(eq.nombre) + ' (' + esc(eq.empresa || '--') + ')</option>').join('');
+
+              $('modal-body').innerHTML =
+                '<div class="status-banner" style="margin:0 0 12px;">' + (prev.aiUsed ? '✨ <span>Gemini analizó el PDF y pre-llenó los campos.' : '📄 <span>Metadatos del correo cargados (revisa antes de guardar).') + '</span></div>' +
+                '<form id="pdf-archive-form" class="stack-form">' +
+                  '<div class="two-col-grid">' +
+                    '<label class="field"><span>Comunidad Destino</span><select id="arch-edif" name="edificioId" required>' + comOpts + '</select></label>' +
+                    '<label class="field"><span>Registrar en GCO App como</span><select id="arch-destino" name="destino"><option value="documento">Documento Normativo / Certificado</option><option value="mantencion">Informe de Mantención (Equipo)</option></select></label>' +
+                    '<label class="field hidden" id="arch-eq-wrap"><span>Equipo Asociado</span><select id="arch-eq" name="equipoId">' + buildEqOpts(g ? g.edificioId : '') + '</select></label>' +
+                    '<label class="field"><span>Categoría</span><input name="categoria" value="' + esc(meta.categoria || 'Certificación') + '" required></label>' +
+                    '<label class="field"><span>Fecha Servicio / Emisión</span><input type="date" name="fechaServicio" value="' + esc(meta.fechaServicio || '') + '"></label>' +
+                    '<label class="field"><span>Fecha Vencimiento (si aplica)</span><input type="date" name="fechaVencimiento" value="' + esc(meta.fechaVencimiento || '') + '"></label>' +
+                  '</div>' +
+                  '<label class="field"><span>Título</span><input name="titulo" value="' + esc(meta.titulo || p.fileName) + '" required></label>' +
+                  '<label class="field"><span>Proveedor / Certificador</span><input name="proveedor" value="' + esc(meta.proveedor || '') + '"></label>' +
+                  '<label class="field"><span>Observaciones</span><textarea name="observaciones" rows="2">' + esc(meta.observaciones || '') + '</textarea></label>' +
+                  '<div class="row-actions" style="justify-content:space-between;">' +
+                    '<button type="button" id="btn-arch-back" class="btn-ghost btn-sm">← Volver a lista</button>' +
+                    '<button type="submit" id="btn-arch-save" class="btn-emerald">☁️ Subir a Drive y Registrar en Sheets</button>' +
+                  '</div>' +
+                '</form>';
+
+              $('arch-edif').addEventListener('change', () => {
+                $('arch-eq').innerHTML = buildEqOpts($('arch-edif').value);
+              });
+              $('arch-destino').addEventListener('change', () => {
+                $('arch-eq-wrap').classList.toggle('hidden', $('arch-destino').value !== 'mantencion');
+              });
+              $('btn-arch-back').addEventListener('click', renderPdfList);
+
+              $('pdf-archive-form').addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                const fm = ev.target;
+                const sb = $('btn-arch-save');
+                sb.disabled = true;
+                sb.textContent = 'Subiendo a Drive...';
+                try {
+                  const sRes = await apiPost({
+                    action: 'archiveGmailPdfToGco',
+                    token: state.token,
+                    mode: 'save',
+                    messageId: p.messageId,
+                    attachmentIndex: p.attachmentIndex,
+                    edificioId: fm.edificioId.value,
+                    destino: fm.destino.value,
+                    equipoId: fm.equipoId.value,
+                    categoria: fm.categoria.value.trim(),
+                    titulo: fm.titulo.value.trim(),
+                    proveedor: fm.proveedor.value.trim(),
+                    fechaServicio: fm.fechaServicio.value,
+                    fechaVencimiento: fm.fechaVencimiento.value,
+                    observaciones: fm.observaciones.value.trim(),
+                  });
+                  if (!sRes || !sRes.ok) throw new Error((sRes && sRes.error) || 'Error archivando PDF.');
+                  closeModal();
+                  alert(sRes.message + '\nDrive: ' + sRes.linkPdf);
+                  loadAllData();
+                } catch (sErr) {
+                  alert('Error: ' + sErr.message);
+                  sb.disabled = false;
+                  sb.textContent = '☁️ Subir a Drive y Registrar en Sheets';
+                }
+              });
+            } catch (err) {
+              alert('Error analizando PDF: ' + err.message);
+              btn.disabled = false;
+              btn.textContent = '✨ Leer con IA y Archivar';
+            }
+          });
+        });
+      };
+      renderPdfList();
+    } catch (err) {
+      $('modal-body').innerHTML = '<div class="alert-error">' + esc(err.message) + '</div>';
+    }
+  }
+
+  function exportCommitteeExecutivePdf(g) {
+    if (!g) return;
+    const f = g.fichaLegal || {};
+    const asamb = g.asamblea || {};
+    const snap = state.adminSnapshot || {};
+    const sameEd = (x) => x && norm(x.edificioId) === norm(g.edificioId);
+    const equipos = getEquiposForBuilding(g.edificioId);
+    const verdes = equipos.filter((e) => e.semaforo && e.semaforo.color === 'verde').length;
+    const tickets = (snap.tickets || []).filter(sameEd);
+    const tkRes = tickets.filter((t) => norm(t.estado) === 'resuelto').length;
+    const rondas = (snap.rondas || []).filter(sameEd);
+    const acuerdos = (snap.acuerdos || []).filter(sameEd);
+    const docs = (snap.documentos || []).filter(sameEd);
+    const leyItems = (g.emergenciasChecklist && g.emergenciasChecklist.ley21442) || DEFAULT_LEY_ITEMS;
+    const leyScore = Math.round((leyItems.filter((x) => x.estado === 'Cumple').length / leyItems.length) * 100);
+    const sins = (g.segurosGarantias && Array.isArray(g.segurosGarantias.siniestros)) ? g.segurosGarantias.siniestros.filter((s) => norm(s.estado).indexOf('cerrad') === -1) : [];
+    const pol = (g.segurosGarantias && g.segurosGarantias.poliza) || {};
+
+    const ctrl = findControlDataForGemelo(g);
+    const fin = g.finanzasGC || {};
+    const finMeses = Array.isArray(fin.meses) ? fin.meses : [];
+    const lastFinPer = pickDefaultFinPeriod(finMeses);
+    const lastFin = finMeses.find((m) => m.periodo === lastFinPer) || (finMeses.length ? finMeses[finMeses.length - 1] : null);
+    const ipcChartHtml = finMeses.length > 0 ? buildIpcChartHtml(finMeses, { range: '12m', fechaInicioGco: asamb.fechaInicioGco || '', chartId: 'print-ipc-chart' }) : '<p>Sin históricos cargados.</p>';
+    const egresosHtml = renderEgresosPanelHtml(g, ctrl, true);
+    const fondosHtml = (fin.fondos && fin.fondos.length)
+      ? fin.fondos.map((fd) => '<tr><td><strong>' + esc(fd.nombre) + '</strong></td><td>' + esc(fd.periodoRef) + '</td><td>' + fmtClp(fd.cobradoMes) + '</td><td>' + fmtClp(fd.recaudadoMes) + '</td><td><strong>' + fmtClp(fd.saldoMes) + '</strong></td></tr>').join('')
+      : '<tr><td colspan="5">Sin fondos detallados</td></tr>';
+
+    const win = window.open('', '_blank');
+    if (!win) {
+      alert('Permite las ventanas emergentes para generar el Informe PDF Ejecutivo.');
+      return;
+    }
+
+    const html =
+      '<!DOCTYPE html><html lang="es-CL"><head><meta charset="UTF-8">' +
+      '<title>Informe Ejecutivo Comité — ' + esc(g.nombre) + '</title>' +
+      '<style>' +
+        'body{font-family:Inter,Helvetica,Arial,sans-serif;color:#0F172A;margin:0;padding:24px;background:#F8FAFC;}' +
+        '.page{max-width:920px;margin:0 auto 24px;background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:26px 30px;box-sizing:border-box;}' +
+        '.page-break{page-break-after:always;}' +
+        '.hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #163A2B;padding-bottom:12px;margin-bottom:16px;}' +
+        '.eyebrow{font-size:11px;font-weight:700;color:#2E7D32;letter-spacing:.06em;text-transform:uppercase;}' +
+        'h1{margin:3px 0 0;font-size:22px;color:#0B1A13;} h2{font-size:15px;color:#163A2B;border-left:4px solid #2E7D32;padding-left:8px;margin:16px 0 8px;}' +
+        '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0 14px;}' +
+        '.kpi{border:1px solid #CBD5E1;border-radius:8px;padding:10px;background:#F8FAFC;}' +
+        '.kpi .l{font-size:10px;text-transform:uppercase;color:#475569;font-weight:700;} .kpi .v{font-size:18px;font-weight:800;color:#0B1A13;margin-top:3px;} .kpi .s{font-size:11px;color:#64748B;}' +
+        'table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;} th,td{padding:7px 8px;border-bottom:1px solid #E2E8F0;text-align:left;} th{background:#F1F5F9;font-size:11px;text-transform:uppercase;color:#475569;}' +
+        '.ipc-kpis-mini{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px;} .ipc-kpi-mini{border:1px solid #CBD5E1;border-radius:8px;padding:8px;background:#F8FAFC;} .ipc-kpi-mini .lbl{font-size:10px;color:#475569;font-weight:700;} .ipc-kpi-mini .val{font-size:14px;font-weight:800;color:#0B1A13;} .ipc-kpi-mini .sub{font-size:10px;color:#64748B;}' +
+        '.chart-svg{width:100%;height:auto;background:#0F291E;border-radius:8px;} .ipc-tooltip-bar{background:#ECFDF5;border:1px solid #A7F3D0;padding:6px 10px;border-radius:6px;font-size:11px;display:flex;justify-content:space-between;margin-top:6px;} .chart-legend{display:flex;gap:12px;font-size:11px;color:#475569;margin-top:4px;} .dot{display:inline-block;width:9px;height:9px;border-radius:50%;}' +
+        '.egresos-bar-row{margin-bottom:6px;font-size:12px;} .egresos-bar-head{display:flex;justify-content:space-between;} .egresos-bar-track{height:6px;background:#E2E8F0;border-radius:999px;overflow:hidden;margin-top:3px;} .egresos-bar-fill{height:100%;background:#2E7D32;}' +
+        '.print-bar{max-width:920px;margin:0 auto 14px;display:flex;justify-content:flex-end;gap:10px;} .btn{background:#163A2B;color:#fff;border:none;padding:10px 16px;border-radius:8px;font-weight:700;cursor:pointer;}' +
+        '@media print{body{background:#fff;padding:0;}.page{border:none;margin:0;padding:10px 14px;}.print-bar{display:none!important;}}' +
+      '</style></head><body>' +
+      '<div class="print-bar"><button class="btn" onclick="window.print()">🖨️ Imprimir / Guardar PDF (2 Páginas)</button></div>' +
+      '<div class="page page-break">' +
+        '<div class="hdr"><div><div class="eyebrow">GCO Gestión de Condominios · Informe Mensual Comité</div><h1>' + esc(g.nombre) + ' (' + esc(g.edificioId) + ')</h1><div style="font-size:12px;color:#475569;">' + esc(f.direccion || g.comuna || '') + ' · Fecha: ' + new Date().toLocaleDateString('es-CL') + '</div></div><div style="text-align:right;font-size:12px;"><strong>Ley 21.442: ' + leyScore + '%</strong><br>Póliza hasta: ' + esc(pol.vigenciaFin || '--') + '</div></div>' +
+        '<h2>1. Balance Operativo y Trazabilidad en Terreno</h2>' +
+        '<div class="kpis">' +
+          '<div class="kpi"><div class="l">Equipos al Día</div><div class="v">' + verdes + ' / ' + equipos.length + '</div><div class="s">Semáforo preventivo</div></div>' +
+          '<div class="kpi"><div class="l">Rondas en Terreno</div><div class="v">' + rondas.length + '</div><div class="s">Con respaldo fotográfico</div></div>' +
+          '<div class="kpi"><div class="l">Tickets Resueltos</div><div class="v">' + tkRes + ' / ' + tickets.length + '</div><div class="s">' + (tickets.length - tkRes) + ' en curso</div></div>' +
+          '<div class="kpi"><div class="l">Acuerdos Comité</div><div class="v">' + acuerdos.length + '</div><div class="s">Seguimiento activo</div></div>' +
+        '</div>' +
+        '<h2>2. Certificaciones, Documentos y Garantías / Siniestros</h2>' +
+        '<table><thead><tr><th>Documento / Caso</th><th>Categoría / Tipo</th><th>Vencimiento / Plazo</th><th>Estado</th></tr></thead><tbody>' +
+          docs.slice(0, 7).map((d) => '<tr><td><strong>' + esc(d.titulo) + '</strong></td><td>' + esc(d.categoria) + '</td><td>' + esc(d.fechaVencimiento || '--') + '</td><td>' + esc(d.estadoVencimiento || '--') + '</td></tr>').join('') +
+          sins.map((s) => '<tr><td><strong>' + esc(s.titulo) + '</strong></td><td>' + esc(s.tipo) + '</td><td>' + esc(s.plazoLegal || '--') + '</td><td><strong>' + esc(s.estado) + '</strong></td></tr>').join('') +
+        '</tbody></table>' +
+        '<h2>3. Acuerdos Recientes de Comité</h2>' +
+        '<table><thead><tr><th>Materia</th><th>Acuerdo / Gestión</th><th>Responsable</th><th>Estado</th></tr></thead><tbody>' +
+          (acuerdos.length ? acuerdos.slice(0, 6).map((a) => '<tr><td><strong>' + esc(a.materia) + '</strong></td><td>' + esc(a.acuerdo) + '</td><td>' + esc(a.responsable || '--') + '</td><td>' + esc(a.estado) + '</td></tr>').join('') : '<tr><td colspan="4">Sin acuerdos registrados.</td></tr>') +
+        '</tbody></table>' +
+      '</div>' +
+      '<div class="page">' +
+        '<div class="hdr"><div><div class="eyebrow">Página 2 · Rendición Financiera 100% Anonimizada (Sin RUTs ni Nombres)</div><h1>' + esc(g.nombre) + ' — Finanzas e IPC</h1></div><div style="font-size:12px;color:#475569;">Corte: ' + esc((lastFin && lastFin.periodo) || 'Vigente') + '</div></div>' +
+        (lastFin ? (
+          '<div class="kpis">' +
+            '<div class="kpi"><div class="l">Emitido (' + esc(lastFin.periodo) + ')</div><div class="v">' + fmtClp(lastFin.totalEmitidoMes) + '</div><div class="s">Gasto común del mes</div></div>' +
+            '<div class="kpi"><div class="l">Recaudado</div><div class="v">' + fmtClp(lastFin.totalPagado) + '</div><div class="s">Eficacia: ' + (lastFin.tasaRecaudacionPct || 0) + '%</div></div>' +
+            '<div class="kpi"><div class="l">Unidades al Día</div><div class="v">' + (lastFin.unidadesAlDia || 0) + '</div><div class="s">1-2m: ' + ((lastFin.unidadesMora1 || 0) + (lastFin.unidadesMora2 || 0)) + ' · 3+m: ' + (lastFin.unidadesMora3Plus || 0) + '</div></div>' +
+            '<div class="kpi"><div class="l">Egresos del Cierre</div><div class="v">' + fmtClp(lastFin.totalEgresos) + '</div><div class="s">Según cartola CF</div></div>' +
+          '</div>'
+        ) : '') +
+        '<h2>4. Evolución Gasto Común Nominal vs. Real (IPC INE)</h2>' +
+        ipcChartHtml +
+        '<h2>5. Estructura de Egresos por Categoría</h2>' +
+        egresosHtml +
+        '<h2>6. Estado de Fondos de la Comunidad</h2>' +
+        '<table><thead><tr><th>Fondo</th><th>Ref.</th><th>Cobrado</th><th>Recaudado</th><th>Saldo</th></tr></thead><tbody>' + fondosHtml + '</tbody></table>' +
+      '</div></body></html>';
+
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
   }
 
   function renderMaterialesList() {
@@ -4532,6 +5133,49 @@
           btnSyncDictCtrl.disabled = false;
           btnSyncDictCtrl.textContent = '🧹 Sincronizar Dict. → GCO Control';
         }
+      });
+    }
+
+    // Piloto Automático Operativo: Briefing 08:00, Comunicados, WhatsApp Semanal, PDFs Gmail, Pre-Emisión, Informe PDF
+    const btnBriefing = $('btn-briefing-cfg');
+    if (btnBriefing) btnBriefing.addEventListener('click', openBriefingModal);
+
+    const btnComunicados = $('btn-open-comunicados');
+    if (btnComunicados) btnComunicados.addEventListener('click', () => openComunicadosModal(getCurrentGemelo()));
+
+    const btnComiteWa = $('btn-copy-comite-wa');
+    if (btnComiteWa) btnComiteWa.addEventListener('click', () => copyWeeklyCommitteeWhatsapp(getCurrentGemelo()));
+
+    const btnComitePdf = $('btn-export-comite-pdf');
+    if (btnComitePdf) btnComitePdf.addEventListener('click', () => exportCommitteeExecutivePdf(getCurrentGemelo()));
+
+    const btnScanGmailPdfs = $('btn-scan-gmail-pdfs');
+    if (btnScanGmailPdfs) btnScanGmailPdfs.addEventListener('click', () => openGmailPdfScannerModal(getCurrentGemelo()));
+
+    const preMonth = $('preemision-month');
+    if (preMonth) {
+      preMonth.value = state.preEmisionMonth;
+      preMonth.addEventListener('change', () => {
+        state.preEmisionMonth = preMonth.value || new Date().toISOString().slice(0, 7);
+        renderPreEmisionPanel(getCurrentGemelo());
+      });
+    }
+    const btnAddPre = $('btn-add-preemision-item');
+    if (btnAddPre) {
+      btnAddPre.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (!g) return;
+        const nombre = prompt('Nombre de la cuenta fija / proveedor mensual (ej. Metrogas, Jardines, Portón):');
+        if (!nombre || !nombre.trim()) return;
+        if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+        if (!Array.isArray(g.emergenciasChecklist.facturasRecurrentes)) g.emergenciasChecklist.facturasRecurrentes = [];
+        g.emergenciasChecklist.facturasRecurrentes.push({
+          id: 'fr_' + Date.now(),
+          nombre: nombre.trim(),
+          porMes: {},
+        });
+        persistLocalGemelo(g);
+        renderPreEmisionPanel(g);
       });
     }
 

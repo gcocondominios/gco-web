@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261214b">
+  <link rel="stylesheet" href="intranet.css?v=20261214c">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -144,6 +144,7 @@
             <p>Seguimiento mensual por comunidad: toca cualquier hito para cambiar su estado (Pendiente → En curso → OK)</p>
           </div>
           <div class="row-actions">
+            <button type="button" id="btn-briefing-cfg" class="btn-ghost btn-sm">☀️ Briefing 08:00 AM</button>
             <input type="month" id="cartera-chk-month" class="select-quick" style="min-width:155px;" aria-label="Mes checkpoints cartera">
             <button type="button" id="btn-save-checkpoints" class="btn-emerald btn-sm">💾 Guardar Checkpoints</button>
           </div>
@@ -168,7 +169,10 @@
 
         <div class="building-hero-actions">
           <button type="button" id="btn-save-gemelo-cloud" class="btn-emerald btn-sm">💾 Guardar Cambios</button>
-          <button type="button" id="btn-export-gemelo-json" class="btn-ghost btn-sm">📤 Exportar JSON</button>
+          <button type="button" id="btn-open-comunicados" class="btn-ghost btn-sm">📣 Comunicados</button>
+          <button type="button" id="btn-copy-comite-wa" class="btn-ghost btn-sm">📲 WhatsApp Comité</button>
+          <button type="button" id="btn-export-comite-pdf" class="btn-ghost btn-sm">📑 Informe Comité PDF</button>
+          <button type="button" id="btn-export-gemelo-json" class="btn-ghost btn-sm">📤 JSON</button>
           <button type="button" id="btn-enter-asamblea-full" class="btn-accent btn-sm">🎬 Presentar Asamblea</button>
         </div>
       </section>
@@ -324,6 +328,20 @@
           <div id="finanzas-egresos-wrap"></div>
         </div>
 
+        <div class="panel-card" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h2>🧾 Control Pre-Emisión Mensual de Facturas Recurrentes (Anti-Olvidos)</h2>
+              <p>Verifica qué cuentas fijas ya llegaron antes de cerrar el gasto común y detecta alzas sobre +20%</p>
+            </div>
+            <div class="row-actions">
+              <input type="month" id="preemision-month" class="select-quick" style="min-width:155px;" aria-label="Mes pre-emisión facturas">
+              <button type="button" id="btn-add-preemision-item" class="btn-ghost btn-sm">+ Cuenta Fija</button>
+            </div>
+          </div>
+          <div id="finanzas-preemision-wrap"></div>
+        </div>
+
         <div class="panel-card">
           <div class="card-head">
             <div>
@@ -417,7 +435,10 @@
                   <h2>Estado Técnico en Vivo (GCO App)</h2>
                   <p>Equipos, semáforos, tickets, órdenes, cortes, cotizaciones y levantamientos</p>
                 </div>
-                <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO App ↗</a>
+                <div class="row-actions">
+                  <button type="button" id="btn-scan-gmail-pdfs" class="btn-emerald btn-sm">📥 Escanear PDFs Gmail</button>
+                  <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO App ↗</a>
+                </div>
               </div>
               <div id="ops-live-summary"></div>
               <div id="ops-equipos-list" class="ops-list"></div>
@@ -665,6 +686,6 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="intranet.js?v=20261214b"></script>
+  <script src="intranet.js?v=20261214c"></script>
 </body>
 </html>
