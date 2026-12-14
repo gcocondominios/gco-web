@@ -8,6 +8,7 @@
   --text: #F4F7F5;
   --text-muted: #A9C2B3;
   --emerald: #7CE089;
+  --emerald-strong: #1E6E3B;
   --emerald-mid: #2E7D32;
   --emerald-hover: #215E25;
   --emerald-dark: #163A2B;
@@ -772,6 +773,18 @@ input:focus, select:focus, textarea:focus {
   background: rgba(124, 224, 137, 0.14);
   color: var(--emerald);
   border: 1px solid rgba(124, 224, 137, 0.3);
+}
+.convenio-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(7, 13, 20, 0.48);
+}
+.triage-row-aged {
+  background: rgba(239, 68, 68, 0.08);
 }
 
 /* === PAQUETE ASAMBLEA PRO: IPC, SUPER 8, EGRESOS, CONFIGURADOR, VOTACIONES, BALANCE === */

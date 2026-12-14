@@ -13,7 +13,7 @@
 
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Red+Hat+Mono:wght@500&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=20261208e">
+  <link rel="stylesheet" href="./style.css?v=20261214d">
 </head>
 <body class="bg-surface text-on-surface font-body antialiased">
 
@@ -113,6 +113,10 @@
         <button id="btn-open-ronda" type="button" class="hidden w-full items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-primary text-on-primary shadow-sm hover:bg-secondary transition-colors duration-state-change">
           <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fact_check</span>
           <span class="font-label text-label-lg">Informe de Ronda · PDF Comité</span>
+        </button>
+        <button id="btn-open-novedad" type="button" class="hidden w-full items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-surface-card text-on-surface border border-primary/40 shadow-sm hover:bg-primary-container transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">edit_note</span>
+          <span class="font-label text-label-lg">Novedad Rápida Conserjería</span>
         </button>
         <button id="btn-open-levantamiento" type="button" class="hidden w-full items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-secondary text-on-secondary shadow-sm hover:bg-primary transition-colors duration-state-change">
           <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_paste_search</span>
@@ -1533,13 +1537,71 @@
     </div>
   </div>
 
+  <!-- BOTTOM SHEET 9: NOVEDAD RÁPIDA DE CONSERJERÍA (15 SEGUNDOS) -->
+  <div id="modal-novedad" class="fixed inset-0 z-50 hidden items-end md:items-center justify-center bg-secondary/45 md:p-6" role="dialog" aria-modal="true" aria-labelledby="sheet-novedad-title">
+    <div class="sheet-panel w-full max-w-md md:max-w-lg bg-surface-card rounded-t-xl md:rounded-xl shadow-lg p-gutter-xl pt-gutter-md flex flex-col gap-gutter-md">
+      <div class="w-10 h-1 rounded-full bg-outline mx-auto md:hidden" aria-hidden="true"></div>
+      <header class="flex items-start justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs min-w-0">
+          <h2 id="sheet-novedad-title" class="font-headline text-headline-md text-on-surface">Novedad Rápida de Conserjería</h2>
+          <p id="novedad-building-subtitle" class="font-body text-body-sm text-on-surface-variant truncate">Registra eventos del turno en 15s (dictado por voz + foto)</p>
+        </div>
+        <button type="button" data-close-modal="modal-novedad" aria-label="Cerrar novedad" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-variant text-on-surface hover:bg-outline transition-colors duration-state-change shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <form id="novedad-form" class="flex flex-col gap-gutter-sm">
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="novedad-cat" class="font-label text-label-sm text-on-surface">Categoría</label>
+          <select id="novedad-cat" class="w-full rounded-md border border-outline bg-surface-subtle text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm">
+            <option value="Citofonía / Accesos">Citofonía / Accesos</option>
+            <option value="Portón / Estacionamiento">Portón / Estacionamiento</option>
+            <option value="Aseo / Basura">Aseo / Basura</option>
+            <option value="Seguridad / Turno">Seguridad / Turno</option>
+            <option value="Otro">Otro</option>
+          </select>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <label for="novedad-text" class="font-label text-label-sm text-on-surface">Detalle breve</label>
+            <button type="button" id="btn-novedad-voice" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-primary-container text-on-primary-container font-label text-[11px] hover:bg-outline">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">mic</span>
+              <span id="novedad-voice-label">Dictar</span>
+            </button>
+          </div>
+          <textarea id="novedad-text" rows="3" required placeholder="Ej. Auto mal estacionado en visita 3, o citófono 404B sin audio..." class="w-full rounded-md border border-outline bg-surface-subtle text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm"></textarea>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <input id="novedad-photo-input" type="file" accept="image/*" class="hidden">
+          <button type="button" id="btn-novedad-photo" class="w-full flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md border border-dashed border-primary bg-primary-container/50 text-on-primary-container font-label text-label-sm">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add_a_photo</span>
+            <span id="novedad-photo-label">Adjuntar foto (opcional)</span>
+          </button>
+        </div>
+
+        <button type="submit" id="btn-novedad-submit" class="w-full min-h-[42px] inline-flex items-center justify-center gap-gutter-sm rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-secondary">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">send</span>
+          <span>Guardar Novedad de Turno</span>
+        </button>
+      </form>
+
+      <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-outline-subtle">
+        <span class="font-label text-label-sm text-on-surface-variant">Últimas novedades registradas</span>
+        <div id="novedad-recent-list" class="flex flex-col gap-gutter-xs max-h-[180px] overflow-y-auto"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Lightweight Feedback Toast -->
   <div id="feedback-toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] hidden items-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-full bg-secondary text-on-secondary shadow-md max-w-[90vw]" role="status" aria-live="polite">
     <span id="toast-icon" class="material-symbols-outlined text-[18px] text-success shrink-0" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">check_circle</span>
     <span id="toast-message" class="font-label text-label-md truncate">Acción registrada</span>
   </div>
 
-  <script src="./qrcode.min.js?v=20261208e"></script>
-  <script src="./app.js?v=20261208e"></script>
+  <script src="./qrcode.min.js?v=20261214d"></script>
+  <script src="./app.js?v=20261214d"></script>
 </body>
 </html>

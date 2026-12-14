@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261214c">
+  <link rel="stylesheet" href="intranet.css?v=20261214d">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -144,6 +144,7 @@
             <p>Seguimiento mensual por comunidad: toca cualquier hito para cambiar su estado (Pendiente → En curso → OK)</p>
           </div>
           <div class="row-actions">
+            <button type="button" id="btn-cartera-audit" class="btn-ghost btn-sm" title="Auditar duplicados, vencimientos y consistencia de datos">🩺 Auditoría Datos</button>
             <button type="button" id="btn-briefing-cfg" class="btn-ghost btn-sm">☀️ Briefing 08:00 AM</button>
             <input type="month" id="cartera-chk-month" class="select-quick" style="min-width:155px;" aria-label="Mes checkpoints cartera">
             <button type="button" id="btn-save-checkpoints" class="btn-emerald btn-sm">💾 Guardar Checkpoints</button>
@@ -237,7 +238,10 @@
                   <h2>Puntos Críticos y Cortes de Emergencia</h2>
                   <p>Llaves de paso, tableros, red inerte y evacuación</p>
                 </div>
-                <button type="button" id="btn-edit-critical" class="btn-ghost btn-sm">✏️ Editar</button>
+                <div class="row-actions">
+                  <button type="button" id="btn-print-emergency-sheet" class="btn-ghost btn-sm" title="Lámina A4 para imprimir y plastificar en conserjería">🖨️ Lámina Emergencia A4</button>
+                  <button type="button" id="btn-edit-critical" class="btn-ghost btn-sm">✏️ Editar</button>
+                </div>
               </div>
               <div id="critical-points-view"></div>
               <form id="critical-points-form" class="hidden stack-form"></form>
@@ -342,6 +346,17 @@
           <div id="finanzas-preemision-wrap"></div>
         </div>
 
+        <div class="panel-card" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h2>⚖️ Semáforo de Morosidad y Convenios (Ley 21.442)</h2>
+              <p>Cobranza amistosa (1–2 meses), aviso formal / convenio (3+ cuotas Art. 5°) y seguimiento de cuotas pactadas</p>
+            </div>
+            <button type="button" id="btn-add-convenio" class="btn-ghost btn-sm">+ Registrar Convenio</button>
+          </div>
+          <div id="finanzas-convenios-wrap"></div>
+        </div>
+
         <div class="panel-card">
           <div class="card-head">
             <div>
@@ -436,6 +451,7 @@
                   <p>Equipos, semáforos, tickets, órdenes, cortes, cotizaciones y levantamientos</p>
                 </div>
                 <div class="row-actions">
+                  <button type="button" id="btn-open-orders-triage" class="btn-ghost btn-sm">🧰 Triaje Órdenes</button>
                   <button type="button" id="btn-scan-gmail-pdfs" class="btn-emerald btn-sm">📥 Escanear PDFs Gmail</button>
                   <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO App ↗</a>
                 </div>
@@ -686,6 +702,7 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="intranet.js?v=20261214c"></script>
+  <script src="../app/qrcode.min.js?v=20261214d"></script>
+  <script src="intranet.js?v=20261214d"></script>
 </body>
 </html>

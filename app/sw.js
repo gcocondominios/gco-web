@@ -1,7 +1,10 @@
-const CACHE_NAME = 'gco-app-v34';
+const CACHE_NAME = 'gco-app-v35';
 const SHELL_ASSETS = [
   './',
   './index.html',
+  './style.css?v=20261214d',
+  './qrcode.min.js?v=20261214d',
+  './app.js?v=20261214d',
   './style.css',
   './qrcode.min.js',
   './app.js',
@@ -51,7 +54,7 @@ self.addEventListener('fetch', function (event) {
           return response;
         })
         .catch(function () {
-          return caches.match(event.request).then(function (cached) {
+          return caches.match(event.request, { ignoreSearch: true }).then(function (cached) {
             return cached || Response.error();
           });
         })

@@ -1339,6 +1339,11 @@
         btnRondaOut.classList.add('hidden');
         btnRondaOut.classList.remove('inline-flex');
       }
+      const btnNovOut = document.getElementById('btn-open-novedad');
+      if (btnNovOut) {
+        btnNovOut.classList.add('hidden');
+        btnNovOut.classList.remove('inline-flex');
+      }
       const btnLevOut = document.getElementById('btn-open-levantamiento');
       if (btnLevOut) {
         btnLevOut.classList.add('hidden');
@@ -1423,6 +1428,11 @@
     if (btnRonda) {
       btnRonda.classList.toggle('hidden', !canRonda);
       btnRonda.classList.toggle('inline-flex', canRonda);
+    }
+    const btnNov = document.getElementById('btn-open-novedad');
+    if (btnNov) {
+      btnNov.classList.toggle('hidden', !canRonda);
+      btnNov.classList.toggle('inline-flex', canRonda);
     }
     const btnLev = document.getElementById('btn-open-levantamiento');
     if (btnLev) {
@@ -1514,6 +1524,7 @@
   function bindEvents() {
     document.getElementById('btn-retry-load').addEventListener('click', loadData);
     bindRondaEvents();
+    bindNovedadEvents();
     bindLevantamientoEvents();
     bindContractorEvents();
     bindAdminEditModals();
@@ -1855,6 +1866,11 @@
     function resetMaintenanceModalControls() {
       state.maintType = 'Preventiva';
       state.maintState = 'Operativo';
+      state.maintFiles = [];
+      renderMaintFilesPreview();
+      const fileInp = document.getElementById('maint-file-input');
+      if (fileInp) fileInp.value = '';
+      clearSignaturePad();
       document.querySelectorAll('.maint-type-btn').forEach(function (b) {
         b.className = b.getAttribute('data-maint-type') === 'Preventiva'
           ? 'maint-type-btn py-gutter-sm rounded-sm bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change'
@@ -4642,10 +4658,15 @@
   }
 
   function saveOfflineQueue(q) {
+    let ok = false;
     try {
       localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
-    } catch (e) {}
+      ok = true;
+    } catch (e) {
+      ok = false;
+    }
     updateOfflineBanner();
+    return ok;
   }
 
   function updateOfflineBanner() {
@@ -4735,7 +4756,9 @@
     if (!navigator.onLine && queueable) {
       const q = loadOfflineQueue();
       q.push(payload);
-      saveOfflineQueue(q);
+      if (!saveOfflineQueue(q)) {
+        return { ok: false, error: 'Almacenamiento local lleno; libera espacio o quita fotos pesadas antes de guardar sin señal.' };
+      }
       return { ok: true, queued: true, message: 'Sin señal: guardado en el celular. Se enviará al reconectar.' };
     }
 
@@ -4750,7 +4773,9 @@
       if (queueable) {
         const q = loadOfflineQueue();
         q.push(payload);
-        saveOfflineQueue(q);
+        if (!saveOfflineQueue(q)) {
+          return { ok: false, error: 'Sin conexión y almacenamiento local lleno. Libera espacio para respaldar este registro.' };
+        }
         return { ok: true, queued: true, message: 'Sin señal: guardado en el celular. Se enviará al reconectar.' };
       }
       return { ok: false, error: 'Error de conexión al enviar datos.' };
@@ -4897,6 +4922,13 @@
       if (typeof saveLevDraft === 'function') {
         saveLevDraft();
       }
+    }
+    if (id === 'modal-maintenance') {
+      state.maintFiles = [];
+      renderMaintFilesPreview();
+      const mFileInp = document.getElementById('maint-file-input');
+      if (mFileInp) mFileInp.value = '';
+      clearSignaturePad();
     }
     if (id === 'modal-ronda') {
       state.rondaModalOpen = false;
@@ -5167,7 +5199,10 @@
     } else {
       try {
         const raw = localStorage.getItem('gco_ronda_draft_v1_' + edif);
-        rawItems = raw ? JSON.parse(raw) : [];
+        const parsed = raw ? JSON.parse(raw) : null;
+        rawItems = Array.isArray(parsed)
+          ? parsed
+          : (parsed && Array.isArray(parsed.items) ? parsed.items : []);
       } catch (e) {
         rawItems = [];
       }
@@ -7307,7 +7342,11 @@
       btn.addEventListener('click', function () {
         const rmIdx = Number(btn.getAttribute('data-rm-lev-item'));
         state.levItems.splice(rmIdx, 1);
-        if (state.levEditingIdx === rmIdx) resetLevForm(false);
+        if (state.levEditingIdx === rmIdx) {
+          resetLevForm(false);
+        } else if (state.levEditingIdx > rmIdx) {
+          state.levEditingIdx--;
+        }
         saveLevDraft();
         renderLevItemsList();
       });
@@ -8195,6 +8234,156 @@
         renderCtrPhotosPreview();
       });
     });
+  }
+
+  let novedadPhotoDataUrl = '';
+  function renderShiftNotesList(notes, catCounts7d) {
+    const list = document.getElementById('novedad-recent-list');
+    if (!list) return;
+    if (!Array.isArray(notes) || notes.length === 0) {
+      list.innerHTML = '<p class="font-body text-body-sm text-on-surface-variant">Sin novedades recientes registradas.</p>';
+      return;
+    }
+    const counts = catCounts7d || {};
+    list.innerHTML = notes.slice(0, 12).map(function (n) {
+      const ck = String(n.categoria || '').trim().toLowerCase();
+      const rep = counts[ck] || 0;
+      const repBadge = rep >= 2
+        ? '<span class="px-1.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-[10px]">' + rep + 'x / 7d</span>'
+        : '';
+      return (
+        '<div class="rounded-md bg-surface-subtle border border-outline-subtle p-gutter-sm flex flex-col gap-0.5">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<span class="font-label text-[11px] text-primary">' + escapeHtml(n.categoria) + ' ' + repBadge + '</span>' +
+            '<span class="font-mono text-[10px] text-on-surface-variant">' + escapeHtml(n.fecha || '') + '</span>' +
+          '</div>' +
+          '<p class="font-body text-body-sm text-on-surface">' + escapeHtml(n.detalle) + '</p>' +
+          (n.fotoUrl ? '<a href="' + escapeHtml(n.fotoUrl) + '" target="_blank" rel="noopener noreferrer" class="font-label text-[11px] text-primary underline">Ver foto ↗</a>' : '') +
+        '</div>'
+      );
+    }).join('');
+  }
+
+  async function loadShiftNotesIntoModal() {
+    if (!state.session || !state.session.token) return;
+    const list = document.getElementById('novedad-recent-list');
+    if (list) list.innerHTML = '<p class="font-body text-body-sm text-on-surface-variant">Cargando novedades...</p>';
+    const res = await postApi({
+      action: 'getShiftNotes',
+      token: state.session.token,
+      edificioId: state.edificioId || 'DEMO',
+    });
+    if (res && res.ok) {
+      renderShiftNotesList(res.notes || [], res.catCounts7d || {});
+    } else if (list) {
+      list.innerHTML = '<p class="font-body text-body-sm text-on-surface-variant">No se pudieron cargar las novedades.</p>';
+    }
+  }
+
+  function bindNovedadEvents() {
+    const btnOpen = document.getElementById('btn-open-novedad');
+    if (btnOpen) {
+      btnOpen.addEventListener('click', function () {
+        novedadPhotoDataUrl = '';
+        const lbl = document.getElementById('novedad-photo-label');
+        if (lbl) lbl.textContent = 'Adjuntar foto (opcional)';
+        const pInp = document.getElementById('novedad-photo-input');
+        if (pInp) pInp.value = '';
+        const sub = document.getElementById('novedad-building-subtitle');
+        if (sub && state.data && state.data.edificio) {
+          sub.textContent = state.data.edificio.nombre + ' · Registro rápido de turno';
+        }
+        openModal('modal-novedad');
+        loadShiftNotesIntoModal();
+      });
+    }
+
+    const btnPhoto = document.getElementById('btn-novedad-photo');
+    const photoInp = document.getElementById('novedad-photo-input');
+    if (btnPhoto && photoInp) {
+      btnPhoto.addEventListener('click', function () { photoInp.click(); });
+      photoInp.addEventListener('change', async function (e) {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const lbl = document.getElementById('novedad-photo-label');
+        try {
+          const bName = (state.data && state.data.edificio && state.data.edificio.nombre) || state.edificioId || 'GCO';
+          const comp = await compressImage(f, 960, 0.72, getPhotoStampText(bName));
+          novedadPhotoDataUrl = comp.dataUrl;
+          if (lbl) lbl.textContent = '✓ Foto adjunta y estampada (' + f.name + ')';
+        } catch (err) {
+          showToast('No se pudo procesar la imagen.', true);
+        }
+      });
+    }
+
+    const btnVoice = document.getElementById('btn-novedad-voice');
+    let novRec = null;
+    if (btnVoice) {
+      btnVoice.addEventListener('click', function () {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+          showToast('Tu navegador no soporta dictado directo; usa el micrófono del teclado.', true);
+          return;
+        }
+        const lbl = document.getElementById('novedad-voice-label');
+        if (novRec) {
+          novRec.stop();
+          novRec = null;
+          if (lbl) lbl.textContent = 'Dictar';
+          return;
+        }
+        const rec = new SR();
+        rec.lang = 'es-CL';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        novRec = rec;
+        if (lbl) lbl.textContent = 'Escuchando...';
+        rec.onresult = function (ev) {
+          const t = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+          const txt = document.getElementById('novedad-text');
+          if (txt && t) txt.value = (txt.value ? txt.value.trim() + ' ' : '') + t.trim();
+        };
+        rec.onerror = function () { showToast('No se pudo capturar el audio.', true); };
+        rec.onend = function () { novRec = null; if (lbl) lbl.textContent = 'Dictar'; };
+        rec.start();
+      });
+    }
+
+    const form = document.getElementById('novedad-form');
+    if (form) {
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (!state.session || !state.session.token) return;
+        const cat = (document.getElementById('novedad-cat') && document.getElementById('novedad-cat').value) || 'Conserjería';
+        const detalle = (document.getElementById('novedad-text') && document.getElementById('novedad-text').value || '').trim();
+        if (!detalle) {
+          showToast('Describe brevemente la novedad.', true);
+          return;
+        }
+        const btn = document.getElementById('btn-novedad-submit');
+        setLoadingBtn(btn, true, 'Guardando...');
+        const res = await postApi({
+          action: 'addShiftNote',
+          token: state.session.token,
+          edificioId: state.edificioId || 'DEMO',
+          categoria: cat,
+          detalle: detalle,
+          photoBase64: novedadPhotoDataUrl,
+        });
+        setLoadingBtn(btn, false, 'Guardar Novedad de Turno');
+        if (!res || !res.ok) {
+          showToast((res && res.error) || 'No se pudo guardar la novedad', true);
+          return;
+        }
+        document.getElementById('novedad-text').value = '';
+        novedadPhotoDataUrl = '';
+        const lbl = document.getElementById('novedad-photo-label');
+        if (lbl) lbl.textContent = 'Adjuntar foto (opcional)';
+        showToast(res.message || 'Novedad registrada');
+        loadShiftNotesIntoModal();
+      });
+    }
   }
 
   function bindContractorEvents() {

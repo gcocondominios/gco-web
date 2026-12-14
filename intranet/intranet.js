@@ -57,6 +57,7 @@
     adminSnapshot: null,
     gemelosById: {},
     bitacora: [],
+    novedadesTurno: [],
     selectedId: '',
     selectedTower: 'ALL',
     selectedLevel: '',
@@ -225,7 +226,18 @@
   async function enterShell() {
     $('view-login').classList.add('hidden');
     $('app-shell').classList.remove('hidden');
+    const urlParams = new URLSearchParams(window.location.search || '');
+    const deepEdif = String(urlParams.get('edificio') || '').trim();
+    const deepTab = String(urlParams.get('tab') || '').trim();
     await loadAllData();
+    if (deepEdif && !state.selectedId) {
+      const matchedKey = Object.keys(state.gemelosById).find((k) => norm(k) === norm(deepEdif));
+      if (matchedKey) openBuilding(matchedKey);
+    }
+    if (deepTab && state.selectedId) {
+      const tabBtn = document.querySelector('.tab-btn[data-tab="' + deepTab + '"]');
+      if (tabBtn) tabBtn.click();
+    }
     if (state.leafletMap) {
       setTimeout(() => state.leafletMap.invalidateSize(), 120);
     }
@@ -252,6 +264,7 @@
           }
         });
         state.bitacora = res.bitacora || [];
+        state.novedadesTurno = res.novedadesTurno || [];
         loadControlStateFromResponse(res.gcoControl);
         showBanner('', false);
       } else {
@@ -391,9 +404,20 @@
     };
   }
 
+  function copyTextSafe(txt, okMsg) {
+    const text = String(txt || '');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => alert(okMsg || 'Copiado al portapapeles.'))
+        .catch(() => openModal('📋 Copiar texto', '<p class="muted-text">Copia manualmente (Ctrl+C):</p><textarea rows="12" style="width:100%;">' + esc(text) + '</textarea>'));
+    } else {
+      openModal('📋 Copiar texto', '<p class="muted-text">Copia manualmente (Ctrl+C):</p><textarea rows="12" style="width:100%;">' + esc(text) + '</textarea>');
+    }
+  }
+
   function getCommunityList() {
     const snap = state.adminSnapshot || {};
-    const ccRows = (snap.controlCenter && snap.controlCenter.comunidades) || [];
+    const ccRows = (snap.controlCenter && (snap.controlCenter.porComunidad || snap.controlCenter.comunidades)) || [];
     const ccMap = {};
     ccRows.forEach((c) => { ccMap[norm(c.id)] = c; });
 
@@ -1059,6 +1083,18 @@
     if (!edificioId || !state.gemelosById[edificioId]) return;
     state.selectedId = edificioId;
     state.selectedTower = 'ALL';
+    state.planoSpecFilter = 'ALL';
+    state.asambleaSlide = 0;
+    state.activeVoteId = '';
+    state.concilItems = [];
+    state.concilUnits = [];
+    state.concilBanks = [];
+    state.concilFilter = 'ALL';
+    const bankSelReset = $('select-cf-bank');
+    if (bankSelReset) {
+      bankSelReset.innerHTML = '<option value="">(Cuenta por defecto CF)</option>';
+      delete bankSelReset.dataset.bankKey;
+    }
     const g = state.gemelosById[edificioId];
     $('select-building-quick').value = edificioId;
     $('btn-nav-cartera').classList.remove('active');
@@ -1761,6 +1797,20 @@
     if (!calc.rows.length) return '<p class="muted-text">Sin datos mensuales para graficar.</p>';
     const rows = (range === '12m' && calc.rows.length > 12) ? calc.rows.slice(calc.rows.length - 12) : calc.rows;
 
+    const visNonZero = rows.filter((r) => r.nominal > 0);
+    const visPromNominal = visNonZero.length ? Math.round(visNonZero.reduce((a, r) => a + r.nominal, 0) / visNonZero.length) : 0;
+    const visPromReal = visNonZero.length ? Math.round(visNonZero.reduce((a, r) => a + r.realIpc, 0) / visNonZero.length) : 0;
+    const visWinter = visNonZero.filter((r) => r.isWinter);
+    const visResto = visNonZero.filter((r) => !r.isWinter);
+    const visPromInvierno = visWinter.length ? Math.round(visWinter.reduce((a, r) => a + r.realIpc, 0) / visWinter.length) : 0;
+    const visPromResto = visResto.length ? Math.round(visResto.reduce((a, r) => a + r.realIpc, 0) / visResto.length) : 0;
+    const vFirst = visNonZero[0] || rows[0];
+    const vLast = visNonZero[visNonZero.length - 1] || rows[rows.length - 1];
+    const vFactorRatio = (vFirst && vFirst.factorIpc && vLast && vLast.factorIpc) ? (vFirst.factorIpc / vLast.factorIpc) : 1;
+    const visIpcAcum = Math.round((vFactorRatio - 1) * 1000) / 10;
+    const visVarNom = vFirst && vFirst.nominal > 0 ? Math.round(((vLast.nominal - vFirst.nominal) / vFirst.nominal) * 1000) / 10 : 0;
+    const visVarReal = vFirst && vFirst.realIpc > 0 ? Math.round(((vLast.realIpc - vFirst.realIpc) / vFirst.realIpc) * 1000) / 10 : 0;
+
     const w = 720, h = 250, padL = 58, padR = 20, padT = 24, padB = 34;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
@@ -1838,9 +1888,9 @@
     return (
       '<div class="ipc-chart-shell" id="' + esc(chartId) + '" data-ipc-series="' + payloadJson + '">' +
         '<div class="ipc-kpis-mini">' +
-          '<div class="ipc-kpi-mini"><div class="lbl">Promedio Mensual</div><div class="val">' + fmtClp(calc.promReal) + '</div><div class="sub">Nominal: ' + fmtClp(calc.promNominal) + ' · Real IPC (' + esc(calc.refPeriodo) + ')</div></div>' +
-          '<div class="ipc-kpi-mini"><div class="lbl">IPC Acumulado del Tramo</div><div class="val" style="color:var(--amber);">+' + calc.ipcAcumuladoPct + '%</div><div class="sub">Var. nominal: ' + (calc.varNominalPct >= 0 ? '+' : '') + calc.varNominalPct + '% · Var. real: ' + (calc.varRealPct >= 0 ? '+' : '') + calc.varRealPct + '%</div></div>' +
-          '<div class="ipc-kpi-mini"><div class="lbl">Invierno (Jun–Sep) Real</div><div class="val" style="color:#38BDF8;">' + fmtClp(calc.promInvierno || calc.promReal) + '</div><div class="sub">Resto del año: ' + fmtClp(calc.promResto || calc.promReal) + '</div></div>' +
+          '<div class="ipc-kpi-mini"><div class="lbl">Promedio Mensual</div><div class="val">' + fmtClp(visPromReal) + '</div><div class="sub">Nominal: ' + fmtClp(visPromNominal) + ' · Real IPC (' + esc(calc.refPeriodo) + ')</div></div>' +
+          '<div class="ipc-kpi-mini"><div class="lbl">IPC Acumulado del Tramo</div><div class="val" style="color:var(--amber);">' + (visIpcAcum >= 0 ? '+' : '') + visIpcAcum + '%</div><div class="sub">Var. nominal: ' + (visVarNom >= 0 ? '+' : '') + visVarNom + '% · Var. real: ' + (visVarReal >= 0 ? '+' : '') + visVarReal + '%</div></div>' +
+          '<div class="ipc-kpi-mini"><div class="lbl">Invierno (Jun–Sep) Real</div><div class="val" style="color:#38BDF8;">' + fmtClp(visPromInvierno || visPromReal) + '</div><div class="sub">Resto del año: ' + fmtClp(visPromResto || visPromReal) + '</div></div>' +
         '</div>' +
         '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' +
           bands + grid + markerGco +
@@ -2084,11 +2134,11 @@
     if (monthInp && !monthInp.value) monthInp.value = mes;
 
     if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
-    if (!Array.isArray(g.emergenciasChecklist.facturasRecurrentes) || g.emergenciasChecklist.facturasRecurrentes.length === 0) {
+    if (!g.emergenciasChecklist.facturasRecurrentesInitialized && (!Array.isArray(g.emergenciasChecklist.facturasRecurrentes) || g.emergenciasChecklist.facturasRecurrentes.length === 0)) {
       const eqMaintainers = [];
       getEquiposForBuilding(g.edificioId).forEach((eq) => {
         const emp = String(eq.empresa || '').trim();
-        if (emp && norm(emp) !== 'por asignar' && eqMaintainers.indexOf(emp) === -1) eqMaintainers.push(emp);
+        if (emp && norm(emp) !== 'por asignar' && norm(emp) !== 'gco' && eqMaintainers.indexOf(emp) === -1) eqMaintainers.push(emp);
       });
       const baseList = [
         { id: 'fr_luz', nombre: 'Electricidad Espacios Comunes (CGE)' },
@@ -2107,25 +2157,29 @@
         nombre: b.nombre,
         porMes: {},
       }));
+      g.emergenciasChecklist.facturasRecurrentesInitialized = true;
     }
 
-    const list = g.emergenciasChecklist.facturasRecurrentes;
+    const list = g.emergenciasChecklist.facturasRecurrentes || [];
     const ctrl = findControlDataForGemelo(g);
     const audAlerts = (ctrl && ctrl.stats && ctrl.stats.auditoriaFacturas && ctrl.stats.auditoriaFacturas.alertas) || [];
     const egrTop = (ctrl && ctrl.stats && ctrl.stats.flujoEgresos && ctrl.stats.flujoEgresos.top) || [];
+    const preStopWords = { mantencion: 1, servicio: 1, cuota: 1, comunes: 1, espacios: 1, insumos: 1, honorarios: 1, administracion: 1, licencia: 1 };
+    const preKeepShort = { cge: 1, gco: 1, tke: 1, jgr: 1, sec: 1 };
 
     const matchControlFactura = (nombre) => {
       const nk = controlNormKey(nombre);
-      const tokens = nk.split(' ').filter((w) => w.length >= 4);
+      const tokens = nk.split(' ').filter((w) => !preStopWords[w] && (w.length >= 4 || preKeepShort[w]));
+      if (tokens.length === 0) return null;
       for (const a of audAlerts) {
         const ak = controlNormKey(a.proveedor);
-        if (ak && (ak.indexOf(nk) !== -1 || tokens.some((t) => ak.indexOf(t) !== -1))) {
+        if (ak && tokens.some((t) => ak.indexOf(t) !== -1)) {
           return { montoActual: a.montoActual, montoAnterior: a.montoAnterior, fuente: 'Pre-Auditoría Control' };
         }
       }
       for (const e of egrTop) {
         const ek = controlNormKey(e.concepto);
-        if (ek && (ek.indexOf(nk) !== -1 || tokens.some((t) => ek.indexOf(t) !== -1))) {
+        if (ek && tokens.some((t) => ek.indexOf(t) !== -1)) {
           return { montoActual: e.montoActual, montoAnterior: 0, fuente: 'Flujo Egresos Control' };
         }
       }
@@ -2159,7 +2213,7 @@
       return (
         '<tr>' +
           '<td><strong>' + esc(item.nombre) + '</strong>' + (ctrlMatch ? '<br><span class="badge-source">' + esc(ctrlMatch.fuente) + '</span>' : '') + '</td>' +
-          '<td><button type="button" class="chk-pill ' + (st === 'Recibida' ? 'chk-ok' : '') + '" data-pre-toggle="' + idx + '">' + (st === 'Recibida' ? '✓ Recibida' : '○ Pendiente') + '</button></td>' +
+          '<td><button type="button" class="chk-pill ' + (st === 'Recibida' ? 'chk-ok' : '') + '" data-pre-toggle="' + idx + '" data-pre-cur="' + esc(st) + '">' + (st === 'Recibida' ? '✓ Recibida' : '○ Pendiente') + '</button></td>' +
           '<td><input type="number" class="concil-select-unit pre-monto-act" data-pre-idx="' + idx + '" value="' + (mAct || '') + '" placeholder="$ Actual" style="width:115px;"></td>' +
           '<td><input type="number" class="concil-select-unit pre-monto-ant" data-pre-idx="' + idx + '" value="' + (mAnt || '') + '" placeholder="$ Mes ant." style="width:115px;"></td>' +
           '<td>' + varHtml + '</td>' +
@@ -2186,8 +2240,9 @@
         const it = list[Number(btn.getAttribute('data-pre-toggle'))];
         if (!it.porMes) it.porMes = {};
         if (!it.porMes[mes]) it.porMes[mes] = {};
-        const cur = it.porMes[mes].estado || 'Pendiente';
+        const cur = btn.getAttribute('data-pre-cur') || it.porMes[mes].estado || 'Pendiente';
         it.porMes[mes].estado = cur === 'Recibida' ? 'Pendiente' : 'Recibida';
+        g.emergenciasChecklist.facturasRecurrentesInitialized = true;
         persistLocalGemelo(g);
         renderPreEmisionPanel(g);
       });
@@ -2215,6 +2270,7 @@
     });
     wrap.querySelectorAll('[data-pre-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        g.emergenciasChecklist.facturasRecurrentesInitialized = true;
         list.splice(Number(btn.getAttribute('data-pre-del')), 1);
         persistLocalGemelo(g);
         renderPreEmisionPanel(g);
@@ -2224,10 +2280,161 @@
     if (saveBtn) saveBtn.addEventListener('click', syncCurrentToCloud);
   }
 
+  function buildConvenioNoticeText(g, unidad, deudaClp, cuotas, isFormalArt5) {
+    const f = g.fichaLegal || {};
+    const ctrl = findControlDataForGemelo(g);
+    const meta = (ctrl && ctrl.communityMeta) || {};
+    const bancoTxt = meta.banco ? (meta.banco + ' · Cuenta ' + (meta.cuenta || '--') + ' · RUT ' + (f.rutComunidad || meta.rut || '--')) : ('RUT Comunidad: ' + (f.rutComunidad || '--'));
+    if (isFormalArt5) {
+      return {
+        subject: '[' + g.nombre + '] Aviso Formal Saldo Pendiente / Propuesta de Convenio — Unidad ' + unidad,
+        body:
+          'Estimado(a) copropietario(a) / residente de la Unidad ' + unidad + ' (' + g.nombre + '):\n\n' +
+          'De acuerdo con los registros vigentes de administración, la unidad presenta ' + cuotas + ' o más cuotas impagas de gasto común por un saldo vencido aproximado de ' + fmtClp(deudaClp) + '.\n\n' +
+          'Conforme al Art. 5° de la Ley N° 21.442 de Copropiedad Inmobiliaria y el Reglamento del Edificio, le invitamos a regularizar o suscribir un Convenio de Pago en cuotas antes de activar medidas formales de cobranza o corte de suministro eléctrico según corresponda.\n\n' +
+          'Propuesta rápida:\n' +
+          '• Abono inicial + saldo en 2 a 4 cuotas mensuales iguales junto con el gasto común vigente.\n' +
+          '• Responder este correo o escribir a gco.condominios@gmail.com confirmando su propuesta.\n\n' +
+          'Datos de transferencia: ' + bancoTxt + '\n\n' +
+          'Atentamente,\nAdministración GCO Gestión de Condominios',
+      };
+    }
+    return {
+      subject: '[' + g.nombre + '] Recordatorio Amistoso de Saldo — Unidad ' + unidad,
+      body:
+        'Estimado(a) residente / copropietario de la Unidad ' + unidad + ' (' + g.nombre + '):\n\n' +
+        'Junto con saludar, informamos que registra ' + cuotas + ' cuota(s) pendiente(s) de gasto común por ' + fmtClp(deudaClp) + '.\n' +
+        'Si ya realizó la transferencia, por favor envíenos el comprobante a gco.condominios@gmail.com indicando su número de unidad.\n\n' +
+        'Datos de transferencia: ' + bancoTxt + '\n\n' +
+        'Saludos cordiales,\nAdministración GCO Gestión de Condominios',
+    };
+  }
+
+  function renderConveniosPanel(g) {
+    const wrap = $('finanzas-convenios-wrap');
+    if (!g || !wrap) return;
+    if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+    if (!Array.isArray(g.emergenciasChecklist.convenios)) g.emergenciasChecklist.convenios = [];
+
+    const fin = g.finanzasGC;
+    const finMeses = (fin && Array.isArray(fin.meses)) ? fin.meses : [];
+    const lastPer = state.finPeriod || (finMeses.length ? finMeses[finMeses.length - 1].periodo : '');
+    const unidades = (fin && Array.isArray(fin.unidades)) ? fin.unidades : [];
+
+    const mora12 = [];
+    const mora3Plus = [];
+    unidades.forEach((u) => {
+      const h = (u.historial && lastPer && u.historial[lastPer]) ? u.historial[lastPer] : null;
+      const sp = h ? Number(h.sp || 0) : Math.max(0, Number(u.balanceActual || 0));
+      const mm = h ? Number(h.mm || 0) : (sp > 500 ? 1 : 0);
+      if (sp <= 500 && mm <= 0) return;
+      const rec = { unidad: u.unidad, deuda: sp, meses: Math.max(1, mm) };
+      if (rec.meses >= 3) mora3Plus.push(rec);
+      else mora12.push(rec);
+    });
+    mora12.sort((a, b) => b.deuda - a.deuda);
+    mora3Plus.sort((a, b) => b.deuda - a.deuda);
+
+    const openNoticeComposer = (uObj, isFormal) => {
+      const tpl = buildConvenioNoticeText(g, uObj.unidad, uObj.deuda, uObj.meses, isFormal);
+      openModal(
+        (isFormal ? '⚖️ Aviso Formal / Convenio Art. 5°' : '🤝 Cobranza Amistosa') + ' — Unidad ' + uObj.unidad,
+        '<div class="stack-form">' +
+          '<label class="field"><span>Asunto</span><input type="text" id="conv-msg-subj" value="' + esc(tpl.subject) + '"></label>' +
+          '<label class="field"><span>Texto editable (Correo / WhatsApp)</span><textarea id="conv-msg-body" rows="11">' + esc(tpl.body) + '</textarea></label>' +
+          '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+            '<button type="button" id="btn-conv-copy" class="btn-emerald">📋 Copiar Mensaje</button>' +
+            '<a id="btn-conv-gmail" href="#" target="_blank" rel="noopener noreferrer" class="btn-accent">✉️ Abrir Borrador Gmail ↗</a>' +
+          '</div>' +
+        '</div>'
+      );
+      const updMail = () => {
+        $('btn-conv-gmail').href = 'https://mail.google.com/mail/?view=cm&fs=1&su=' + encodeURIComponent($('conv-msg-subj').value) + '&body=' + encodeURIComponent($('conv-msg-body').value);
+      };
+      updMail();
+      $('conv-msg-subj').addEventListener('input', updMail);
+      $('conv-msg-body').addEventListener('input', updMail);
+      $('btn-conv-copy').addEventListener('click', () => copyTextSafe($('conv-msg-body').value, 'Aviso copiado al portapapeles.'));
+    };
+
+    const convenios = g.emergenciasChecklist.convenios;
+    wrap.innerHTML =
+      '<div class="two-col-grid">' +
+        '<div class="convenio-card">' +
+          '<div class="row-actions" style="justify-content:space-between;">' +
+            '<strong>🟡 Morosidad 1–2 meses (' + mora12.length + ')</strong>' +
+            '<span class="muted-text" style="font-size:0.76rem;">Total: ' + fmtClp(mora12.reduce((a, b) => a + b.deuda, 0)) + '</span>' +
+          '</div>' +
+          (mora12.length === 0
+            ? '<p class="muted-text" style="font-size:0.82rem;">Sin unidades en mora temprana.</p>'
+            : '<div class="ops-list" style="max-height:190px;">' + mora12.slice(0, 12).map((u, idx) => (
+                '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + u.meses + 'm (' + fmtClp(u.deuda) + ')</span>' +
+                  '<button type="button" class="btn-ghost btn-sm conv-soft-btn" data-m12="' + idx + '">🤝 Aviso</button>' +
+                '</div>'
+              )).join('') + '</div>') +
+        '</div>' +
+        '<div class="convenio-card" style="border-color:rgba(239,68,68,0.35);">' +
+          '<div class="row-actions" style="justify-content:space-between;">' +
+            '<strong style="color:var(--red);">🔴 3+ Cuotas Impagas · Art. 5° (' + mora3Plus.length + ')</strong>' +
+            '<span class="muted-text" style="font-size:0.76rem;">Total: ' + fmtClp(mora3Plus.reduce((a, b) => a + b.deuda, 0)) + '</span>' +
+          '</div>' +
+          (mora3Plus.length === 0
+            ? '<p class="muted-text" style="font-size:0.82rem;">✓ Sin unidades con 3 o más meses impagos.</p>'
+            : '<div class="ops-list" style="max-height:190px;">' + mora3Plus.slice(0, 12).map((u, idx) => (
+                '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + u.meses + 'm (' + fmtClp(u.deuda) + ')</span>' +
+                  '<button type="button" class="btn-ghost btn-sm conv-hard-btn" data-m3="' + idx + '">⚖️ Carta/Convenio</button>' +
+                '</div>'
+              )).join('') + '</div>') +
+        '</div>' +
+      '</div>' +
+      (convenios.length > 0
+        ? '<h3 style="margin:12px 0 6px;font-size:0.9rem;">Convenios Pactados en Seguimiento (' + convenios.length + ')</h3><div class="ops-list" style="max-height:190px;">' +
+            convenios.map((c, idx) => (
+              '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
+                '<div><span class="badge-pill ' + (c.estado === 'Cumplido' ? '' : (c.estado === 'Incumplido' ? 'badge-crit' : 'badge-warn')) + '">' + esc(c.estado || 'Vigente') + '</span> <strong>Unidad ' + esc(c.unidad) + '</strong> · ' + fmtClp(c.montoTotal || 0) + ' (' + esc(c.cuotasPagadas || 0) + '/' + esc(c.cuotasTotales || 1) + ' cuotas · próx. ' + esc(c.proximoVencimiento || '--') + ')</div>' +
+                '<div class="row-actions">' +
+                  '<button type="button" class="btn-ghost btn-sm conv-step-btn" data-ci="' + idx + '">+1 Cuota</button>' +
+                  '<button type="button" class="btn-ghost btn-sm conv-del-btn" data-ci="' + idx + '">🗑️</button>' +
+                '</div>' +
+              '</div>'
+            )).join('') +
+          '</div><div style="margin-top:8px;"><button type="button" id="btn-conv-save-cloud" class="btn-emerald btn-sm">💾 Guardar Convenios en Nube</button></div>'
+        : '');
+
+    wrap.querySelectorAll('.conv-soft-btn').forEach((b) => {
+      b.addEventListener('click', () => openNoticeComposer(mora12[Number(b.getAttribute('data-m12'))], false));
+    });
+    wrap.querySelectorAll('.conv-hard-btn').forEach((b) => {
+      b.addEventListener('click', () => openNoticeComposer(mora3Plus[Number(b.getAttribute('data-m3'))], true));
+    });
+    wrap.querySelectorAll('.conv-step-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        const c = convenios[Number(b.getAttribute('data-ci'))];
+        if (!c) return;
+        c.cuotasPagadas = Math.min(Number(c.cuotasTotales || 1), Number(c.cuotasPagadas || 0) + 1);
+        if (c.cuotasPagadas >= Number(c.cuotasTotales || 1)) c.estado = 'Cumplido';
+        persistLocalGemelo(g);
+        renderConveniosPanel(g);
+      });
+    });
+    wrap.querySelectorAll('.conv-del-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        convenios.splice(Number(b.getAttribute('data-ci')), 1);
+        persistLocalGemelo(g);
+        renderConveniosPanel(g);
+      });
+    });
+    const convSaveBtn = $('btn-conv-save-cloud');
+    if (convSaveBtn) convSaveBtn.addEventListener('click', syncCurrentToCloud);
+  }
+
   function renderTabFinanzas() {
     const g = getCurrentGemelo();
     renderControlLiveFinanzas(g);
     renderPreEmisionPanel(g);
+    renderConveniosPanel(g);
     const ctrlFin = findControlDataForGemelo(g);
     const fin = g.finanzasGC;
     const ctrlWrap = $('finanzas-chart-controls');
@@ -2510,9 +2717,11 @@
     toolbar.classList.remove('hidden');
     const bankSel = $('select-cf-bank');
     const banks = state.concilBanks || [];
-    if (banks.length > 0 && bankSel.options.length !== banks.length + 1) {
+    const bankKey = banks.map((b) => String(b.id)).join(',');
+    if (banks.length > 0 && bankSel.dataset.bankKey !== bankKey) {
       bankSel.innerHTML = '<option value="">(Cuenta por defecto CF)</option>' +
         banks.map((b) => '<option value="' + esc(b.id) + '">' + esc(b.name || ('Cuenta ' + b.id)) + (b.default ? ' ★' : '') + '</option>').join('');
+      bankSel.dataset.bankKey = bankKey;
       const defB = banks.find((b) => b.default) || banks.find((b) => b.active);
       if (defB) bankSel.value = String(defB.id);
     }
@@ -3162,9 +3371,19 @@
         $('btn-toggle-briefing').addEventListener('click', async () => {
           const b = $('btn-toggle-briefing');
           b.disabled = true;
-          const r = await apiPost({ action: 'setupDailyBriefingTrigger', token: state.token, enable: !st.enabled });
-          alert((r && r.message) || 'Actualizado.');
-          renderStatus();
+          try {
+            const r = await apiPost({ action: 'setupDailyBriefingTrigger', token: state.token, enable: !st.enabled });
+            if (!r || !r.ok) {
+              alert('Error: ' + ((r && r.error) || 'No se pudo actualizar el trigger.'));
+            } else {
+              alert(r.message || 'Actualizado.');
+              renderStatus();
+            }
+          } catch (err) {
+            alert('Error: ' + err.message);
+          } finally {
+            if (b) b.disabled = false;
+          }
         });
         $('btn-send-briefing-now').addEventListener('click', async () => {
           const b = $('btn-send-briefing-now');
@@ -3208,12 +3427,25 @@
     const lastFin = (fin && fin.meses && fin.meses.length) ? fin.meses[fin.meses.length - 1] : null;
     const recFinal = recPct > 0 ? recPct : (lastFin ? lastFin.tasaRecaudacionPct : null);
 
+    const novs7d = (state.novedadesTurno || []).filter((n) => {
+      if (!sameEd(n)) return false;
+      const t = Date.parse(String(n.fecha || '').replace(' ', 'T'));
+      return !isNaN(t) && t >= hace7d;
+    });
+    const novCatCount = {};
+    novs7d.forEach((n) => {
+      const k = String(n.categoria || 'General');
+      novCatCount[k] = (novCatCount[k] || 0) + 1;
+    });
+    const novRepeated = Object.keys(novCatCount).filter((k) => novCatCount[k] >= 2).map((k) => k + ' (' + novCatCount[k] + 'x)');
+
     return (
       '*Reporte Semanal GCO — ' + g.nombre + '*\n' +
       '📅 Fecha: ' + new Date().toLocaleDateString('es-CL') + '\n\n' +
       '• *Rondas en terreno:* ' + rondas7d + ' en últimos 7 días (' + rondas.length + ' acumuladas)\n' +
       '• *Equipos y mantenciones:* ' + verdes + '/' + equipos.length + ' al día' + (rojos.length ? (' (⚠️ ' + rojos.map((r) => r.nombre).join(', ') + ')') : ' ✓') + '\n' +
       '• *Tickets residentes:* ' + tkRes + ' resueltos · ' + tkOpen + ' en gestión\n' +
+      (novs7d.length ? ('• *Novedades de conserjería (7d):* ' + novs7d.length + (novRepeated.length ? (' [Recurrentes: ' + novRepeated.join(', ') + ']') : '') + '\n') : '') +
       (recFinal !== null ? ('• *Recaudación GC:* ' + recFinal + '% (datos anonimizados)\n') : '') +
       (docsAlert.length ? ('• *Vencimientos próximos (≤45d):* ' + docsAlert.slice(0, 3).map((d) => d.titulo + ' [' + (d.fechaVencimiento || '--') + ']').join('; ') + '\n') : '') +
       (acuerdosPend.length ? ('• *Acuerdos en seguimiento:* ' + acuerdosPend.length + ' (' + acuerdosPend[0].materia + ')\n') : '') +
@@ -3223,14 +3455,7 @@
 
   function copyWeeklyCommitteeWhatsapp(g) {
     if (!g) return;
-    const txt = buildWeeklyCommitteeSummaryText(g);
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(txt)
-        .then(() => alert('Resumen Semanal para Comité copiado al portapapeles. ¡Listo para pegar en WhatsApp!'))
-        .catch(() => openModal('📲 Resumen Semanal WhatsApp — ' + g.nombre, '<textarea rows="12" style="width:100%;">' + esc(txt) + '</textarea>'));
-    } else {
-      openModal('📲 Resumen Semanal WhatsApp — ' + g.nombre, '<textarea rows="12" style="width:100%;">' + esc(txt) + '</textarea>');
-    }
+    copyTextSafe(buildWeeklyCommitteeSummaryText(g), 'Resumen Semanal para Comité copiado al portapapeles. ¡Listo para pegar en WhatsApp!');
   }
 
   function openComunicadosModal(g) {
@@ -3327,7 +3552,7 @@
       });
     });
     $('btn-com-copy').addEventListener('click', () => {
-      navigator.clipboard.writeText($('com-body').value).then(() => alert('Comunicado copiado al portapapeles.'));
+      copyTextSafe($('com-body').value, 'Comunicado copiado al portapapeles.');
     });
   }
 
@@ -3377,8 +3602,18 @@
               });
               if (!prev || !prev.ok) throw new Error((prev && prev.error) || 'No se pudo leer el PDF.');
               const meta = prev.meta || {};
-              const comOpts = getCommunityList().map((c) => (
-                '<option value="' + esc(c.id) + '"' + (g && c.id === g.edificioId ? ' selected' : '') + '>' + esc(c.gemelo.nombre || c.id) + '</option>'
+              const comList = getCommunityList();
+              const sugNorm = controlNormKey(meta.edificioSugerido || '');
+              let matchedEdId = g ? g.edificioId : ((comList[0] && comList[0].id) || '');
+              if (sugNorm) {
+                const sugFound = comList.find((c) => {
+                  const cn = controlNormKey((c.gemelo && c.gemelo.nombre) || c.id);
+                  return cn && (cn.indexOf(sugNorm) !== -1 || sugNorm.indexOf(cn) !== -1 || norm(c.id) === norm(meta.edificioSugerido));
+                });
+                if (sugFound) matchedEdId = sugFound.id;
+              }
+              const comOpts = comList.map((c) => (
+                '<option value="' + esc(c.id) + '"' + (c.id === matchedEdId ? ' selected' : '') + '>' + esc(c.gemelo.nombre || c.id) + '</option>'
               )).join('');
               const buildEqOpts = (edId) => '<option value="">-- Seleccionar equipo --</option>' +
                 getEquiposForBuilding(edId).map((eq) => '<option value="' + esc(eq.equipoId) + '">' + esc(eq.nombre) + ' (' + esc(eq.empresa || '--') + ')</option>').join('');
@@ -3389,7 +3624,7 @@
                   '<div class="two-col-grid">' +
                     '<label class="field"><span>Comunidad Destino</span><select id="arch-edif" name="edificioId" required>' + comOpts + '</select></label>' +
                     '<label class="field"><span>Registrar en GCO App como</span><select id="arch-destino" name="destino"><option value="documento">Documento Normativo / Certificado</option><option value="mantencion">Informe de Mantención (Equipo)</option></select></label>' +
-                    '<label class="field hidden" id="arch-eq-wrap"><span>Equipo Asociado</span><select id="arch-eq" name="equipoId">' + buildEqOpts(g ? g.edificioId : '') + '</select></label>' +
+                    '<label class="field hidden" id="arch-eq-wrap"><span>Equipo Asociado</span><select id="arch-eq" name="equipoId">' + buildEqOpts(matchedEdId) + '</select></label>' +
                     '<label class="field"><span>Categoría</span><input name="categoria" value="' + esc(meta.categoria || 'Certificación') + '" required></label>' +
                     '<label class="field"><span>Fecha Servicio / Emisión</span><input type="date" name="fechaServicio" value="' + esc(meta.fechaServicio || '') + '"></label>' +
                     '<label class="field"><span>Fecha Vencimiento (si aplica)</span><input type="date" name="fechaVencimiento" value="' + esc(meta.fechaVencimiento || '') + '"></label>' +
@@ -3407,7 +3642,9 @@
                 $('arch-eq').innerHTML = buildEqOpts($('arch-edif').value);
               });
               $('arch-destino').addEventListener('change', () => {
-                $('arch-eq-wrap').classList.toggle('hidden', $('arch-destino').value !== 'mantencion');
+                const isMant = $('arch-destino').value === 'mantencion';
+                $('arch-eq-wrap').classList.toggle('hidden', !isMant);
+                $('arch-eq').required = isMant;
               });
               $('btn-arch-back').addEventListener('click', renderPdfList);
 
@@ -3595,6 +3832,8 @@
     const equipos = getEquiposForBuilding(g.edificioId);
     const tickets = (snap.tickets || []).filter((t) => norm(t.edificioId) === norm(g.edificioId) && norm(t.estado) !== 'resuelto');
     const ordenes = (snap.ordenes || []).filter((o) => norm(o.edificioId) === norm(g.edificioId) && norm(o.estado) !== 'completada');
+    const triBtn = $('btn-open-orders-triage');
+    if (triBtn) triBtn.textContent = '🧰 Triaje Órdenes (' + ordenes.length + ')';
     const docs = (snap.documentos || []).filter((d) => norm(d.edificioId) === norm(g.edificioId));
     const cortes = (snap.cortes || []).filter((c) => norm(c.edificioId) === norm(g.edificioId));
     const cotizaciones = (snap.cotizaciones || []).filter((c) => norm(c.edificioId) === norm(g.edificioId));
@@ -4312,12 +4551,13 @@
         baseTitle: 'Póliza de Seguros y Garantías Constructivas',
         html: (function () {
           const sins = (g.segurosGarantias && Array.isArray(g.segurosGarantias.siniestros)) ? g.segurosGarantias.siniestros.filter((s) => norm(s.estado).indexOf('cerrad') === -1) : [];
+          const fechaRecLguc = f.fechaRecepcion || (g.segurosGarantias && g.segurosGarantias.lgucArt18 && g.segurosGarantias.lgucArt18.fechaRecepcion) || '';
           return (
             '<div class="kv-list">' +
               '<div class="kv-item"><span>Aseguradora / Póliza</span>' + esc((pol.aseguradora || '--') + ' N° ' + (pol.numeroPoliza || '--')) + '</div>' +
               '<div class="kv-item"><span>Cobertura / Vigencia</span>' + esc((pol.montoAseguradoUF || '--') + ' UF hasta ' + (pol.vigenciaFin || '--')) + '</div>' +
-              '<div class="kv-item"><span>Garantía 5 años LGUC</span>' + esc(calcLgucStage(f.fechaRecepcion, 5).label) + '</div>' +
-              '<div class="kv-item"><span>Garantía 10 años Estructura</span>' + esc(calcLgucStage(f.fechaRecepcion, 10).label) + '</div>' +
+              '<div class="kv-item"><span>Garantía 5 años LGUC</span>' + esc(calcLgucStage(fechaRecLguc, 5).label) + '</div>' +
+              '<div class="kv-item"><span>Garantía 10 años Estructura</span>' + esc(calcLgucStage(fechaRecLguc, 10).label) + '</div>' +
             '</div>' +
             (sins.length
               ? '<h3 style="margin:14px 0 6px;">Reclamos de Garantía / Siniestros Activos</h3><div class="ops-list">' +
@@ -4473,7 +4713,7 @@
           'En contra: ' + st.contraPresentesPct.toFixed(2) + '% presentes (' + st.contraTotalPct.toFixed(2) + '% edificio, ' + st.cContra + ' unid.)\n' +
           'Abstención: ' + st.abstPresentesPct.toFixed(2) + '% presentes (' + st.cAbst + ' unid.)\n' +
           'Resultado: ' + (st.aprobado ? 'APROBADA' : 'NO ALCANZA QUÓRUM');
-        navigator.clipboard.writeText(txt).then(() => alert('Resultado de votación copiado para el Acta.'));
+        copyTextSafe(txt, 'Resultado de votación copiado para el Acta.');
       });
     }
     const btnGoQuorum = $('btn-go-quorum-slide');
@@ -4862,7 +5102,7 @@
         '• Planos indexados: ' + ((g.planos && g.planos.archivos) ? g.planos.archivos.length : 0) + '\n' +
         '• Póliza vigente hasta: ' + ((g.segurosGarantias && g.segurosGarantias.poliza && g.segurosGarantias.poliza.vigenciaFin) || '--') + '\n' +
         '• Portal técnico QR: https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(g.edificioId);
-      navigator.clipboard.writeText(txt).then(() => alert('Resumen copiado al portapapeles para WhatsApp.'));
+      copyTextSafe(txt, 'Resumen copiado al portapapeles para WhatsApp.');
     });
 
     // GCO IA
@@ -4887,7 +5127,7 @@
           edificioId: g.edificioId,
           question: $('ia-question').value.trim(),
         });
-        box.textContent = (res && res.ok) ? (res.answer || res.text || JSON.stringify(res)) : ((res && res.error) || 'Sin respuesta.');
+        box.textContent = (res && res.ok) ? (res.analysis || res.answer || res.text || JSON.stringify(res)) : ((res && res.error) || 'Sin respuesta.');
       } catch (err) {
         box.textContent = 'Error al consultar GCO IA: ' + err.message;
       } finally {
@@ -4915,7 +5155,19 @@
         }
         btnSaveChk.disabled = true;
         btnSaveChk.textContent = 'Guardando...';
+        let savedOk = 0;
+        const errors = [];
         try {
+          if (!state.backendSupportsIntranet) {
+            dirty.forEach((id) => {
+              delete state.gemelosById[id]._dirtyCheckpoints;
+              persistLocalGemelo(state.gemelosById[id]);
+              savedOk++;
+            });
+            alert('Checkpoints guardados localmente (' + savedOk + ' comunidad(es); actualiza el backend para respaldar en Sheets).');
+            renderCarteraCheckpoints();
+            return;
+          }
           for (const id of dirty) {
             const gObj = JSON.parse(JSON.stringify(state.gemelosById[id]));
             delete gObj._localOnly;
@@ -4923,10 +5175,18 @@
             const res = await apiPost({ action: 'saveGemeloBuilding', token: state.token, gemelo: gObj });
             if (res && res.ok) {
               state.gemelosById[id] = res.gemelo || gObj;
+              delete state.gemelosById[id]._dirtyCheckpoints;
               persistLocalGemelo(state.gemelosById[id]);
+              savedOk++;
+            } else {
+              errors.push(id + ': ' + ((res && res.error) || 'Error desconocido'));
             }
           }
-          alert('Checkpoints guardados en Google Sheets (' + dirty.length + ' comunidad(es)).');
+          if (errors.length > 0) {
+            alert('Se guardaron ' + savedOk + ' comunidad(es), pero fallaron ' + errors.length + ':\n' + errors.join('\n'));
+          } else {
+            alert('Checkpoints guardados en Google Sheets (' + savedOk + ' comunidad(es)).');
+          }
           renderCarteraCheckpoints();
         } catch (err) {
           alert('Error guardando checkpoints: ' + err.message);
@@ -5062,6 +5322,11 @@
               renderTabAsamblea();
             } catch (sErr) {
               alert('Error: ' + sErr.message);
+            } finally {
+              if (sb && document.body.contains(sb)) {
+                sb.disabled = false;
+                sb.textContent = '✅ Guardar Seleccionados en Acuerdos (GCO App)';
+              }
             }
           });
         } catch (err) {
@@ -5169,6 +5434,7 @@
         if (!nombre || !nombre.trim()) return;
         if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
         if (!Array.isArray(g.emergenciasChecklist.facturasRecurrentes)) g.emergenciasChecklist.facturasRecurrentes = [];
+        g.emergenciasChecklist.facturasRecurrentesInitialized = true;
         g.emergenciasChecklist.facturasRecurrentes.push({
           id: 'fr_' + Date.now(),
           nombre: nombre.trim(),
@@ -5178,6 +5444,60 @@
         renderPreEmisionPanel(g);
       });
     }
+
+    // #1 Triaje Masivo de Órdenes Abiertas
+    const btnTriage = $('btn-open-orders-triage');
+    if (btnTriage) btnTriage.addEventListener('click', () => openOrdersTriageModal(getCurrentGemelo()));
+
+    // #2 Botón + Registrar Convenio Ley 21.442
+    const btnAddConv = $('btn-add-convenio');
+    if (btnAddConv) {
+      btnAddConv.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (!g) return;
+        openModal(
+          '⚖️ Registrar Convenio de Pago — ' + g.nombre,
+          '<form id="add-conv-form" class="stack-form">' +
+            '<div class="two-col-grid">' +
+              '<label class="field"><span>Unidad (N° Depto / Oficina)</span><input name="unidad" placeholder="Ej. 304" required></label>' +
+              '<label class="field"><span>Monto Pactado (CLP)</span><input name="montoTotal" type="number" min="1" required></label>' +
+              '<label class="field"><span>Total Cuotas</span><input name="cuotasTotales" type="number" min="1" max="24" value="3" required></label>' +
+              '<label class="field"><span>Próximo Vencimiento</span><input name="proximoVencimiento" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
+            '</div>' +
+            '<label class="field"><span>Condiciones / Nota</span><input name="nota" placeholder="Ej. Pie $150.000 + 3 cuotas junto con GC"></label>' +
+            '<button type="submit" class="btn-emerald">💾 Guardar Convenio</button>' +
+          '</form>'
+        );
+        $('add-conv-form').onsubmit = (e) => {
+          e.preventDefault();
+          const fm = e.target;
+          if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+          if (!Array.isArray(g.emergenciasChecklist.convenios)) g.emergenciasChecklist.convenios = [];
+          g.emergenciasChecklist.convenios.unshift({
+            id: 'CONV-' + Date.now(),
+            unidad: fm.unidad.value.trim(),
+            montoTotal: Number(fm.montoTotal.value || 0),
+            cuotasTotales: Number(fm.cuotasTotales.value || 1),
+            cuotasPagadas: 0,
+            proximoVencimiento: fm.proximoVencimiento.value,
+            nota: fm.nota.value.trim(),
+            estado: 'Vigente',
+          });
+          persistLocalGemelo(g);
+          closeModal();
+          renderConveniosPanel(g);
+          syncCurrentToCloud();
+        };
+      });
+    }
+
+    // #3 Lámina A4 de Emergencia para Conserjería
+    const btnEmergencySheet = $('btn-print-emergency-sheet');
+    if (btnEmergencySheet) btnEmergencySheet.addEventListener('click', () => printEmergencySheetA4(getCurrentGemelo()));
+
+    // #4 Auditoría de Integridad 1-Clic en Cartera
+    const btnAudit = $('btn-cartera-audit');
+    if (btnAudit) btnAudit.addEventListener('click', openCarteraAuditModal);
 
     // Modo Asamblea
     const cfgAsambBtn = $('btn-asamblea-config');
@@ -5411,6 +5731,260 @@
         btn.disabled = false;
         btn.textContent = '✅ Cargar Seleccionados en CF';
       }
+    });
+  }
+
+  function openOrdersTriageModal(g) {
+    if (!g) return;
+    const snap = state.adminSnapshot || {};
+    const openOrders = (snap.ordenes || []).filter((o) => norm(o.edificioId) === norm(g.edificioId) && norm(o.estado) !== 'completada');
+    if (openOrders.length === 0) {
+      openModal('🧰 Triaje de Órdenes — ' + g.nombre, '<p class="muted-text">✓ No hay órdenes de trabajo abiertas en este edificio.</p>');
+      return;
+    }
+
+    const nowMs = Date.now();
+    const withAge = openOrders.map((o) => {
+      const ms = Date.parse(String(o.fecha || '').replace(' ', 'T'));
+      const days = !isNaN(ms) ? Math.floor((nowMs - ms) / 86400000) : 0;
+      return Object.assign({}, o, { ageDays: days });
+    });
+
+    openModal(
+      '🧰 Triaje Masivo de Órdenes Abiertas — ' + g.nombre + ' (' + withAge.length + ')',
+      '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Cierra o prioriza órdenes antiguas en lote para mantener el Briefing Matinal limpio y accionable.</p>' +
+      '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px;">' +
+        '<div class="row-actions">' +
+          '<button type="button" id="btn-tri-sel-30" class="btn-ghost btn-sm">☑️ Seleccionar &gt;30 días</button>' +
+          '<button type="button" id="btn-tri-sel-all" class="btn-ghost btn-sm">Seleccionar todas</button>' +
+          '<button type="button" id="btn-tri-sel-none" class="btn-ghost btn-sm">Ninguna</button>' +
+        '</div>' +
+        '<input type="text" id="tri-close-note" class="select-quick" placeholder="Nota de cierre / gestión (opcional)..." style="min-width:220px;">' +
+      '</div>' +
+      '<div class="fin-table-wrap" style="max-height:330px;margin-bottom:12px;">' +
+        '<table class="fin-table"><thead><tr><th>Sel.</th><th>Fecha</th><th>Equipo / Título</th><th>Prioridad</th><th>Estado</th></tr></thead><tbody>' +
+          withAge.map((o) => (
+            '<tr class="' + (o.ageDays > 30 ? 'triage-row-aged' : '') + '">' +
+              '<td><input type="checkbox" class="tri-chk" value="' + esc(o.id) + '"' + (o.ageDays > 30 ? ' checked' : '') + '></td>' +
+              '<td>' + esc(String(o.fecha || '').slice(0, 10)) + '<br><span class="muted-text" style="font-size:0.72rem;">' + o.ageDays + 'd</span></td>' +
+              '<td><strong>' + esc(o.titulo || o.equipoId) + '</strong><br><span class="muted-text" style="font-size:0.75rem;">' + esc((o.detalle || '').slice(0, 90)) + '</span></td>' +
+              '<td><span class="badge-pill ' + (norm(o.prioridad) === 'alta' ? 'badge-crit' : 'badge-muted') + '">' + esc(o.prioridad || 'Media') + '</span></td>' +
+              '<td>' + esc(o.estado || 'Pendiente') + '</td>' +
+            '</tr>'
+          )).join('') +
+        '</tbody></table>' +
+      '</div>' +
+      '<div class="row-actions" style="justify-content:flex-end;gap:10px;flex-wrap:wrap;">' +
+        '<button type="button" id="btn-tri-followup" class="btn-ghost">🟠 Marcar "En seguimiento"</button>' +
+        '<button type="button" id="btn-tri-complete" class="btn-emerald">✅ Cerrar Seleccionadas (Completada)</button>' +
+      '</div>'
+    );
+
+    const ageMap = {};
+    withAge.forEach((o) => { ageMap[o.id] = o.ageDays; });
+    $('btn-tri-sel-30').onclick = () => {
+      $('modal-body').querySelectorAll('.tri-chk').forEach((c) => { c.checked = (ageMap[c.value] || 0) > 30; });
+    };
+    $('btn-tri-sel-all').onclick = () => {
+      $('modal-body').querySelectorAll('.tri-chk').forEach((c) => { c.checked = true; });
+    };
+    $('btn-tri-sel-none').onclick = () => {
+      $('modal-body').querySelectorAll('.tri-chk').forEach((c) => { c.checked = false; });
+    };
+
+    const runBulk = async (targetEstado, btnEl) => {
+      const ids = [];
+      $('modal-body').querySelectorAll('.tri-chk:checked').forEach((c) => ids.push(c.value));
+      if (ids.length === 0) { alert('Selecciona al menos una orden.'); return; }
+      const origTxt = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = 'Actualizando ' + ids.length + '...';
+      try {
+        const res = await apiPost({
+          action: 'bulkUpdateOrders',
+          token: state.token,
+          orderIds: ids,
+          estado: targetEstado,
+          notaCierre: ($('tri-close-note') && $('tri-close-note').value.trim()) || '',
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudieron actualizar las órdenes.');
+        closeModal();
+        alert(res.message);
+        await loadAllData();
+      } catch (err) {
+        alert('Error: ' + err.message);
+      } finally {
+        if (btnEl && document.body.contains(btnEl)) {
+          btnEl.disabled = false;
+          btnEl.textContent = origTxt;
+        }
+      }
+    };
+    $('btn-tri-complete').onclick = () => runBulk('Completada', $('btn-tri-complete'));
+    $('btn-tri-followup').onclick = () => runBulk('En seguimiento', $('btn-tri-followup'));
+  }
+
+  function printEmergencySheetA4(g) {
+    if (!g) return;
+    const f = g.fichaLegal || {};
+    const pc = (g.emergenciasChecklist && g.emergenciasChecklist.puntosCriticos) || {};
+    const snap = state.adminSnapshot || {};
+    const comm = (snap.comunidades || []).find((c) => norm(c.edificioId) === norm(g.edificioId)) || {};
+    const appUrl = 'https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(g.edificioId);
+
+    let qrImgSrc = '';
+    if (typeof window.QRCode === 'function') {
+      try {
+        const tmp = document.createElement('div');
+        new window.QRCode(tmp, { text: appUrl, width: 150, height: 150, colorDark: '#0F2942', colorLight: '#FFFFFF' });
+        const cvs = tmp.querySelector('canvas');
+        const img = tmp.querySelector('img');
+        qrImgSrc = cvs ? cvs.toDataURL('image/png') : (img ? img.src : '');
+      } catch (e) {}
+    }
+
+    const ptRows = [
+      ['Tablero General Eléctrico', pc.tableroGeneralElectrico || 'Por completar'],
+      ['Medidores Eléctricos', pc.medidoresElectricos || 'Por completar'],
+      ['Sala de Bombas y Estanques', pc.salaBombasEstanques || 'Por completar'],
+      ['Corte General de Gas', pc.corteGas || 'Por completar'],
+      ['Red Seca / Húmeda / Inerte', pc.redInerteBomberos || 'Por completar'],
+      ['Llave Ducha / Basura', pc.llaveDuchaBasura || 'Por completar'],
+      ['Ascensores / Rescate', pc.ascensor || 'Por completar'],
+      ['Grupo Electrógeno', pc.grupoElectrogeno || 'Por completar'],
+      ['Punto de Reunión y Evacuación', pc.puntoReunion || 'Por completar'],
+    ];
+
+    const win = window.open('', '_blank', 'width=900,height=1050');
+    if (!win) {
+      alert('Permite las ventanas emergentes para generar la Lámina de Emergencia A4.');
+      return;
+    }
+    const html =
+      '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Lámina Emergencia — ' + esc(g.nombre) + '</title>' +
+      '<style>' +
+        '@page { size: A4 portrait; margin: 12mm; }' +
+        'body { font-family: Arial, Helvetica, sans-serif; color: #0F172A; margin: 0; font-size: 11px; line-height: 1.38; }' +
+        '.hdr { background: #11271D; color: #fff; padding: 14px 16px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }' +
+        '.hdr h1 { margin: 2px 0; font-size: 18px; color: #7CE089; }' +
+        '.tag { font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #FDE68A; }' +
+        '.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }' +
+        '.card { border: 1px solid #CBD5E1; border-radius: 6px; padding: 8px 10px; background: #F8FAFC; }' +
+        '.card b { display: block; font-size: 10px; color: #163A2B; text-transform: uppercase; margin-bottom: 2px; }' +
+        '.nums { margin-top: 10px; border: 2px solid #DC2626; border-radius: 8px; padding: 10px 12px; background: #FEF2F2; }' +
+        '.nums h2 { margin: 0 0 6px; font-size: 12px; color: #991B1B; }' +
+        '.qrbox { text-align: center; background: #fff; padding: 6px; border-radius: 6px; color: #0F172A; font-size: 9px; }' +
+        '@media print { .no-print { display: none; } }' +
+      '</style></head><body>' +
+      '<div class="no-print" style="background:#EEF2FF;padding:8px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">' +
+        '<span>Vista lista para imprimir o guardar PDF (A4 Conserjería)</span>' +
+        '<button onclick="window.print()" style="padding:6px 14px;background:#163A2B;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700;">🖨️ Imprimir / Guardar PDF</button>' +
+      '</div>' +
+      '<div class="hdr">' +
+        '<div>' +
+          '<div class="tag">LÁMINA DE EMERGENCIA Y CORTES CRÍTICOS · LEY 21.442</div>' +
+          '<h1>' + esc(g.nombre) + ' (' + esc(g.edificioId) + ')</h1>' +
+          '<div>' + esc(f.direccion || g.comuna || '') + ' · RUT ' + esc(f.rutComunidad || '--') + '</div>' +
+        '</div>' +
+        (qrImgSrc ? '<div class="qrbox"><img src="' + qrImgSrc + '" width="86" height="86" alt="QR"><br><b>Reportar / Equipos</b></div>' : '') +
+      '</div>' +
+      '<div class="nums">' +
+        '<h2>TELÉFONOS DE EMERGENCIA Y RESPUESTA INMEDIATA</h2>' +
+        '<div><strong>Ambulancia:</strong> 131 &nbsp;|&nbsp; <strong>Bomberos:</strong> 132 &nbsp;|&nbsp; <strong>Carabineros:</strong> 133 &nbsp;|&nbsp; <strong>PDI:</strong> 134</div>' +
+        '<div style="margin-top:4px;"><strong>Contactos Edificio / Servicios:</strong> ' + esc(comm.contactosEmergencia || 'Essbio 600 33 11000 · CGE 800 800 767 · GasSur 600 200 1919') + '</div>' +
+        (comm.responsablesGco ? '<div style="margin-top:2px;"><strong>Administración GCO:</strong> ' + esc(comm.responsablesGco) + '</div>' : '') +
+      '</div>' +
+      '<div class="grid">' +
+        ptRows.map((r) => '<div class="card"><b>' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span></div>').join('') +
+      '</div>' +
+      '<p style="margin-top:10px;font-size:10px;color:#475569;text-align:center;">GCO Gestión de Condominios · Portal Técnico QR: ' + esc(appUrl) + ' · Emitido ' + new Date().toLocaleDateString('es-CL') + '</p>' +
+      '</body></html>';
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  }
+
+  function openCarteraAuditModal() {
+    const snap = state.adminSnapshot || {};
+    const list = getCommunityList();
+    const findings = [];
+    const nowMs = Date.now();
+    const allEquipos = snap.equipos || [];
+
+    list.forEach((it) => {
+      const g = it.gemelo;
+      const edId = it.id;
+      const eqs = allEquipos.filter((e) => norm(e.edificioId) === norm(edId));
+
+      // 1. Equipo_ID duplicados dentro del mismo edificio
+      const seenEq = {};
+      const dupEq = [];
+      eqs.forEach((e) => {
+        const k = norm(e.equipoId);
+        if (seenEq[k]) dupEq.push(e.equipoId + ' (' + e.nombre + ')');
+        seenEq[k] = true;
+      });
+      if (dupEq.length > 0) {
+        findings.push({ sev: 'crit', edId, edName: g.nombre, tab: 'operacion', txt: 'Equipo_ID duplicado(s) en Sheets: ' + dupEq.join(', ') });
+      }
+
+      // 2. Proveedor externo con periodicidad <= 14 días (probable error semanal)
+      eqs.forEach((e) => {
+        const emp = norm(e.empresa);
+        const per = Number(e.periodicidadDias || 30);
+        if (emp && emp !== 'gco' && emp !== 'por asignar' && per <= 14) {
+          findings.push({ sev: 'warn', edId, edName: g.nombre, tab: 'operacion', txt: e.nombre + ' (' + e.empresa + ') tiene periodicidad de ' + per + ' días.' });
+        }
+      });
+
+      // 3. Documentos vencidos
+      const expiredDocs = (snap.documentos || []).filter((d) => norm(d.edificioId) === norm(edId) && d.diasRestantes !== null && d.diasRestantes < 0);
+      if (expiredDocs.length > 0) {
+        findings.push({ sev: 'crit', edId, edName: g.nombre, tab: 'operacion', txt: expiredDocs.length + ' documento(s) vencido(s): ' + expiredDocs.map((d) => d.titulo).slice(0, 2).join('; ') });
+      }
+
+      // 4. Órdenes abiertas > 30 días
+      const agedOrders = (snap.ordenes || []).filter((o) => {
+        if (norm(o.edificioId) !== norm(edId) || norm(o.estado) === 'completada') return false;
+        const ms = Date.parse(String(o.fecha || '').replace(' ', 'T'));
+        return !isNaN(ms) && (nowMs - ms) > 30 * 86400000;
+      });
+      if (agedOrders.length > 0) {
+        findings.push({ sev: 'warn', edId, edName: g.nombre, tab: 'operacion', txt: agedOrders.length + ' orden(es) de trabajo abiertas hace más de 30 días (usar Triaje).' });
+      }
+
+      // 5. Puntos críticos Ley 21.442
+      const critLey = ((g.emergenciasChecklist && g.emergenciasChecklist.ley21442) || []).filter((x) => norm(x.estado) === 'critico');
+      if (critLey.length > 0) {
+        findings.push({ sev: 'crit', edId, edName: g.nombre, tab: 'operacion', txt: critLey.length + ' punto(s) Ley 21.442 Crítico(s): ' + critLey.map((c) => c.item).join('; ') });
+      }
+    });
+
+    openModal(
+      '🩺 Auditoría de Integridad de Cartera (' + findings.length + ' hallazgo(s))',
+      findings.length === 0
+        ? '<p class="muted-text">✓ Excelente: no se detectaron inconsistencias de IDs, periodicidades erróneas, documentos vencidos ni brechas críticas.</p>'
+        : '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Revisión automática de consistencia entre Google Sheets, equipos, documentos y órdenes:</p>' +
+          '<div class="ops-list" style="max-height:420px;">' +
+            findings.map((f, idx) => (
+              '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">' +
+                '<div><span class="badge-pill ' + (f.sev === 'crit' ? 'badge-crit' : 'badge-warn') + '">' + (f.sev === 'crit' ? 'Crítico' : 'Revisar') + '</span> <strong>' + esc(f.edName) + ':</strong> ' + esc(f.txt) + '</div>' +
+                '<button type="button" class="btn-ghost btn-sm audit-jump" data-aj="' + idx + '">Ir →</button>' +
+              '</div>'
+            )).join('') +
+          '</div>'
+    );
+
+    $('modal-body').querySelectorAll('.audit-jump').forEach((b) => {
+      b.addEventListener('click', () => {
+        const f = findings[Number(b.getAttribute('data-aj'))];
+        closeModal();
+        if (f) {
+          openBuilding(f.edId);
+          const tb = document.querySelector('.tab-btn[data-tab="' + f.tab + '"]');
+          if (tb) tb.click();
+        }
+      });
     });
   }
 
