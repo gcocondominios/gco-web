@@ -976,9 +976,151 @@
     )).join('');
 
     renderEcosystemBar();
+    renderCarteraPriorityQueue();
     initOrUpdateMap(items);
     renderCommunitiesList();
     renderCarteraCheckpoints();
+  }
+
+  function isInmobiliariaUnitIntranet(g, finUnit) {
+    if (!finUnit) return false;
+    const uk = extractUnitFinKey(finUnit.unidad);
+    const dictHit = (state.cfDiccionario || []).some((d) =>
+      norm(d.edificioId) === norm(g && g.edificioId) &&
+      extractUnitFinKey(d.unidad) === uk &&
+      /inmobiliaria|constructora/i.test(String(d.clave || ''))
+    );
+    const uTxt = String(finUnit.unidad || '');
+    return dictHit || /inmobiliaria|constructora/i.test(uTxt);
+  }
+
+  function renderCarteraPriorityQueue() {
+    const wrap = $('cartera-priority-list');
+    if (!wrap) return;
+    const items = getCommunityList();
+    const snap = state.adminSnapshot || {};
+    const rows = [];
+    const nowMs = Date.now();
+    const hace48h = nowMs - 48 * 3600000;
+    const hace30d = nowMs - 30 * 86400000;
+    const limit7d = nowMs + 7 * 86400000;
+    const curMonth = new Date().toISOString().slice(0, 7);
+
+    items.forEach((it) => {
+      const g = it.gemelo;
+      const edId = it.id;
+      const edName = g.nombre || edId;
+      const eqs = (snap.equipos || []).filter((e) => norm(e.edificioId) === norm(edId));
+      const rojos = eqs.filter((e) => e.semaforo && e.semaforo.color === 'rojo');
+      if (rojos.length > 0) {
+        rows.push({
+          sev: 'crit',
+          edId,
+          tab: 'operacion',
+          badge: '🔴 ' + rojos.length + ' Equipo(s) Rojo',
+          txt: edName + ': ' + rojos.slice(0, 2).map((r) => r.nombre).join(', ') + (rojos.length > 2 ? '…' : ''),
+          cta: 'Ver Operación →',
+        });
+      }
+
+      const docsCrit = (snap.documentos || []).filter((d) => norm(d.edificioId) === norm(edId) && d.diasRestantes !== null && d.diasRestantes <= 20);
+      if (docsCrit.length > 0) {
+        rows.push({
+          sev: docsCrit.some((d) => d.diasRestantes < 0) ? 'crit' : 'warn',
+          edId,
+          tab: 'operacion',
+          badge: '📄 ' + docsCrit.length + ' Doc(s) ≤20d',
+          txt: edName + ': ' + docsCrit[0].titulo + ' (' + (docsCrit[0].fechaVencimiento || '--') + ')',
+          cta: 'Revisar Docs →',
+        });
+      }
+
+      const openTk = (snap.tickets || []).filter((t) => norm(t.edificioId) === norm(edId) && norm(t.estado) !== 'resuelto');
+      const oldTk = openTk.filter((t) => { const ms = Date.parse(String(t.fecha || '').slice(0, 10)); return !isNaN(ms) && ms < hace48h; });
+      const openOt = (snap.ordenes || []).filter((o) => norm(o.edificioId) === norm(edId) && norm(o.estado) !== 'completada');
+      const oldOt = openOt.filter((o) => { const ms = Date.parse(String(o.fecha || '').slice(0, 10)); return !isNaN(ms) && ms < hace30d; });
+      if (oldTk.length > 0 || openOt.length > 0) {
+        rows.push({
+          sev: (oldOt.length > 0 || oldTk.length >= 3) ? 'warn' : 'info',
+          edId,
+          tab: 'operacion',
+          badge: '🔧 ' + openOt.length + ' OTs / ' + openTk.length + ' Tks',
+          txt: edName + ': ' + (oldOt.length > 0 ? oldOt.length + ' OT >30d · ' : '') + (oldTk.length > 0 ? oldTk.length + ' ticket(s) >48h' : 'Seguimiento operativo'),
+          cta: 'Ir a Triaje →',
+        });
+      }
+
+      const fin = g.finanzasGC;
+      if (fin && Array.isArray(fin.meses) && fin.meses.length > 0 && Array.isArray(fin.unidades)) {
+        const lastPer = fin.meses[fin.meses.length - 1].periodo;
+        const baselines = buildCommunityGGCCBaselinesIntranet(g, lastPer);
+        const cortes = fin.unidades.filter((u) => evaluateUnitLegalStatusIntranet(g, u, lastPer, baselines).cumpleCorteLegal);
+        if (cortes.length > 0) {
+          rows.push({
+            sev: 'crit',
+            edId,
+            tab: 'finanzas',
+            badge: '⚖️ ' + cortes.length + ' Corte Legal',
+            txt: edName + ': Unidades con ≥3 GGCC reales habilitadas para corte/convenio (' + cortes.slice(0, 3).map((c) => c.unidad).join(', ') + ')',
+            cta: 'Gestionar Mora →',
+          });
+        }
+      }
+
+      const convsDue = ((g.emergenciasChecklist && g.emergenciasChecklist.convenios) || []).filter((c) => {
+        if (norm(c.estado) !== 'vigente' || !c.proximoVencimiento) return false;
+        const ms = Date.parse(c.proximoVencimiento + 'T00:00:00');
+        return !isNaN(ms) && ms <= limit7d;
+      });
+      if (convsDue.length > 0) {
+        rows.push({
+          sev: 'warn',
+          edId,
+          tab: 'finanzas',
+          badge: '🤝 ' + convsDue.length + ' Cuota Convenio',
+          txt: edName + ': Unidad ' + convsDue[0].unidad + ' vence ' + convsDue[0].proximoVencimiento,
+          cta: 'Ver Convenios →',
+        });
+      }
+
+      const chkMap = (g.emergenciasChecklist && g.emergenciasChecklist.checkpointsMensuales && g.emergenciasChecklist.checkpointsMensuales[curMonth]) || {};
+      const doneChk = CARTERA_CHECKPOINT_ITEMS.filter((c) => chkMap[c.key] === 'OK').length;
+      if (doneChk < CARTERA_CHECKPOINT_ITEMS.length) {
+        rows.push({
+          sev: 'info',
+          edId,
+          tab: 'conciliacion',
+          badge: '📋 ' + doneChk + '/' + CARTERA_CHECKPOINT_ITEMS.length + ' Hitos ' + curMonth,
+          txt: edName + ': Pendientes hitos administrativos del mes',
+          cta: 'Abrir Conciliación →',
+        });
+      }
+    });
+
+    const sevOrder = { crit: 0, warn: 1, info: 2 };
+    rows.sort((a, b) => (sevOrder[a.sev] ?? 2) - (sevOrder[b.sev] ?? 2));
+
+    if (rows.length === 0) {
+      wrap.innerHTML = '<div class="ops-row"><span class="badge-pill">✓ Todo al día</span> No hay equipos atrasados, documentos críticos ni cortes pendientes en la cartera.</div>';
+      return;
+    }
+
+    wrap.innerHTML = rows.slice(0, 14).map((r, idx) => (
+      '<div class="priority-row sev-' + r.sev + '">' +
+        '<div><span class="badge-pill ' + (r.sev === 'crit' ? 'badge-crit' : (r.sev === 'warn' ? 'badge-warn' : 'badge-blue')) + '">' + esc(r.badge) + '</span> <strong>' + esc(r.txt) + '</strong></div>' +
+        '<button type="button" class="btn-ghost btn-sm prio-jump-btn" data-pidx="' + idx + '">' + esc(r.cta) + '</button>' +
+      '</div>'
+    )).join('');
+
+    wrap.querySelectorAll('.prio-jump-btn').forEach((b) => {
+      b.onclick = () => {
+        const r = rows[Number(b.getAttribute('data-pidx'))];
+        if (!r) return;
+        openBuilding(r.edId);
+        const tb = document.querySelector('.tab-btn[data-tab="' + r.tab + '"]');
+        if (tb) tb.click();
+      };
+    });
   }
 
   function renderCarteraCheckpoints() {
@@ -2554,9 +2696,12 @@
 
   function buildConvenioNoticeText(g, unidad, deudaClp, cuotas, isFormalArt5) {
     const f = g.fichaLegal || {};
+    const rules = f.reglasConciliacion || {};
     const ctrl = findControlDataForGemelo(g);
     const meta = (ctrl && ctrl.communityMeta) || {};
-    const bancoTxt = meta.banco ? (meta.banco + ' · Cuenta ' + (meta.cuenta || '--') + ' · RUT ' + (f.rutComunidad || meta.rut || '--')) : ('RUT Comunidad: ' + (f.rutComunidad || '--'));
+    const bancoNom = rules.bancoNombre || meta.banco || '';
+    const bancoCta = rules.bancoCuenta || meta.cuenta || '--';
+    const bancoTxt = bancoNom ? (bancoNom + ' · Cuenta ' + bancoCta + ' · RUT ' + (f.rutComunidad || meta.rut || '--')) : ('RUT Comunidad: ' + (f.rutComunidad || '--'));
     if (isFormalArt5) {
       return {
         subject: '[' + g.nombre + '] Aviso Formal Saldo Pendiente / Propuesta de Convenio — Unidad ' + unidad,
@@ -2803,7 +2948,7 @@
     const baselinesTab = buildCommunityGGCCBaselinesIntranet(g, activePer);
     const legalList = (fin.unidades || []).map((u) => evaluateUnitLegalStatusIntranet(g, u, activePer, baselinesTab));
     const cntCorteLegal = legalList.filter((l) => l.cumpleCorteLegal).length;
-    const cntProtegidos = legalList.filter((l) => l.bloqueoLegalCorte !== null).length;
+    const isProtected = legalList.filter((l) => l.bloqueoLegalCorte !== null).length;
 
     const moraChips = [
       { id: 'ALL', lbl: 'Todas (' + (fin.unidades || []).length + ')' },
@@ -2812,7 +2957,7 @@
       { id: '2', lbl: '2 meses (' + (pm.unidadesMora2 || 0) + ')' },
       { id: '3', lbl: '3+ meses (' + (pm.unidadesMora3Plus || 0) + ')' },
       { id: 'CORTE', lbl: '⚖️ Corte Legal (' + cntCorteLegal + ')' },
-      { id: 'PROTEGIDO', lbl: '⚡ Protegidos (' + cntProtegidos + ')' },
+      { id: 'PROTEGIDO', lbl: '⚡ Protegidos (' + isProtected + ')' },
     ];
     $('finanzas-mora-chips').innerHTML = moraChips.map((c) => (
       '<button type="button" class="chip-btn' + (state.finMoraFilter === c.id ? ' active' : '') + '" data-mf="' + c.id + '">' + esc(c.lbl) + '</button>'
@@ -2825,7 +2970,158 @@
       });
     });
 
+    renderMorosidadAgingAndPulse(g, activePer, pm);
     renderFinanzasTable(g, activePer);
+  }
+
+  function renderMorosidadAgingAndPulse(g, activePer, pm) {
+    const wrap = $('finanzas-aging-wrap');
+    const fin = g && g.finanzasGC;
+    if (!wrap || !fin) {
+      if (wrap) wrap.innerHTML = '';
+      return;
+    }
+    const baselines = buildCommunityGGCCBaselinesIntranet(g, activePer);
+    const items = (fin.unidades || []).map((u) => ({
+      u,
+      inmob: isInmobiliariaUnitIntranet(g, u),
+      legal: evaluateUnitLegalStatusIntranet(g, u, activePer, baselines),
+    })).filter((x) => x.legal.saldoPendiente > 500 || x.legal.moraCF > 0);
+
+    const totalMora = items.reduce((a, x) => a + x.legal.saldoPendiente, 0);
+    const moraInmob = items.filter((x) => x.inmob).reduce((a, x) => a + x.legal.saldoPendiente, 0);
+    const moraRes = Math.max(0, totalMora - moraInmob);
+
+    const t1 = items.filter((x) => x.legal.mesesRealesEquivalentes < 2 || x.legal.saldoPendiente < 5000);
+    const t2 = items.filter((x) => x.legal.saldoPendiente >= 5000 && x.legal.mesesRealesEquivalentes >= 2 && !x.legal.cumpleCorteLegal);
+    const t3 = items.filter((x) => x.legal.cumpleCorteLegal && x.legal.mesesRealesEquivalentes < 6);
+    const t4 = items.filter((x) => x.legal.cumpleCorteLegal && x.legal.mesesRealesEquivalentes >= 6);
+
+    const buckets = [
+      { id: 'T1', lbl: 'Tramo 1: < 2 GGCC', sub: 'Preventivo', list: t1, color: '#F59E0B' },
+      { id: 'T2', lbl: 'Tramo 2: 2 a <3 GGCC', sub: 'Diario Mural', list: t2, color: '#F97316' },
+      { id: 'T3', lbl: 'Tramo 3: 3 a <6 GGCC', sub: 'Corte Art. 20', list: t3, color: '#EF4444' },
+      { id: 'T4', lbl: 'Tramo 4: ≥ 6 GGCC', sub: 'Crónico / Prejudicial', list: t4, color: '#991B1B' },
+    ];
+
+    const fondos = fin.fondos || [];
+    const frObj = fondos.find((f) => norm(f.nombre).indexOf('reserva') !== -1);
+    const frSaldo = frObj ? Number(frObj.saldoMes || 0) : 0;
+    const egrMes = Number((pm && pm.totalEgresos) || 0);
+    const cobMeses = (egrMes > 0 && frSaldo > 0) ? (Math.round((frSaldo / egrMes) * 10) / 10) : 0;
+
+    // Pulso Semanal desde CF_Log_Pagos del período activo
+    const logs = (state.cfLogPagos || []).filter((p) => norm(p.edificioId) === norm(g.edificioId) && String(p.fecha || '').slice(0, 7) === activePer);
+    const weeks = [0, 0, 0, 0];
+    logs.forEach((p) => {
+      const day = Number(String(p.fecha || '').slice(8, 10) || 0);
+      if (day >= 1 && day <= 7) weeks[0] += Number(p.monto || 0);
+      else if (day <= 14) weeks[1] += Number(p.monto || 0);
+      else if (day <= 21) weeks[2] += Number(p.monto || 0);
+      else if (day >= 22) weeks[3] += Number(p.monto || 0);
+    });
+    const maxW = Math.max(1, ...weeks);
+
+    wrap.innerHTML =
+      '<div class="aging-grid">' +
+        buckets.map((b) => {
+          const monto = b.list.reduce((a, x) => a + x.legal.saldoPendiente, 0);
+          const pct = totalMora > 0 ? Math.round((monto / totalMora) * 100) : 0;
+          return '<div class="aging-card" data-aging-f="' + b.id + '" title="Clic para filtrar unidades en ' + esc(b.lbl) + '">' +
+            '<div class="row-actions" style="justify-content:space-between;"><strong>' + esc(b.lbl) + '</strong><span class="badge-pill badge-muted">' + b.list.length + ' u</span></div>' +
+            '<div style="font-size:1.08rem;font-weight:700;margin-top:4px;">' + fmtClp(monto) + '</div>' +
+            '<div class="muted-text" style="font-size:0.74rem;">' + esc(b.sub) + ' · ' + pct + '% de la mora</div>' +
+            '<div class="aging-bar"><div class="aging-fill" style="width:' + pct + '%;background:' + b.color + ';"></div></div>' +
+          '</div>';
+        }).join('') +
+      '</div>' +
+      '<div class="two-col-grid" style="margin-bottom:8px;">' +
+        '<div class="u360-legal-box" style="margin-bottom:0;">' +
+          '<strong>🏢 Residentes vs. Inmobiliaria &amp; Fondo Reserva</strong>' +
+          '<div class="muted-text" style="font-size:0.8rem;margin-top:5px;">' +
+            'Mora Residentes: <strong>' + fmtClp(moraRes) + '</strong>' +
+            (moraInmob > 0 ? (' · Mora Inmobiliaria: <strong style="color:var(--amber);">' + fmtClp(moraInmob) + '</strong>') : ' · Sin mora inmobiliaria') +
+            (cobMeses > 0 ? (' · Cobertura Fondo Reserva: <strong style="color:var(--emerald);">' + cobMeses + ' meses de egresos</strong>') : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="u360-legal-box" style="margin-bottom:0;">' +
+          '<strong>📆 Pulso Semanal Recaudado vía API (' + esc(activePer) + ' · ' + logs.length + ' abonos)</strong>' +
+          '<div class="week-pulse-grid">' +
+            weeks.map((wAmt, wi) => '<div class="week-bar-col"><div>Sem ' + (wi + 1) + ' (' + (wi * 7 + 1) + '-' + (wi === 3 ? 31 : (wi + 1) * 7) + ')</div><strong>' + fmtClp(wAmt) + '</strong><div class="aging-bar"><div class="aging-fill" style="width:' + Math.round((wAmt / maxW) * 100) + '%;background:var(--emerald);"></div></div></div>').join('') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    wrap.querySelectorAll('[data-aging-f]').forEach((card) => {
+      card.addEventListener('click', () => {
+        state.finMoraFilter = card.getAttribute('data-aging-f');
+        renderFinanzasTable(g, activePer);
+      });
+    });
+  }
+
+  function printDiarioMuralA4(g) {
+    if (!g || !g.finanzasGC) return;
+    const fin = g.finanzasGC;
+    const activePer = state.finPeriod || (fin.meses && fin.meses.length ? fin.meses[fin.meses.length - 1].periodo : '');
+    const baselines = buildCommunityGGCCBaselinesIntranet(g, activePer);
+    const list = (fin.unidades || []).map((u) => ({
+      u,
+      legal: evaluateUnitLegalStatusIntranet(g, u, activePer, baselines),
+    })).filter((x) => !x.legal.hasConvenio && x.legal.saldoPendiente >= 5000 && x.legal.mesesRealesEquivalentes >= 2)
+      .sort((a, b) => b.legal.saldoPendiente - a.legal.saldoPendiente);
+
+    const win = window.open('', '_blank', 'width=860,height=1000');
+    if (!win) { alert('Permite ventanas emergentes para imprimir el Diario Mural.'); return; }
+    const total = list.reduce((a, x) => a + x.legal.saldoPendiente, 0);
+    win.document.open();
+    win.document.write(
+      '<!DOCTYPE html><html lang="es-CL"><head><meta charset="UTF-8"><title>Diario Mural Morosidad — ' + esc(g.nombre) + '</title>' +
+      '<style>@page{size:A4 portrait;margin:14mm;}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:18px;font-size:12px;}' +
+      '.hdr{background:#11271D;color:#fff;padding:14px 18px;border-radius:8px;margin-bottom:14px;}' +
+      'table{width:100%;border-collapse:collapse;margin-top:10px;}th,td{border:1px solid #CBD5E1;padding:7px 9px;text-align:left;}th{background:#F1F5F9;}' +
+      '@media print{.no-print{display:none;}}</style></head><body>' +
+      '<div class="no-print" style="margin-bottom:10px;text-align:right;"><button onclick="window.print()" style="padding:8px 14px;background:#163A2B;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700;">🖨️ Imprimir Diario Mural A4</button></div>' +
+      '<div class="hdr"><div style="font-size:10px;color:#7CE089;font-weight:700;">LEY 19.628 / LEY 21.442 · AVISO DE MOROSIDAD ANONIMIZADO (≥ 2 GGCC)</div>' +
+      '<h1 style="margin:4px 0 0;font-size:18px;">' + esc(g.nombre) + ' · Período ' + esc(activePer) + '</h1></div>' +
+      '<p>Unidades publicables con <strong>≥ 2 gastos comunes vencidos</strong> sin convenio vigente (sin nombres ni RUTs en cumplimiento Ley 19.628): <strong>' + list.length + ' unidad(es) · Total ' + fmtClp(total) + '</strong></p>' +
+      '<table><thead><tr><th>Unidad</th><th>Meses Equiv.</th><th>Deuda Capital / Vencida</th><th>Situación</th></tr></thead><tbody>' +
+      (list.length ? list.map((x) => '<tr><td><strong>' + esc(x.u.unidad) + '</strong></td><td>' + x.legal.mesesRealesEquivalentes + ' GGCC</td><td>' + fmtClp(x.legal.saldoPendiente) + '</td><td>' + (x.legal.cumpleCorteLegal ? 'Habilitado corte Art. 20' : (x.legal.isElectro ? 'Protección Ley 21.304' : 'Aviso preventivo mural')) + '</td></tr>').join('') : '<tr><td colspan="4">Sin unidades con ≥ 2 GGCC sin convenio en este período.</td></tr>') +
+      '</tbody></table></body></html>'
+    );
+    win.document.close();
+  }
+
+  function printNominaHabilesAsambleaA4(g) {
+    if (!g) return;
+    const fin = g.finanzasGC || {};
+    const activePer = state.finPeriod || (fin.meses && fin.meses.length ? fin.meses[fin.meses.length - 1].periodo : '');
+    const baselines = buildCommunityGGCCBaselinesIntranet(g, activePer);
+    const units = (fin.unidades || []).slice().sort((a, b) => String(a.unidad || '').localeCompare(String(b.unidad || ''), 'es', { numeric: true }));
+    const evaluated = units.map((u) => ({ u, legal: evaluateUnitLegalStatusIntranet(g, u, activePer, baselines) }));
+    const habilesCnt = evaluated.filter((x) => x.legal.esHabilAsamblea).length;
+
+    const win = window.open('', '_blank', 'width=900,height=1020');
+    if (!win) { alert('Permite ventanas emergentes para imprimir la Nómina.'); return; }
+    win.document.open();
+    win.document.write(
+      '<!DOCTYPE html><html lang="es-CL"><head><meta charset="UTF-8"><title>Nómina Hábiles Asamblea — ' + esc(g.nombre) + '</title>' +
+      '<style>@page{size:A4 portrait;margin:12mm;}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:16px;font-size:11px;}' +
+      '.hdr{background:#11271D;color:#fff;padding:12px 16px;border-radius:8px;margin-bottom:10px;}' +
+      'table{width:100%;border-collapse:collapse;}th,td{border:1px solid #CBD5E1;padding:5px 7px;text-align:left;}th{background:#F1F5F9;}' +
+      '.ok{color:#15803D;font-weight:700;}.no{color:#B91C1C;font-weight:700;}@media print{.no-print{display:none;}}</style></head><body>' +
+      '<div class="no-print" style="margin-bottom:10px;text-align:right;"><button onclick="window.print()" style="padding:8px 14px;background:#163A2B;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700;">🖨️ Imprimir Nómina A4</button></div>' +
+      '<div class="hdr"><div style="font-size:10px;color:#7CE089;font-weight:700;">ART. 15 Y 17 LEY N° 21.442 · NÓMINA OFICIAL DE ASISTENCIA Y DERECHO A VOTO</div>' +
+      '<h1 style="margin:3px 0 0;font-size:17px;">' + esc(g.nombre) + ' · Hábiles: ' + habilesCnt + ' / ' + evaluated.length + ' unidades</h1></div>' +
+      '<table><thead><tr><th>Unidad</th><th>Prorrateo %</th><th>Habilidad Voto Art. 15/17</th><th>Asistente / Apoderado</th><th style="width:140px;">Firma</th></tr></thead><tbody>' +
+      evaluated.map((x) => {
+        const cls = x.legal.esHabilAsamblea ? 'ok' : 'no';
+        const lbl = x.legal.hasConvenio ? 'HÁBIL (CONVENIO)' : (x.legal.esHabilAsamblea ? 'HÁBIL' : 'INHÁBIL (ART. 15)');
+        return '<tr><td><strong>' + esc(x.u.unidad) + '</strong></td><td>' + Number(x.u.prorrateoPct || 0).toFixed(3) + '%</td><td class="' + cls + '">' + lbl + '</td><td></td><td></td></tr>';
+      }).join('') +
+      '</tbody></table></body></html>'
+    );
+    win.document.close();
   }
 
   function renderFinanzasTable(g, activePer) {
@@ -2840,8 +3136,12 @@
       if (state.finMoraFilter !== 'ALL') {
         if (state.finMoraFilter === 'CORTE' && !legal.cumpleCorteLegal) return false;
         else if (state.finMoraFilter === 'PROTEGIDO' && legal.bloqueoLegalCorte === null) return false;
+        else if (state.finMoraFilter === 'T1' && !(legal.mesesRealesEquivalentes < 2 || legal.saldoPendiente < 5000)) return false;
+        else if (state.finMoraFilter === 'T2' && !(legal.saldoPendiente >= 5000 && legal.mesesRealesEquivalentes >= 2 && !legal.cumpleCorteLegal)) return false;
+        else if (state.finMoraFilter === 'T3' && !(legal.cumpleCorteLegal && legal.mesesRealesEquivalentes < 6)) return false;
+        else if (state.finMoraFilter === 'T4' && !(legal.cumpleCorteLegal && legal.mesesRealesEquivalentes >= 6)) return false;
         else if (state.finMoraFilter === '3' && mora < 3) return false;
-        else if (state.finMoraFilter !== 'CORTE' && state.finMoraFilter !== 'PROTEGIDO' && state.finMoraFilter !== '3' && String(mora) !== state.finMoraFilter) return false;
+        else if (['CORTE', 'PROTEGIDO', 'T1', 'T2', 'T3', 'T4', '3'].indexOf(state.finMoraFilter) === -1 && String(mora) !== state.finMoraFilter) return false;
       }
       if (!q) return true;
       const subsTxt = (u.subunidades || []).map((s) => s.nombre).join(' ');
@@ -2993,6 +3293,7 @@
     }
 
     renderConciliacionBandeja();
+    renderConcilDictionaryManager(g);
   }
 
   function detectSpecialBankItem(g, it) {
@@ -3002,15 +3303,217 @@
     }
     const gNorm = norm(it.glosa || '');
     const m = Math.round(Number(it.monto || 0));
+    const rules = (g && g.fichaLegal && g.fichaLegal.reglasConciliacion) || {};
     const isAp = norm(g && g.edificioId) === 'ap-8492k' || norm(g && g.nombre).indexOf('anibal pinto') !== -1;
-    if (/\b(quincho|sala multiuso|espacio comun|reserva quincho)\b/.test(gNorm) || (isAp && [5000, 10000, 15000, 20000, 25000, 30000].indexOf(m) !== -1)) {
-      const hrs = (m >= 5000 && m <= 30000 && m % 5000 === 0) ? (m / 5000) : 0;
+    const qTarifa = Number(rules.quinchoTarifaHora || (isAp ? 5000 : 0));
+    const qMax = Math.max(1, Math.min(24, Number(rules.quinchoMaxHoras || 6)));
+    const mudMonto = Number(rules.mudanzaMonto || (isAp ? 50000 : 0));
+    const isQuinchoAmt = qTarifa > 0 && m >= qTarifa && m <= qTarifa * qMax && m % qTarifa === 0;
+
+    if (/\b(quincho|sala multiuso|espacio comun|reserva quincho)\b/.test(gNorm) || isQuinchoAmt) {
+      const hrs = isQuinchoAmt ? (m / qTarifa) : 0;
       return { tipo: 'QUINCHO', label: hrs ? ('🍖 Quincho (' + hrs + (hrs === 1 ? ' hr)' : ' hrs)')) : '🍖 Quincho / Espacio Común' };
     }
-    if (/\bmudanza\b/.test(gNorm) || (isAp && m === 50000)) {
+    if (/\bmudanza\b/.test(gNorm) || (mudMonto > 0 && m === mudMonto)) {
       return { tipo: 'MUDANZA', label: '🚚 Mudanza / Garantía' };
     }
     return null;
+  }
+
+  function renderConcilFractionalDetector(items) {
+    const box = $('concil-fractional-banner');
+    if (!box) return;
+    const groupsMap = {};
+    items.forEach((it, idx) => {
+      if (!it || it.isSplitChild || it.semaforo === 'DUPLICADO' || it.semaforo === 'IGNORAR') return;
+      const key = norm(it.rutDetectado || it.clavePagador || it.titularBanco || '');
+      if (!key || key.length < 4) return;
+      if (!groupsMap[key]) groupsMap[key] = { key, label: it.titularBanco || it.rutDetectado || it.clavePagador, rows: [] };
+      groupsMap[key].rows.push({ idx, it });
+    });
+
+    const units = state.concilUnits || [];
+    const matches = [];
+    Object.keys(groupsMap).forEach((k) => {
+      const grp = groupsMap[k];
+      if (grp.rows.length < 2) return;
+      const sumAmt = grp.rows.reduce((a, r) => a + Math.round(Number(r.it.monto || 0)), 0);
+      const suggestedUnit = grp.rows.map((r) => r.it.unidad).find(Boolean) || '';
+      const matchedU = units.find((u) =>
+        (u.deuda > 0 && Math.abs(Number(u.deuda) - sumAmt) <= 200) ||
+        (suggestedUnit && norm(u.unidad) === norm(suggestedUnit))
+      );
+      if (matchedU) {
+        matches.push({ grp, sumAmt, unit: matchedU, exactDebt: matchedU.deuda > 0 && Math.abs(Number(matchedU.deuda) - sumAmt) <= 200 });
+      }
+    });
+
+    if (matches.length === 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+
+    box.classList.remove('hidden');
+    box.innerHTML =
+      '<div class="fractional-box">' +
+        '<strong>🧩 Detector de Pagos Fraccionados (N → 1): ' + matches.length + ' grupo(s) detectado(s)</strong>' +
+        '<div class="ops-list" style="margin-top:8px;">' +
+          matches.map((m, mi) => (
+            '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">' +
+              '<span><strong>' + esc(m.grp.label) + '</strong>: ' + m.grp.rows.length + ' abonos suman <strong>' + fmtClp(m.sumAmt) + '</strong> → Unidad <strong>' + esc(m.unit.unidad) + '</strong> (Deuda ' + fmtClp(m.unit.deuda || 0) + (m.exactDebt ? ' · Calza exacto ✓' : '') + ')</span>' +
+              '<button type="button" class="btn-emerald btn-sm frac-apply-btn" data-fi="' + mi + '">✓ Confirmar lote (' + m.grp.rows.length + ' pagos)</button>' +
+            '</div>'
+          )).join('') +
+        '</div>' +
+      '</div>';
+
+    box.querySelectorAll('.frac-apply-btn').forEach((b) => {
+      b.onclick = () => {
+        const m = matches[Number(b.getAttribute('data-fi'))];
+        if (!m) return;
+        m.grp.rows.forEach((r) => {
+          const it = items[r.idx];
+          if (!it) return;
+          it.propertyId = m.unit.propertyId;
+          it.unidad = m.unit.unidad;
+          it.deudaUnidad = Number(m.unit.deuda || 0);
+          it.manualCurated = true;
+          it.checked = true;
+          it.motivo = 'Lote fraccionado ' + m.grp.rows.length + '→1 confirmado para ' + m.unit.unidad;
+        });
+        renderConciliacionBandeja();
+      };
+    });
+  }
+
+  function renderConcilDictionaryManager(g) {
+    const wrap = $('concil-dict-wrap');
+    if (!wrap || !g) return;
+    const q = norm(($('search-dict-master') && $('search-dict-master').value) || '');
+    const list = (state.cfDiccionario || []).filter((d) => norm(d.edificioId) === norm(g.edificioId));
+    const filtered = list.filter((d) => !q || norm(d.clave + ' ' + d.unidad + ' ' + d.origen + ' ' + d.tipoClave).indexOf(q) !== -1);
+
+    if (filtered.length === 0) {
+      wrap.innerHTML = '<p class="muted-text">' + (list.length === 0 ? 'Sin claves cargadas para esta comunidad en CF_Diccionario_Pagadores.' : 'Sin coincidencias para la búsqueda.') + '</p>';
+      return;
+    }
+
+    wrap.innerHTML =
+      '<table class="fin-table"><thead><tr><th>Clave Pagador</th><th>Tipo</th><th>Unidad(es)</th><th>Property_ID</th><th>Hist.</th><th>Origen</th><th></th></tr></thead><tbody>' +
+      filtered.slice(0, 60).map((d, idx) => (
+        '<tr>' +
+          '<td><strong>' + esc(d.clave) + '</strong>' + (d.multiUnidad ? ' <span class="badge-pill badge-warn">Multi</span>' : '') + '</td>' +
+          '<td>' + esc(d.tipoClave) + '</td>' +
+          '<td>' + esc(d.unidad) + '</td>' +
+          '<td>' + esc(d.propertyId || '--') + '</td>' +
+          '<td>' + esc(d.pagosHist || 1) + '</td>' +
+          '<td class="muted-text" style="font-size:0.75rem;">' + esc(d.origen) + '</td>' +
+          '<td class="row-actions"><button type="button" class="btn-ghost btn-sm dict-edit-btn" data-di="' + idx + '">✏️</button><button type="button" class="btn-ghost btn-sm dict-del-btn" data-di="' + idx + '">🗑️</button></td>' +
+        '</tr>'
+      )).join('') +
+      '</tbody></table>';
+
+    wrap.querySelectorAll('.dict-edit-btn').forEach((b) => {
+      b.onclick = () => openDictionaryEntryModal(g, filtered[Number(b.getAttribute('data-di'))]);
+    });
+    wrap.querySelectorAll('.dict-del-btn').forEach((b) => {
+      b.onclick = async () => {
+        const d = filtered[Number(b.getAttribute('data-di'))];
+        if (!d || !confirm('¿Eliminar la clave "' + d.clave + '" del Diccionario Maestro?')) return;
+        try {
+          const res = await apiPost({ action: 'cfDeleteDictionaryEntry', token: state.token, edificioId: g.edificioId, clave: d.clave });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo eliminar.');
+          state.cfDiccionario = (state.cfDiccionario || []).filter((x) => !(norm(x.edificioId) === norm(g.edificioId) && norm(x.clave) === norm(d.clave)));
+          renderConcilDictionaryManager(g);
+        } catch (err) { alert('Error: ' + err.message); }
+      };
+    });
+  }
+
+  function openDictionaryEntryModal(g, existing) {
+    if (!g) return;
+    const isEdit = Boolean(existing);
+    openModal(
+      (isEdit ? '✏️ Editar Clave' : '➕ Agregar Clave') + ' — Diccionario Pagadores (' + g.nombre + ')',
+      '<form id="dict-entry-form" class="stack-form">' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Tipo de Clave</span><select name="tipoClave"><option value="RUT"' + (existing && existing.tipoClave === 'RUT' ? ' selected' : '') + '>RUT (Módulo 11)</option><option value="TITULAR"' + (existing && existing.tipoClave !== 'RUT' ? ' selected' : '') + '>Nombre Titular</option></select></label>' +
+          '<label class="field"><span>Clave (RUT sin puntos o Nombre Completo)</span><input name="clave" value="' + esc((existing && existing.clave) || '') + '" placeholder="Ej. 12345678-9 o JUAN PEREZ" required></label>' +
+          '<label class="field"><span>Unidad(es) (separa múltiples con |)</span><input name="unidad" value="' + esc((existing && existing.unidad) || '') + '" placeholder="Ej. 304 o 304 | 305" required></label>' +
+          '<label class="field"><span>Property_ID CF (opcional si Multi)</span><input name="propertyId" value="' + esc((existing && existing.propertyId) || '') + '" placeholder="Ej. 123456"></label>' +
+        '</div>' +
+        '<button type="submit" id="btn-dict-save-go" class="btn-emerald">💾 Guardar Clave en Google Sheets</button>' +
+      '</form>'
+    );
+    $('dict-entry-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fm = ev.target;
+      const btn = $('btn-dict-save-go');
+      btn.disabled = true;
+      btn.textContent = 'Guardando...';
+      try {
+        const res = await apiPost({
+          action: 'cfSaveDictionaryEntry',
+          token: state.token,
+          edificioId: g.edificioId,
+          prevClave: existing ? existing.clave : '',
+          tipoClave: fm.tipoClave.value,
+          clave: fm.clave.value.trim(),
+          unidad: fm.unidad.value.trim(),
+          propertyId: fm.propertyId.value.trim(),
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo guardar.');
+        if (Array.isArray(res.cfDiccionario)) state.cfDiccionario = res.cfDiccionario;
+        closeModal();
+        renderConcilDictionaryManager(g);
+      } catch (err) {
+        alert('Error: ' + err.message);
+      } finally {
+        if (btn && document.body.contains(btn)) {
+          btn.disabled = false;
+          btn.textContent = '💾 Guardar Clave en Google Sheets';
+        }
+      }
+    };
+  }
+
+  function openConcilRulesModal(g) {
+    if (!g) return;
+    const f = g.fichaLegal || {};
+    const r = f.reglasConciliacion || {};
+    openModal(
+      '⚙️ Reglas de Conciliación y Cobranza — ' + g.nombre,
+      '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Configura tarifas locales de espacios comunes, mudanzas y cuenta bancaria para que el conciliador escale de 2 a 15 comunidades sin tocar código.</p>' +
+      '<form id="concil-rules-form" class="stack-form">' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Tarifa Hora Quincho / Sala (CLP, 0 = desactivado)</span><input type="number" min="0" step="500" name="quinchoTarifaHora" value="' + esc(r.quinchoTarifaHora !== undefined ? r.quinchoTarifaHora : (norm(g.edificioId) === 'ap-8492k' ? 5000 : 0)) + '"></label>' +
+          '<label class="field"><span>Máximo horas Quincho</span><input type="number" min="1" max="24" name="quinchoMaxHoras" value="' + esc(r.quinchoMaxHoras || 6) + '"></label>' +
+          '<label class="field"><span>Monto Fijo Mudanza / Garantía (CLP)</span><input type="number" min="0" step="1000" name="mudanzaMonto" value="' + esc(r.mudanzaMonto !== undefined ? r.mudanzaMonto : (norm(g.edificioId) === 'ap-8492k' ? 50000 : 0)) + '"></label>' +
+          '<label class="field"><span>Día Vencimiento GC del mes</span><input type="number" min="1" max="31" name="diaVencimiento" value="' + esc(r.diaVencimiento || 10) + '"></label>' +
+          '<label class="field"><span>Banco de la Comunidad</span><input name="bancoNombre" value="' + esc(r.bancoNombre || '') + '" placeholder="Ej. BancoEstado / BCI"></label>' +
+          '<label class="field"><span>N° Cuenta Corriente</span><input name="bancoCuenta" value="' + esc(r.bancoCuenta || '') + '" placeholder="Ej. 123456789"></label>' +
+        '</div>' +
+        '<button type="submit" class="btn-emerald">💾 Guardar Reglas en Gemelo Digital</button>' +
+      '</form>'
+    );
+    $('concil-rules-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fm = ev.target;
+      if (!g.fichaLegal) g.fichaLegal = {};
+      g.fichaLegal.reglasConciliacion = {
+        quinchoTarifaHora: Number(fm.quinchoTarifaHora.value || 0),
+        quinchoMaxHoras: Number(fm.quinchoMaxHoras.value || 6),
+        mudanzaMonto: Number(fm.mudanzaMonto.value || 0),
+        diaVencimiento: Number(fm.diaVencimiento.value || 10),
+        bancoNombre: fm.bancoNombre.value.trim(),
+        bancoCuenta: fm.bancoCuenta.value.trim(),
+      };
+      persistLocalGemelo(g);
+      closeModal();
+      renderConciliacionBandeja();
+      await syncCurrentToCloud();
+    };
   }
 
   function openMultiUnitSplitModal(idx) {
@@ -3194,11 +3697,15 @@
     if (items.length === 0) {
       kpiBox.classList.add('hidden');
       toolbar.classList.add('hidden');
+      const fBox = $('concil-fractional-banner');
+      if (fBox) { fBox.classList.add('hidden'); fBox.innerHTML = ''; }
       expBtn.disabled = true;
       subBtn.disabled = true;
       wrap.innerHTML = '<p class="muted-text">Sube una cartola bancaria (.xlsx, .xls o .csv) para cruzar automáticamente todos los abonos con las unidades y deudas vigentes de ComunidadFeliz.</p>';
       return;
     }
+
+    renderConcilFractionalDetector(items);
 
     const cntSeg = items.filter((i) => i.semaforo === 'SEGURO').length;
     const cntRev = items.filter((i) => i.semaforo === 'REVISAR').length;
@@ -6140,9 +6647,73 @@
     const btnEmergencySheet = $('btn-print-emergency-sheet');
     if (btnEmergencySheet) btnEmergencySheet.addEventListener('click', () => printEmergencySheetA4(getCurrentGemelo()));
 
-    // #4 Auditoría de Integridad 1-Clic en Cartera
+    // #4 Auditoría de Integridad 1-Clic en Cartera + Sync Masiva CF Cartera
     const btnAudit = $('btn-cartera-audit');
     if (btnAudit) btnAudit.addEventListener('click', openCarteraAuditModal);
+
+    const btnSyncAllCf = $('btn-sync-all-cf');
+    if (btnSyncAllCf) {
+      btnSyncAllCf.addEventListener('click', async () => {
+        if (!state.cfStatus || !state.cfStatus.connected) {
+          alert('Conecta primero la API de ComunidadFeliz desde Conciliación en cualquier edificio.');
+          return;
+        }
+        const items = getCommunityList();
+        const targets = items.map((it) => {
+          const g = it.gemelo;
+          const savedCf = String((g.fichaLegal && g.fichaLegal.cfCommunityId) || (g.finanzasGC && g.finanzasGC.cfCommunityId) || '');
+          const autoMatch = !savedCf
+            ? (state.cfCommunities || []).find((c) => norm(c.name).indexOf(norm(g.nombre).replace('edificio ', '').replace('condominio ', '')) !== -1)
+            : null;
+          return { g, cfId: savedCf || (autoMatch ? String(autoMatch.id) : '') };
+        }).filter((t) => t.cfId);
+
+        if (targets.length === 0) {
+          alert('Ninguna comunidad tiene CF Community ID vinculado todavía.');
+          return;
+        }
+        btnSyncAllCf.disabled = true;
+        let okCnt = 0;
+        const errs = [];
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          btnSyncAllCf.textContent = 'Sincronizando (' + (i + 1) + '/' + targets.length + ')...';
+          try {
+            const res = await apiPost({
+              action: 'cfSyncGemeloFinanzas',
+              token: state.token,
+              edificioId: t.g.edificioId,
+              cfCommunityId: t.cfId,
+            });
+            if (res && res.ok) {
+              if (res.gemelo) state.gemelosById[t.g.edificioId] = res.gemelo;
+              if (res.quota) state.cfStatus.quota = res.quota;
+              okCnt++;
+            } else {
+              errs.push(t.g.nombre + ': ' + ((res && res.error) || 'error'));
+            }
+          } catch (e) {
+            errs.push(t.g.nombre + ': ' + e.message);
+          }
+        }
+        btnSyncAllCf.disabled = false;
+        btnSyncAllCf.textContent = '🔄 Sincronizar CF Toda la Cartera';
+        renderCartera();
+        alert('Sincronizadas ' + okCnt + '/' + targets.length + ' comunidades desde ComunidadFeliz.' + (errs.length ? ('\nAvisos:\n- ' + errs.join('\n- ')) : ''));
+      });
+    }
+
+    // Impresiones Ley 19.628 / 21.442 + Diccionario & Reglas Conciliación
+    const btnMural = $('btn-print-diario-mural');
+    if (btnMural) btnMural.addEventListener('click', () => printDiarioMuralA4(getCurrentGemelo()));
+    const btnNomina = $('btn-print-nomina-habiles');
+    if (btnNomina) btnNomina.addEventListener('click', () => printNominaHabilesAsambleaA4(getCurrentGemelo()));
+    const searchDict = $('search-dict-master');
+    if (searchDict) searchDict.addEventListener('input', () => renderConcilDictionaryManager(getCurrentGemelo()));
+    const btnAddDict = $('btn-add-dict-entry');
+    if (btnAddDict) btnAddDict.addEventListener('click', () => openDictionaryEntryModal(getCurrentGemelo(), null));
+    const btnEditRules = $('btn-edit-concil-rules');
+    if (btnEditRules) btnEditRules.addEventListener('click', () => openConcilRulesModal(getCurrentGemelo()));
 
     // Modo Asamblea
     const cfgAsambBtn = $('btn-asamblea-config');
@@ -6286,6 +6857,7 @@
           cfCommunityId: cfId,
           movimientos: movimientos,
           extraDictionary: extraDict,
+          reglasConciliacion: (g.fichaLegal && g.fichaLegal.reglasConciliacion) || {},
         });
         if (!res || !res.ok) throw new Error((res && res.error) || 'Error ejecutando cruce en servidor.');
         state.concilUnits = res.unitOptions || [];

@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261214g">
+  <link rel="stylesheet" href="intranet.css?v=20261214h">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -94,6 +94,19 @@
     <main id="view-cartera" class="main-container">
       <section id="ecosystem-status-bar" class="eco-bar" aria-label="Estado de integraciones del ecosistema GCO"></section>
       <section class="kpi-strip" id="cartera-kpis"></section>
+
+      <section id="cartera-priority-panel" class="panel-card" style="margin-bottom:16px;">
+        <div class="card-head">
+          <div>
+            <h2>🎯 Qué Hacer Hoy — Cola de Acciones Prioritarias (Toda la Cartera)</h2>
+            <p>Operaciones y finanzas consolidadas para resolver en minutos al crecer de 2 a 15 comunidades</p>
+          </div>
+          <div class="row-actions">
+            <button type="button" id="btn-sync-all-cf" class="btn-emerald btn-sm">🔄 Sincronizar CF Toda la Cartera</button>
+          </div>
+        </div>
+        <div id="cartera-priority-list" class="priority-list"></div>
+      </section>
 
       <section class="cartera-grid">
         <!-- Mapa Real Gran Concepción (Leaflet) -->
@@ -352,11 +365,16 @@
         <div class="panel-card" style="margin-bottom:16px;">
           <div class="card-head">
             <div>
-              <h2>⚖️ Semáforo de Morosidad y Convenios (Ley 21.442)</h2>
-              <p>Cobranza amistosa (1–2 meses), aviso formal / convenio (3+ cuotas Art. 5°) y seguimiento de cuotas pactadas</p>
+              <h2>⚖️ Tramos de Morosidad, Pulso Semanal y Convenios (Ley 21.442)</h2>
+              <p>Tramos reales (T1–T4), Residents vs. Inmobiliaria, Diario Mural Ley 19.628, Nómina Hábiles y Convenios Art. 5°</p>
             </div>
-            <button type="button" id="btn-add-convenio" class="btn-ghost btn-sm">+ Registrar Convenio</button>
+            <div class="row-actions">
+              <button type="button" id="btn-print-diario-mural" class="btn-ghost btn-sm">📋 Diario Mural (≥2 GGCC)</button>
+              <button type="button" id="btn-print-nomina-habiles" class="btn-ghost btn-sm">📜 Nómina Hábiles Asamblea</button>
+              <button type="button" id="btn-add-convenio" class="btn-ghost btn-sm">+ Registrar Convenio</button>
+            </div>
           </div>
+          <div id="finanzas-aging-wrap" style="margin-bottom:14px;"></div>
           <div id="finanzas-convenios-wrap"></div>
         </div>
 
@@ -683,9 +701,25 @@
           </div>
 
           <div id="concil-result-banner" class="alert-error hidden" style="margin-bottom:12px;"></div>
+          <div id="concil-fractional-banner" class="hidden" style="margin-bottom:12px;"></div>
           <div id="concil-table-wrap" class="fin-table-wrap">
             <p class="muted-text">Sube una cartola bancaria (.xlsx, .xls o .csv) para cruzar automáticamente todos los abonos con las unidades y deudas vigentes de ComunidadFeliz.</p>
           </div>
+        </div>
+
+        <div class="panel-card" style="margin-top:16px;">
+          <div class="card-head">
+            <div>
+              <h2>📖 Diccionario Maestro de Pagadores y Reglas del Edificio</h2>
+              <p>Edita RUTs/titulares aprendidos y configura tarifas de Quincho/Mudanza para nuevas comunidades sin tocar código</p>
+            </div>
+            <div class="row-actions">
+              <button type="button" id="btn-edit-concil-rules" class="btn-ghost btn-sm">⚙️ Reglas Quincho / Mudanza / Banco</button>
+              <button type="button" id="btn-add-dict-entry" class="btn-emerald btn-sm">+ Agregar Clave</button>
+            </div>
+          </div>
+          <input type="search" id="search-dict-master" class="search-input" placeholder="Buscar por RUT, nombre de pagador, unidad o fuente...">
+          <div id="concil-dict-wrap" class="fin-table-wrap" style="max-height:300px;"></div>
         </div>
       </section>
 
@@ -727,7 +761,7 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261214g"></script>
-  <script src="intranet.js?v=20261214g"></script>
+  <script src="../app/qrcode.min.js?v=20261214h"></script>
+  <script src="intranet.js?v=20261214h"></script>
 </body>
 </html>
