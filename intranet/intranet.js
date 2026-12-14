@@ -84,6 +84,7 @@
     concilItems: [],
     concilUnits: [],
     concilBanks: [],
+    concilLastLoadedDate: '',
     concilFilter: 'ALL',
     gcoControl: null,
     gcoControlDict: [],
@@ -100,6 +101,8 @@
     { key: 'serv_basicos', label: 'Serv. Básicos' },
     { key: 'rondas', label: 'Rondas' },
     { key: 'normativa', label: 'Normativa' },
+    { key: 'lre_dt', label: 'LRE DT (15)' },
+    { key: 'f30_1', label: 'F30-1 Contrat.' },
   ];
 
   const $ = (id) => document.getElementById(id);
@@ -1089,6 +1092,7 @@
     state.concilItems = [];
     state.concilUnits = [];
     state.concilBanks = [];
+    state.concilLastLoadedDate = '';
     state.concilFilter = 'ALL';
     const bankSelReset = $('select-cf-bank');
     if (bankSelReset) {
@@ -2726,8 +2730,13 @@
       if (defB) bankSel.value = String(defB.id);
     }
 
+    const lastLoaded = state.concilLastLoadedDate || items.reduce((mx, i) => (i.semaforo === 'DUPLICADO' && i.fecha && i.fecha > mx ? i.fecha : mx), '');
+    const isRowNew = (i) => i.semaforo !== 'DUPLICADO' && i.semaforo !== 'IGNORAR' && (!lastLoaded || !i.fecha || i.fecha >= lastLoaded);
+    const cntNew = items.filter(isRowNew).length;
+
     const filters = [
       { id: 'ALL', lbl: 'Todos (' + items.length + ')' },
+      ...(lastLoaded ? [{ id: 'NEW', lbl: '🆕 Solo nuevos >= ' + lastLoaded.slice(5) + ' (' + cntNew + ')' }] : []),
       { id: 'SEGURO', lbl: '🟢 Doble Candado (' + cntSeg + ')' },
       { id: 'REVISAR', lbl: '🟡 Revisar (' + cntRev + ')' },
       { id: 'CONFLICTO', lbl: '🔴 Conflictos (' + cntConf + ')' },
@@ -2764,6 +2773,7 @@
     subBtn.disabled = selected.length === 0;
 
     const visible = items.filter((it) => {
+      if (state.concilFilter === 'NEW') return isRowNew(it);
       if (state.concilFilter === 'SEGURO') return it.semaforo === 'SEGURO';
       if (state.concilFilter === 'REVISAR') return it.semaforo === 'REVISAR';
       if (state.concilFilter === 'CONFLICTO') return it.semaforo === 'CONFLICTO';
@@ -2817,11 +2827,23 @@
         const quickBtn = (gh.suggestedPropertyId && gh.suggestedUnidad)
           ? ('<button type="button" class="btn-emerald btn-sm" style="margin-top:4px;padding:3px 8px;font-size:0.72rem;" data-gquick-idx="' + idx + '" data-gquick-pid="' + esc(gh.suggestedPropertyId) + '">✓ Usar ' + esc(gh.suggestedUnidad) + ' (Gmail)</button> ')
           : '';
+        const remEmailMatch = String(gh.remitente || '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+        const remEmail = remEmailMatch ? remEmailMatch[0] : '';
+        const unitLbl = it.unidad || gh.suggestedUnidad || 'su unidad';
+        const gObj = getCurrentGemelo();
+        const edLabel = (gObj && gObj.nombre) ? gObj.nombre : 'Comunidad';
+        const ackSubj = encodeURIComponent('[' + edLabel + '] Comprobante recibido y conciliado — Unidad ' + unitLbl);
+        const ackBody = encodeURIComponent(
+          'Estimado(a) residente / copropietario de la Unidad ' + unitLbl + ' (' + edLabel + '):\n\n' +
+          'Confirmamos la recepción y conciliación de su transferencia por ' + fmtClp(it.monto) + ' (fecha bancaria ' + (it.fecha || '--') + ') en ComunidadFeliz.\n\n' +
+          'Atentamente,\nAdministración GCO Gestión de Condominios'
+        );
+        const ackUrl = 'https://mail.google.com/mail/?view=cm&fs=1' + (remEmail ? ('&to=' + encodeURIComponent(remEmail)) : '') + '&su=' + ackSubj + '&body=' + ackBody;
         hintHtml =
           '<div class="gmail-hint-box">' +
             '<div><strong>📧 Pista Gmail (' + esc(gh.fecha) + '):</strong> ' + esc(gh.asunto || gh.snippet) + '</div>' +
             (gh.unidadesDetectadas && gh.unidadesDetectadas.length ? ('<div class="muted-text" style="font-size:0.71rem;">Unidades detectadas: ' + esc(gh.unidadesDetectadas.join(', ')) + '</div>') : '') +
-            '<div style="margin-top:3px;">' + quickBtn + '<a href="' + esc(gh.linkGmail) + '" target="_blank" rel="noopener noreferrer" style="color:#38BDF8;">Ver correo ↗</a></div>' +
+            '<div style="margin-top:3px;">' + quickBtn + '<a href="' + esc(gh.linkGmail) + '" target="_blank" rel="noopener noreferrer" style="color:#38BDF8;">Ver correo ↗</a> <a href="' + esc(ackUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="margin-left:4px;padding:2px 7px;font-size:0.71rem;">✉️ Acuse Recibo ↗</a></div>' +
           '</div>';
       }
 
@@ -3876,7 +3898,7 @@
     const alerts = []
       .concat(cortes.map((c) => '<div class="ops-row"><span class="badge-pill ' + (norm(c.estado) === 'resuelto' ? 'badge-muted' : 'badge-crit') + '">Corte ' + esc(c.tipo || 'Suministro') + '</span> <strong>' + esc(c.sectorAfectado || 'Edificio') + ':</strong> ' + esc(c.detalle || c.estado) + '</div>'))
       .concat(tickets.map((t) => '<div class="ops-row"><span class="badge-pill badge-warn">Ticket</span> <strong>' + esc(t.equipoId || 'General') + ':</strong> ' + esc(t.descripcion) + '</div>'))
-      .concat(ordenes.map((o) => '<div class="ops-row"><span class="badge-pill badge-blue">Orden</span> <strong>' + esc(o.titulo) + '</strong> (' + esc(o.prioridad) + ')</div>'))
+      .concat(ordenes.map((o) => '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span><span class="badge-pill badge-blue">Orden</span> <strong>' + esc(o.titulo) + '</strong> (' + esc(o.prioridad) + ')</span><button type="button" class="btn-ghost btn-sm ot-link-btn" data-ot-id="' + esc(o.id) + '" style="padding:3px 8px;font-size:0.74rem;">🔗 Link Contratista</button></div>'))
       .concat(cotizaciones.slice(0, 8).map((c) => '<div class="ops-row"><span class="badge-pill ' + (norm(c.estado).indexOf('aprob') !== -1 ? 'badge-pill' : 'badge-warn') + '">Cotización ' + esc(c.estado || '') + '</span> <strong>' + esc(c.proveedor) + '</strong> · ' + fmtClp(c.montoClp) + ' · ' + esc(c.descripcion || '') + (c.linkPdf ? ' <a href="' + esc(c.linkPdf) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">PDF ↗</a>' : '') + '</div>'))
       .concat(docs.filter((d) => d.colorVencimiento === 'rojo' || d.colorVencimiento === 'amarillo' || d.fechaVencimiento)
         .slice(0, 10)
@@ -3884,6 +3906,9 @@
       .concat(inventarioBajo.map((inv) => '<div class="ops-row"><span class="badge-pill badge-warn">Stock bajo</span> <strong>' + esc(inv.producto) + ':</strong> ' + esc(inv.stockActual) + ' / min ' + esc(inv.stockMinimo) + ' ' + esc(inv.unidad || '') + '</div>'));
 
     $('ops-alerts-list').innerHTML = alerts.length ? alerts.join('') : '<p class="muted-text">Sin cortes, tickets, órdenes, cotizaciones ni documentos críticos pendientes.</p>';
+    $('ops-alerts-list').querySelectorAll('.ot-link-btn').forEach((btn) => {
+      btn.addEventListener('click', () => openContractorLinkModal(g, btn.getAttribute('data-ot-id'), btn));
+    });
 
     // Radar CapEx + Levantamientos + Rondas en Terreno
     const capexWrap = $('ops-capex-levantamientos');
@@ -4912,31 +4937,78 @@
       ev.target.value = '';
     });
 
-    // Crear nuevo gemelo manual
+    // Asistente Alta de Nuevo Edificio en 10 Minutos
     $('btn-new-gemelo').addEventListener('click', () => {
       openModal(
-        'Crear Nueva Ficha de Gemelo Digital',
+        '🚀 Alta Rápida de Nueva Comunidad (10 Min)',
+        '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Crea automáticamente la comunidad en Google Sheets, plantilla Ley 21.442, equipos con IDs normalizados y carpetas en Drive.</p>' +
         '<form id="new-gemelo-form" class="stack-form">' +
-          '<label class="field"><span>Edificio_ID (igual que en GCO App)</span><input name="edificioId" placeholder="Ej. CON-ANIBAL" required></label>' +
-          '<label class="field"><span>Nombre Oficial</span><input name="nombre" placeholder="Ej. Comunidad Modelo" required></label>' +
-          '<label class="field"><span>Comuna</span><input name="comuna" value="Concepción" required></label>' +
-          '<button type="submit" class="btn-emerald">Crear Gemelo Digital</button>' +
+          '<div class="two-col-grid">' +
+            '<label class="field"><span>Edificio_ID (código único)</span><input name="edificioId" placeholder="Ej. TH-COSTAMAR" required></label>' +
+            '<label class="field"><span>Comuna</span><input name="comuna" value="Concepción" required></label>' +
+            '<label class="field"><span>RUT Comunidad (opcional)</span><input name="rutComunidad" placeholder="Ej. 53.123.456-7"></label>' +
+            '<label class="field"><span>Total Unidades</span><input name="totalUnidades" type="number" min="0" placeholder="Ej. 80"></label>' +
+          '</div>' +
+          '<label class="field"><span>Nombre Oficial</span><input name="nombre" placeholder="Ej. Edificio Costa Mar" required></label>' +
+          '<label class="field"><span>Dirección</span><input name="direccion" placeholder="Calle / N° / Sector"></label>' +
+          '<label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;"><input type="checkbox" name="crearEquiposBase" checked> Crear 12 equipos/certificaciones base (IDs normalizados sin duplicados)</label>' +
+          '<label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;"><input type="checkbox" name="crearCarpetaDrive" checked> Crear carpeta jerárquica en Google Drive (Planos, Docs, Rondas, Actas)</label>' +
+          '<button type="submit" id="btn-onboard-submit" class="btn-emerald">🚀 Crear Comunidad Completa</button>' +
         '</form>'
       );
-      $('new-gemelo-form').onsubmit = (e) => {
+      $('new-gemelo-form').onsubmit = async (e) => {
         e.preventDefault();
         const f = e.target;
-        const id = f.edificioId.value.trim();
+        const id = f.edificioId.value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
         const nom = f.nombre.value.trim();
         const com = f.comuna.value.trim();
-        const ng = createEmptyGemelo(id, nom);
-        ng.comuna = com;
-        ng._localOnly = true;
-        state.gemelosById[id] = ng;
-        persistLocalGemelo(ng);
-        closeModal();
-        populateQuickSelector();
-        openBuilding(id);
+        const dir = f.direccion.value.trim();
+        const rut = f.rutComunidad.value.trim();
+        const tot = Number(f.totalUnidades.value || 0);
+        if (!id || !nom) return;
+
+        if (!state.backendSupportsIntranet) {
+          const ng = createEmptyGemelo(id, nom);
+          ng.comuna = com;
+          ng.fichaLegal = { direccion: dir, rutComunidad: rut, totalUnidades: tot };
+          ng._localOnly = true;
+          state.gemelosById[id] = ng;
+          persistLocalGemelo(ng);
+          closeModal();
+          populateQuickSelector();
+          openBuilding(id);
+          return;
+        }
+
+        const sb = $('btn-onboard-submit');
+        sb.disabled = true;
+        sb.textContent = 'Creando comunidad, equipos y Drive...';
+        try {
+          const res = await apiPost({
+            action: 'onboardNewBuilding',
+            token: state.token,
+            edificioId: id,
+            nombre: nom,
+            comuna: com,
+            direccion: dir,
+            rutComunidad: rut,
+            totalUnidades: tot,
+            crearEquiposBase: Boolean(f.crearEquiposBase && f.crearEquiposBase.checked),
+            crearCarpetaDrive: Boolean(f.crearCarpetaDrive && f.crearCarpetaDrive.checked),
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo crear el edificio.');
+          closeModal();
+          await loadAllData();
+          openBuilding(id);
+          alert(res.message + (res.driveFolderUrl ? ('\nCarpeta Drive: ' + res.driveFolderUrl) : ''));
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          if (sb && document.body.contains(sb)) {
+            sb.disabled = false;
+            sb.textContent = '🚀 Crear Comunidad Completa';
+          }
+        }
       };
     });
 
@@ -5414,6 +5486,9 @@
     const btnComitePdf = $('btn-export-comite-pdf');
     if (btnComitePdf) btnComitePdf.addEventListener('click', () => exportCommitteeExecutivePdf(getCurrentGemelo()));
 
+    const btnAuditFolder = $('btn-export-audit-folder');
+    if (btnAuditFolder) btnAuditFolder.addEventListener('click', () => exportAuditFolderIndex(getCurrentGemelo()));
+
     const btnScanGmailPdfs = $('btn-scan-gmail-pdfs');
     if (btnScanGmailPdfs) btnScanGmailPdfs.addEventListener('click', () => openGmailPdfScannerModal(getCurrentGemelo()));
 
@@ -5645,6 +5720,7 @@
         if (!res || !res.ok) throw new Error((res && res.error) || 'Error ejecutando cruce en servidor.');
         state.concilUnits = res.unitOptions || [];
         state.concilBanks = res.bankAccounts || [];
+        state.concilLastLoadedDate = res.lastLoadedPaymentDate || '';
         if (res.quota) state.cfStatus.quota = res.quota;
         state.concilItems = (res.items || []).map((it) => Object.assign({}, it, {
           checked: it.semaforo === 'SEGURO' && Boolean(it.propertyId),
@@ -5744,19 +5820,27 @@
     }
 
     const nowMs = Date.now();
+    const seenKeys = {};
+    const dupMap = {};
     const withAge = openOrders.map((o) => {
       const ms = Date.parse(String(o.fecha || '').replace(' ', 'T'));
       const days = !isNaN(ms) ? Math.floor((nowMs - ms) / 86400000) : 0;
-      return Object.assign({}, o, { ageDays: days });
+      const dKey = norm(o.equipoId) + '|' + norm(o.titulo);
+      const isDup = Boolean(seenKeys[dKey]);
+      if (!isDup) seenKeys[dKey] = o.id;
+      else dupMap[o.id] = true;
+      return Object.assign({}, o, { ageDays: days, isDuplicate: isDup });
     });
+    const dupCount = Object.keys(dupMap).length;
 
     openModal(
       '🧰 Triaje Masivo de Órdenes Abiertas — ' + g.nombre + ' (' + withAge.length + ')',
-      '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Cierra o prioriza órdenes antiguas en lote para mantener el Briefing Matinal limpio y accionable.</p>' +
+      '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Cierra o prioriza órdenes antiguas o repetidas en lote para mantener el Briefing Matinal limpio y accionable.</p>' +
       '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px;">' +
-        '<div class="row-actions">' +
-          '<button type="button" id="btn-tri-sel-30" class="btn-ghost btn-sm">☑️ Seleccionar &gt;30 días</button>' +
-          '<button type="button" id="btn-tri-sel-all" class="btn-ghost btn-sm">Seleccionar todas</button>' +
+        '<div class="row-actions" style="flex-wrap:wrap;">' +
+          (dupCount > 0 ? '<button type="button" id="btn-tri-sel-dups" class="btn-accent btn-sm">☑️ Duplicadas (' + dupCount + ')</button>' : '') +
+          '<button type="button" id="btn-tri-sel-30" class="btn-ghost btn-sm">☑️ &gt;30 días</button>' +
+          '<button type="button" id="btn-tri-sel-all" class="btn-ghost btn-sm">Todas</button>' +
           '<button type="button" id="btn-tri-sel-none" class="btn-ghost btn-sm">Ninguna</button>' +
         '</div>' +
         '<input type="text" id="tri-close-note" class="select-quick" placeholder="Nota de cierre / gestión (opcional)..." style="min-width:220px;">' +
@@ -5765,9 +5849,9 @@
         '<table class="fin-table"><thead><tr><th>Sel.</th><th>Fecha</th><th>Equipo / Título</th><th>Prioridad</th><th>Estado</th></tr></thead><tbody>' +
           withAge.map((o) => (
             '<tr class="' + (o.ageDays > 30 ? 'triage-row-aged' : '') + '">' +
-              '<td><input type="checkbox" class="tri-chk" value="' + esc(o.id) + '"' + (o.ageDays > 30 ? ' checked' : '') + '></td>' +
+              '<td><input type="checkbox" class="tri-chk" value="' + esc(o.id) + '"' + ((o.isDuplicate || o.ageDays > 30) ? ' checked' : '') + '></td>' +
               '<td>' + esc(String(o.fecha || '').slice(0, 10)) + '<br><span class="muted-text" style="font-size:0.72rem;">' + o.ageDays + 'd</span></td>' +
-              '<td><strong>' + esc(o.titulo || o.equipoId) + '</strong><br><span class="muted-text" style="font-size:0.75rem;">' + esc((o.detalle || '').slice(0, 90)) + '</span></td>' +
+              '<td><strong>' + esc(o.titulo || o.equipoId) + '</strong>' + (o.isDuplicate ? ' <span class="badge-pill badge-warn">Duplicada</span>' : '') + '<br><span class="muted-text" style="font-size:0.75rem;">' + esc((o.detalle || '').slice(0, 90)) + '</span></td>' +
               '<td><span class="badge-pill ' + (norm(o.prioridad) === 'alta' ? 'badge-crit' : 'badge-muted') + '">' + esc(o.prioridad || 'Media') + '</span></td>' +
               '<td>' + esc(o.estado || 'Pendiente') + '</td>' +
             '</tr>'
@@ -5782,6 +5866,12 @@
 
     const ageMap = {};
     withAge.forEach((o) => { ageMap[o.id] = o.ageDays; });
+    const btnSelDups = $('btn-tri-sel-dups');
+    if (btnSelDups) {
+      btnSelDups.onclick = () => {
+        $('modal-body').querySelectorAll('.tri-chk').forEach((c) => { c.checked = Boolean(dupMap[c.value]); });
+      };
+    }
     $('btn-tri-sel-30').onclick = () => {
       $('modal-body').querySelectorAll('.tri-chk').forEach((c) => { c.checked = (ageMap[c.value] || 0) > 30; });
     };
@@ -5986,6 +6076,109 @@
         }
       });
     });
+  }
+
+  async function openContractorLinkModal(g, orderId, triggerBtn) {
+    if (!orderId) return;
+    const origTxt = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = 'Generando...';
+    }
+    try {
+      const res = await apiPost({ action: 'createContractorLink', token: state.token, orderId: orderId });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo generar el enlace de contratista.');
+      const waMsg = res.whatsappText || ('Hola, adjunto Orden de Trabajo ' + orderId + ' (' + (g ? g.nombre : '') + '). Registra llegada, fotos y firma aquí: ' + res.link);
+      const waHref = 'https://wa.me/?text=' + encodeURIComponent(waMsg);
+      openModal(
+        '🔗 Link Mágico Contratista — ' + orderId,
+        '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">El técnico externo abre este enlace sin contraseña para hacer check-in, subir fotos con estampa y firmar el cierre de la orden.</p>' +
+        '<label class="field"><span>Enlace directo</span><input type="text" id="ctr-link-url" readonly value="' + esc(res.link) + '"></label>' +
+        '<label class="field" style="margin-top:8px;"><span>Mensaje listo para WhatsApp</span><textarea id="ctr-wa-msg" rows="4">' + esc(waMsg) + '</textarea></label>' +
+        '<div class="row-actions" style="margin-top:12px;justify-content:space-between;flex-wrap:wrap;">' +
+          '<button type="button" id="btn-ctr-copy-link" class="btn-ghost">📋 Copiar Link</button>' +
+          '<a id="btn-ctr-send-wa" href="' + esc(waHref) + '" target="_blank" rel="noopener noreferrer" class="btn-emerald">📲 Enviar por WhatsApp ↗</a>' +
+        '</div>'
+      );
+      $('btn-ctr-copy-link').onclick = () => copyTextSafe($('ctr-link-url').value, 'Enlace de contratista copiado.');
+      $('ctr-wa-msg').addEventListener('input', () => {
+        $('btn-ctr-send-wa').href = 'https://wa.me/?text=' + encodeURIComponent($('ctr-wa-msg').value);
+      });
+    } catch (err) {
+      alert('Error: ' + err.message);
+    } finally {
+      if (triggerBtn && document.body.contains(triggerBtn)) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = origTxt;
+      }
+    }
+  }
+
+  function exportAuditFolderIndex(g) {
+    if (!g) return;
+    const f = g.fichaLegal || {};
+    const pol = (g.segurosGarantias && g.segurosGarantias.poliza) || {};
+    const snap = state.adminSnapshot || {};
+    const sameEd = (x) => x && norm(x.edificioId) === norm(g.edificioId);
+    const docs = (snap.documentos || []).filter(sameEd);
+    const equipos = getEquiposForBuilding(g.edificioId);
+    const acuerdos = (snap.acuerdos || []).filter(sameEd);
+    const comm = (snap.comunidades || []).find((c) => norm(c.edificioId) === norm(g.edificioId)) || {};
+    const fin = g.finanzasGC || {};
+    const finMeses = Array.isArray(fin.meses) ? fin.meses : [];
+    const lastFin = finMeses.length ? finMeses[finMeses.length - 1] : null;
+    const planosCount = (g.planos && Array.isArray(g.planos.archivos)) ? g.planos.archivos.length : 0;
+
+    const win = window.open('', '_blank', 'width=960,height=1050');
+    if (!win) {
+      alert('Permite las ventanas emergentes para generar el Índice de Carpeta de Auditoría.');
+      return;
+    }
+    const html =
+      '<!DOCTYPE html><html lang="es-CL"><head><meta charset="UTF-8">' +
+      '<title>Carpeta Auditoría / Entrega — ' + esc(g.nombre) + '</title>' +
+      '<style>' +
+        '@page { size: A4 portrait; margin: 12mm; }' +
+        'body { font-family: Arial, Helvetica, sans-serif; color: #0F172A; margin: 0; padding: 16px; font-size: 11px; line-height: 1.4; }' +
+        '.hdr { background: #11271D; color: #fff; padding: 14px 18px; border-radius: 8px; margin-bottom: 12px; }' +
+        '.hdr h1 { margin: 3px 0 0; font-size: 18px; color: #7CE089; }' +
+        'h2 { font-size: 13px; color: #163A2B; border-left: 4px solid #2E7D32; padding-left: 8px; margin: 14px 0 6px; }' +
+        'table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 10.5px; }' +
+        'th, td { border: 1px solid #CBD5E1; padding: 5px 7px; text-align: left; vertical-align: top; }' +
+        'th { background: #F1F5F9; font-weight: 700; }' +
+        '.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }' +
+        '.box { border: 1px solid #CBD5E1; border-radius: 6px; padding: 8px 10px; background: #F8FAFC; }' +
+        '@media print { .no-print { display: none; } body { padding: 0; } }' +
+      '</style></head><body>' +
+      '<div class="no-print" style="background:#EEF2FF;padding:8px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">' +
+        '<span>Índice Maestro de Auditoría y Entrega de Administración (PDF / Enlaces Drive)</span>' +
+        '<button onclick="window.print()" style="padding:6px 14px;background:#163A2B;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700;">🖨️ Imprimir / Guardar PDF</button>' +
+      '</div>' +
+      '<div class="hdr">' +
+        '<div style="font-size:10px;font-weight:700;color:#FDE68A;">GCO GESTIÓN DE CONDOMINIOS · CARPETA MAESTRA DE AUDITORÍA Y TRANSPARENCIA</div>' +
+        '<h1>' + esc(g.nombre) + ' (' + esc(g.edificioId) + ')</h1>' +
+        '<div>' + esc(f.direccion || g.comuna || '') + ' · RUT ' + esc(f.rutComunidad || '--') + ' · Emitido: ' + new Date().toLocaleDateString('es-CL') + '</div>' +
+      '</div>' +
+      '<div class="grid">' +
+        '<div class="box"><strong>Identidad Legal y Comité</strong><br>CBR: ' + esc(f.reglamentoCbr || '--') + '<br>Comité: ' + esc(comm.comiteRepresentantes || f.comiteVigencia || '--') + '<br>Planos Carpeta Cero indexados: ' + planosCount + (g.driveFolderId ? (' · <a href="https://drive.google.com/drive/folders/' + esc(g.driveFolderId) + '" target="_blank">Abrir Drive ↗</a>') : '') + '</div>' +
+        '<div class="box"><strong>Seguros y Pulso Financiero (Anonimizado)</strong><br>Póliza: ' + esc((pol.aseguradora || '--') + ' N° ' + (pol.numeroPoliza || '--') + ' (' + (pol.montoAseguradoUF || '--') + ' UF · vence ' + (pol.vigenciaFin || '--') + ')') + '<br>' + (lastFin ? ('Último cierre ' + esc(lastFin.periodo) + ': Recaudación ' + esc(lastFin.tasaRecaudacionPct || 0) + '% · Mora acum. ' + fmtClp(lastFin.totalSaldoPendiente || 0)) : 'Sin histórico financiero cargado') + '</div>' +
+      '</div>' +
+      '<h2>1. Catastro Documental y Certificaciones Normativas (' + docs.length + ')</h2>' +
+      '<table><thead><tr><th>Categoría</th><th>Documento / Título</th><th>Vencimiento</th><th>Estado</th><th>Respaldo</th></tr></thead><tbody>' +
+        (docs.length ? docs.map((d) => '<tr><td>' + esc(d.categoria) + '</td><td>' + esc(d.titulo) + '</td><td>' + esc(d.fechaVencimiento || '--') + '</td><td>' + esc(d.estadoVencimiento || '--') + '</td><td>' + (d.linkPdf ? '<a href="' + esc(d.linkPdf) + '" target="_blank">Drive ↗</a>' : 'Pendiente') + '</td></tr>').join('') : '<tr><td colspan="5">Sin documentos cargados</td></tr>') +
+      '</tbody></table>' +
+      '<h2>2. Estado de Equipos e Instalaciones (' + equipos.length + ')</h2>' +
+      '<table><thead><tr><th>Equipo / Sector</th><th>Mantenedor</th><th>Periodicidad</th><th>Última / Próxima Visita</th><th>Semáforo</th></tr></thead><tbody>' +
+        (equipos.length ? equipos.map((e) => { const s = e.semaforo || {}; return '<tr><td><strong>' + esc(e.nombre) + '</strong> (' + esc(e.equipoId) + ')</td><td>' + esc(e.empresa || '--') + '</td><td>' + esc(e.periodicidadDias || '--') + ' d</td><td>' + esc((s.ultimaVisita || '--') + ' → ' + (s.proximaVisita || '--')) + '</td><td>' + esc(s.etiquetaCorta || s.color || '--') + '</td></tr>'; }).join('') : '<tr><td colspan="5">Sin equipos registrados</td></tr>') +
+      '</tbody></table>' +
+      '<h2>3. Acuerdos de Comité en Seguimiento (' + acuerdos.length + ')</h2>' +
+      '<table><thead><tr><th>Fecha</th><th>Materia</th><th>Acuerdo</th><th>Responsable</th><th>Estado</th></tr></thead><tbody>' +
+        (acuerdos.length ? acuerdos.slice(0, 15).map((a) => '<tr><td>' + esc(a.fechaSesion) + '</td><td>' + esc(a.materia) + '</td><td>' + esc(a.acuerdo) + '</td><td>' + esc(a.responsable) + '</td><td>' + esc(a.estado) + '</td></tr>').join('') : '<tr><td colspan="5">Sin acuerdos registrados</td></tr>') +
+      '</tbody></table>' +
+      '</body></html>';
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
   }
 
   bindEvents();

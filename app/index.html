@@ -13,7 +13,7 @@
 
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Red+Hat+Mono:wght@500&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=20261214d">
+  <link rel="stylesheet" href="./style.css?v=20261214e">
 </head>
 <body class="bg-surface text-on-surface font-body antialiased">
 
@@ -784,6 +784,11 @@
         <label id="maint-complete-orders-wrap" class="hidden items-center gap-gutter-sm bg-success-container/70 border border-success/30 rounded-md px-gutter-md py-gutter-sm cursor-pointer">
           <input id="maint-complete-orders" type="checkbox" checked class="rounded-sm border-outline text-primary focus:ring-primary">
           <span id="maint-complete-orders-label" class="font-label text-label-sm text-on-success-container">Marcar como Completada la Orden de Trabajo pendiente de este equipo</span>
+        </label>
+
+        <label id="maint-close-tickets-wrap" class="hidden items-center gap-gutter-sm bg-success-container/50 border border-success/30 rounded-md px-gutter-md py-gutter-sm cursor-pointer">
+          <input id="maint-close-tickets" type="checkbox" checked class="rounded-sm border-outline text-primary focus:ring-primary">
+          <span id="maint-close-tickets-label" class="font-label text-label-sm text-on-success-container">Cerrar también Ticket(s) abierto(s) de este equipo</span>
         </label>
 
         <label class="flex items-center gap-gutter-sm bg-warning-container/60 rounded-md px-gutter-md py-gutter-sm cursor-pointer">
@@ -1601,7 +1606,7 @@
     <span id="toast-message" class="font-label text-label-md truncate">Acción registrada</span>
   </div>
 
-  <script src="./qrcode.min.js?v=20261214d"></script>
-  <script src="./app.js?v=20261214d"></script>
+  <script src="./qrcode.min.js?v=20261214e"></script>
+  <script src="./app.js?v=20261214e"></script>
 </body>
 </html>

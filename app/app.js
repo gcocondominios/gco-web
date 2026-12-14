@@ -94,6 +94,7 @@
     rondaChecks: [],
     rondaPhotos: [],
     rondaItems: [],
+    rondaClientId: '',
     rondaEditingIdx: -1,
     rondaSavedToDrive: false,
     rondaStateTouched: false,
@@ -1925,6 +1926,30 @@
         }
       }
 
+      const tkWrap = document.getElementById('maint-close-tickets-wrap');
+      const tkChk = document.getElementById('maint-close-tickets');
+      const tkLbl = document.getElementById('maint-close-tickets-label');
+      if (tkWrap && tkChk) {
+        const rawTks = (state.equipoId && state.data)
+          ? (Array.isArray(state.data.ticketsAbiertos) ? state.data.ticketsAbiertos : (Array.isArray(state.data.tickets) ? state.data.tickets : []))
+          : [];
+        const openTks = rawTks.filter(function (t) { return String(t.estado || '').trim().toLowerCase() !== 'resuelto'; });
+        if (openTks.length > 0) {
+          tkChk.checked = true;
+          if (tkLbl) {
+            tkLbl.textContent = openTks.length === 1
+              ? 'Cerrar también el Ticket abierto de este equipo (' + openTks[0].id + ')'
+              : 'Cerrar también los ' + openTks.length + ' Tickets abiertos de este equipo';
+          }
+          tkWrap.classList.remove('hidden');
+          tkWrap.classList.add('flex');
+        } else {
+          tkChk.checked = false;
+          tkWrap.classList.add('hidden');
+          tkWrap.classList.remove('flex');
+        }
+      }
+
       openModal('modal-maintenance');
     });
 
@@ -2044,6 +2069,9 @@
       const ordChk = document.getElementById('maint-complete-orders');
       const ordWrap = document.getElementById('maint-complete-orders-wrap');
       const completarOrdenes = Boolean(ordChk && ordWrap && !ordWrap.classList.contains('hidden') && ordChk.checked);
+      const tkChk = document.getElementById('maint-close-tickets');
+      const tkWrap = document.getElementById('maint-close-tickets-wrap');
+      const cerrarTickets = Boolean(tkChk && tkWrap && !tkWrap.classList.contains('hidden') && tkChk.checked);
 
       const res = await postApi({
         action: 'addMaintenance',
@@ -2057,6 +2085,7 @@
         costoClp: Number(document.getElementById('maint-cost').value || 0),
         archivos: archivosPayload,
         completarOrdenes: completarOrdenes,
+        cerrarTickets: cerrarTickets,
       });
 
       const createTicketChk = document.getElementById('maint-create-ticket');
@@ -5997,6 +6026,7 @@
             hora: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
           };
           state.rondaItems.push(savedItem);
+          if (!state.rondaClientId) state.rondaClientId = 'RND-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
           needPhotoUpload = photosCopy.length > 0;
         }
 
@@ -6023,6 +6053,7 @@
         if (!window.confirm(msg)) return;
       }
       state.rondaItems = [];
+      state.rondaClientId = '';
       state.lastRondaPdf = null;
       state.rondaSavedToDrive = false;
       state.rondaCurrentForm = null;
@@ -6286,12 +6317,16 @@
           fotos: hasIds ? [] : (it.fotos || []),
         };
       });
+      if (!state.rondaClientId) {
+        state.rondaClientId = 'RND-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      }
       const backupRes = await postApi({
         action: 'saveRondaReport',
         token: state.session.token,
         edificioId: state.edificioId,
         edificioNombre: edifName,
         fechaCarpeta: fechaCarpeta,
+        rondaClientId: state.rondaClientId,
         items: itemsPayload,
       });
 
@@ -6313,6 +6348,7 @@
           const parts = ['Ronda guardada en Drive'];
           if (backupRes.sectoresActualizados > 0) parts.push(backupRes.sectoresActualizados + ' sector(es) actualizado(s)');
           if (backupRes.ordenesCreadas > 0) parts.push(backupRes.ordenesCreadas + ' orden(es) creada(s)');
+          if (backupRes.ordenesActualizadas > 0) parts.push(backupRes.ordenesActualizadas + ' orden(es) reiterada(s)');
           bannerTitle.textContent = parts.join(' · ');
         }
         if (pdfLink) pdfLink.href = backupRes.linkPdf;
