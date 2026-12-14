@@ -88,6 +88,10 @@
     concilFilter: 'ALL',
     gcoControl: null,
     gcoControlDict: [],
+    cfDiccionario: [],
+    cfLogPagos: [],
+    dirFilter: 'ALL',
+    dirSearch: '',
     checkpointMonth: new Date().toISOString().slice(0, 7),
     preEmisionMonth: new Date().toISOString().slice(0, 7),
   };
@@ -268,6 +272,8 @@
         });
         state.bitacora = res.bitacora || [];
         state.novedadesTurno = res.novedadesTurno || [];
+        state.cfDiccionario = res.cfDiccionario || [];
+        state.cfLogPagos = res.cfLogPagos || [];
         loadControlStateFromResponse(res.gcoControl);
         showBanner('', false);
       } else {
@@ -292,6 +298,8 @@
         state.adminSnapshot = adm;
         state.gemelosById = localGemelos;
         state.bitacora = localBitacora;
+        state.cfDiccionario = [];
+        state.cfLogPagos = [];
         loadControlStateFromResponse(null);
         showBanner(
           'Conectado en vivo con GCO App (adminData). Para sincronizar Gemelos Digitales, Drive y puente Supabase en Google Sheets, actualiza backend/Code.gs en Apps Script.',
@@ -1203,6 +1211,7 @@
     renderTabConciliacion();
     renderTabFicha();
     renderTabOperacion();
+    renderTabDirectorio();
     renderTabBitacora();
     renderTabAsamblea();
   }
@@ -1240,51 +1249,307 @@
     return '';
   }
 
+  function getUnitLegalProtection(g, unitCode) {
+    const protMap = (g && g.emergenciasChecklist && g.emergenciasChecklist.proteccionesLegales) || {};
+    const k = extractUnitFinKey(unitCode);
+    return protMap[k] || protMap[norm(unitCode)] || {};
+  }
+
+  function hasActiveConvenioForUnit(g, unitCode) {
+    const convs = (g && g.emergenciasChecklist && Array.isArray(g.emergenciasChecklist.convenios)) ? g.emergenciasChecklist.convenios : [];
+    const uk = extractUnitFinKey(unitCode);
+    return convs.some((c) => norm(c.estado) === 'vigente' && extractUnitFinKey(c.unidad) === uk);
+  }
+
+  function getUnitNumFromCode(code) {
+    const m = String(code || '').match(/(\d{2,4})/);
+    return m ? Number(m[1]) : 0;
+  }
+
+  function buildCommunityGGCCBaselinesIntranet(g, activePer) {
+    const units = (g && g.finanzasGC && Array.isArray(g.finanzasGC.unidades)) ? g.finanzasGC.unidades : [];
+    let sumAll = 0;
+    let cntAll = 0;
+    const colSums = {};
+    units.forEach((u) => {
+      const h = (u.historial && activePer && u.historial[activePer]) ? u.historial[activePer] : null;
+      const tm = Number(h ? hVal(h, 'totalMes', 'tm') : 0);
+      if (tm < 25000 || tm > 600000) return;
+      sumAll += tm;
+      cntAll += 1;
+      const num = getUnitNumFromCode(u.unidad);
+      if (num >= 100) {
+        const col = String(num % 100).padStart(2, '0');
+        if (!colSums[col]) colSums[col] = { sum: 0, count: 0 };
+        colSums[col].sum += tm;
+        colSums[col].count += 1;
+      }
+    });
+    const fallbackCom = cntAll > 0
+      ? Math.round(sumAll / cntAll)
+      : (norm(g && g.edificioId) === 'sc-3910m' ? 135000 : (norm(g && g.edificioId) === 'ap-8492k' ? 95000 : 100000));
+    const byColumn = {};
+    Object.keys(colSums).forEach((col) => {
+      byColumn[col] = Math.round(colSums[col].sum / colSums[col].count);
+    });
+    return { communityAvg: fallbackCom, byColumn };
+  }
+
+  function evaluateUnitLegalStatusIntranet(g, finUnit, activePer, baselines) {
+    const h = (finUnit && finUnit.historial && activePer && finUnit.historial[activePer]) ? finUnit.historial[activePer] : null;
+    const tm = Number(h ? hVal(h, 'totalMes', 'tm') : 0);
+    const sp = h ? Number(hVal(h, 'saldoPendiente', 'sp') || 0) : Math.max(0, -Number((finUnit && finUnit.balanceActual) || 0));
+    const ca = h ? Number(hVal(h, 'capitalAtrasado', 'ca') || 0) : 0;
+    const moraCF = h ? Number(hVal(h, 'mesesMora', 'mm') || 0) : (sp > 5000 ? 1 : 0);
+    const pg = h ? Number(hVal(h, 'pagado', 'pg') || 0) : 0;
+
+    let ggccMensual = (tm >= 25000 && tm <= 600000) ? tm : 0;
+    const num = getUnitNumFromCode(finUnit && finUnit.unidad);
+    if (ggccMensual <= 0 && num >= 100 && baselines && baselines.byColumn) {
+      const col = String(num % 100).padStart(2, '0');
+      if (baselines.byColumn[col] >= 25000) ggccMensual = baselines.byColumn[col];
+    }
+    if (ggccMensual <= 0) ggccMensual = (baselines && baselines.communityAvg) || 100000;
+
+    const baseCapitalCorte = ca > 0 ? ca : sp;
+    const umbralCorte3GGCC = Math.round(ggccMensual * 3);
+    const mesesRealesEquivalentes = ggccMensual > 0 ? Math.round((baseCapitalCorte / ggccMensual) * 10) / 10 : 0;
+    const cumpleCorteMonto = baseCapitalCorte > 0 && baseCapitalCorte >= umbralCorte3GGCC;
+
+    const prot = getUnitLegalProtection(g, finUnit && finUnit.unidad);
+    const isElectro = Boolean(prot.electrodependiente);
+    const hasConvenio = hasActiveConvenioForUnit(g, finUnit && finUnit.unidad);
+    let bloqueoLegalCorte = null;
+    if (isElectro) bloqueoLegalCorte = 'ELECTRODEPENDIENTE';
+    else if (hasConvenio) bloqueoLegalCorte = 'CONVENIO_VIGENTE';
+
+    const cumpleCorteLegal = cumpleCorteMonto && bloqueoLegalCorte === null;
+    const alertaErroneaCF = moraCF >= 3 && !cumpleCorteMonto;
+    const esHabilAsamblea = sp < 5000 || moraCF === 0 || hasConvenio;
+
+    return {
+      ggccMensual,
+      saldoPendiente: sp,
+      capitalAtrasado: ca,
+      pagado: pg,
+      moraCF,
+      baseCapitalCorte,
+      umbralCorte3GGCC,
+      mesesRealesEquivalentes,
+      cumpleCorteMonto,
+      isElectro,
+      hasConvenio,
+      bloqueoLegalCorte,
+      cumpleCorteLegal,
+      alertaErroneaCF,
+      esHabilAsamblea,
+      proteccionNota: String(prot.nota || ''),
+    };
+  }
+
+  function findControlUnitDetails(g, unitCode) {
+    const ctrl = findControlDataForGemelo(g);
+    const uk = extractUnitFinKey(unitCode);
+    const rawUnits = (ctrl && Array.isArray(ctrl.units)) ? ctrl.units : [];
+    return rawUnits.find((u) => extractUnitFinKey(u.unidad) === uk) || null;
+  }
+
+  function openNewConvenioModal(g, presetUnit, presetAmount, onDone) {
+    if (!g) return;
+    openModal(
+      '⚖️ Registrar Convenio de Pago — ' + g.nombre,
+      '<form id="add-conv-form" class="stack-form">' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Unidad (N° Depto / Oficina)</span><input name="unidad" value="' + esc(presetUnit || '') + '" placeholder="Ej. 304" required></label>' +
+          '<label class="field"><span>Monto Pactado (CLP)</span><input name="montoTotal" type="number" min="1" value="' + esc(presetAmount > 0 ? Math.round(presetAmount) : '') + '" required></label>' +
+          '<label class="field"><span>Total Cuotas</span><input name="cuotasTotales" type="number" min="1" max="24" value="3" required></label>' +
+          '<label class="field"><span>Próximo Vencimiento</span><input name="proximoVencimiento" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
+        '</div>' +
+        '<label class="field"><span>Condiciones / Nota</span><input name="nota" placeholder="Ej. Pie $150.000 + 3 cuotas junto con GC"></label>' +
+        '<button type="submit" class="btn-emerald">💾 Guardar Convenio</button>' +
+      '</form>'
+    );
+    $('add-conv-form').onsubmit = (e) => {
+      e.preventDefault();
+      const fm = e.target;
+      if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+      if (!Array.isArray(g.emergenciasChecklist.convenios)) g.emergenciasChecklist.convenios = [];
+      g.emergenciasChecklist.convenios.unshift({
+        id: 'CONV-' + Date.now(),
+        unidad: fm.unidad.value.trim(),
+        montoTotal: Number(fm.montoTotal.value || 0),
+        cuotasTotales: Number(fm.cuotasTotales.value || 1),
+        cuotasPagadas: 0,
+        proximoVencimiento: fm.proximoVencimiento.value,
+        nota: fm.nota.value.trim(),
+        estado: 'Vigente',
+      });
+      g._dirtyConvenios = true;
+      persistLocalGemelo(g);
+      closeModal();
+      if (typeof onDone === 'function') onDone();
+      else {
+        renderConveniosPanel(g);
+        syncCurrentToCloud();
+      }
+    };
+  }
+
   function openUnitHistoryModal(g, unitCode) {
     const finMap = getFinUnitMap(g);
-    const finUnit = finMap[extractUnitFinKey(unitCode)] || finMap[norm(unitCode)];
-    if (!finUnit) {
-      openModal('Unidad ' + unitCode, '<p class="muted-text">No hay registros financieros cargados para esta unidad en ComunidadFeliz.</p>');
-      return;
-    }
+    const uk = extractUnitFinKey(unitCode);
+    const finUnit = finMap[uk] || finMap[norm(unitCode)];
+    const ctrlUnit = findControlUnitDetails(g, unitCode);
+    const dictMatches = (state.cfDiccionario || []).filter((d) => norm(d.edificioId) === norm(g.edificioId) && extractUnitFinKey(d.unidad) === uk);
+    const logMatches = (state.cfLogPagos || []).filter((p) => norm(p.edificioId) === norm(g.edificioId) && extractUnitFinKey(p.unidad) === uk);
+    const convMatches = ((g.emergenciasChecklist && g.emergenciasChecklist.convenios) || []).filter((c) => extractUnitFinKey(c.unidad) === uk);
+
     const meses = (g.finanzasGC && g.finanzasGC.meses) || [];
-    const hist = finUnit.historial || {};
+    const activePer = state.finPeriod || (meses.length ? meses[meses.length - 1].periodo : '');
+    const baselines = buildCommunityGGCCBaselinesIntranet(g, activePer);
+    const legal = finUnit ? evaluateUnitLegalStatusIntranet(g, finUnit, activePer, baselines) : null;
+    const prot = getUnitLegalProtection(g, unitCode);
+    const hist = (finUnit && finUnit.historial) || {};
     const histCount = Object.keys(hist).length;
-    const subs = (finUnit.subunidades || []).map((s) => s.nombre + ' (' + ((Number(s.prorrateo || 0) * 100).toFixed(3)) + '%)').join(', ');
+    const subs = ((finUnit && finUnit.subunidades) || []).map((s) => s.nombre + ' (' + ((Number(s.prorrateo || 0) * 100).toFixed(3)) + '%)').join(', ');
 
-    let html =
-      '<div class="kpi-strip" style="margin-bottom:14px;">' +
-        '<div class="kpi-box"><div class="kpi-label">Prorrateo Total</div><div class="kpi-val">' + esc(Number(finUnit.prorrateoPct || 0).toFixed(3)) + '%</div></div>' +
-        '<div class="kpi-box"><div class="kpi-label">Balance Actual</div><div class="kpi-val" style="color:' + (finUnit.balanceActual < 0 ? 'var(--red)' : 'var(--emerald)') + ';">' + fmtClp(finUnit.balanceActual) + '</div></div>' +
-        '<div class="kpi-box"><div class="kpi-label">Subunidades</div><div class="kpi-val" style="font-size:0.95rem;">' + esc(subs || 'Sin subunidades') + '</div></div>' +
-      '</div>' +
-      (meses.length > histCount && histCount > 0 ? '<p class="muted-text" style="margin-bottom:8px;font-size:0.78rem;">Mostrando los últimos ' + histCount + ' meses de detalle por unidad (el resumen global del edificio conserva ' + meses.length + ' meses).</p>' : '') +
-      '<div class="fin-table-wrap"><table class="fin-table">' +
-        '<thead><tr><th>Mes</th><th>GC Egresos</th><th>F. Reserva</th><th>Otros Fondos</th><th>Total Mes</th><th>Cap. Atrasado</th><th>Total Cobrado</th><th>Pagado</th><th>Saldo Pend.</th><th>Forma Pago</th><th>Estado</th></tr></thead><tbody>';
+    const waPhone = (ctrlUnit && Array.isArray(ctrlUnit.phones) && ctrlUnit.phones[0]) ? String(ctrlUnit.phones[0]).replace(/\D/g, '') : '';
+    const waLink = waPhone ? ('https://wa.me/' + (waPhone.length === 8 ? ('569' + waPhone) : (waPhone.length === 9 ? ('56' + waPhone) : waPhone))) : '';
+    const mailPrimary = (ctrlUnit && Array.isArray(ctrlUnit.emails) && ctrlUnit.emails[0]) ? ctrlUnit.emails[0] : '';
 
-    meses.slice().reverse().forEach((m) => {
-      const h = hist[m.periodo];
-      if (!h) return;
-      const mora = hVal(h, 'mesesMora', 'mm');
-      const badgeCls = mora === 0 ? 'badge-pill' : (mora === 1 ? 'badge-warn' : 'badge-crit');
-      html +=
-        '<tr>' +
-          '<td><strong>' + esc(m.periodo) + '</strong></td>' +
-          '<td>' + fmtClp(hVal(h, 'gastoComunEgresos', 'gc')) + '</td>' +
-          '<td>' + fmtClp(hVal(h, 'fondoReserva', 'fr')) + '</td>' +
-          '<td>' + fmtClp(hVal(h, 'otrosFondos', 'of')) + '</td>' +
-          '<td>' + fmtClp(hVal(h, 'totalMes', 'tm')) + '</td>' +
-          '<td>' + fmtClp(hVal(h, 'capitalAtrasado', 'ca')) + '</td>' +
-          '<td>' + fmtClp(hVal(h, 'totalCobrado', 'tc')) + '</td>' +
-          '<td style="color:var(--emerald);">' + fmtClp(hVal(h, 'pagado', 'pg')) + '</td>' +
-          '<td style="color:' + (hVal(h, 'saldoPendiente', 'sp') > 0 ? 'var(--amber)' : 'var(--text-muted)') + ';">' + fmtClp(hVal(h, 'saldoPendiente', 'sp')) + '</td>' +
-          '<td>' + esc(hStr(h, 'formaPago', 'fm') || '--') + '</td>' +
-          '<td><span class="badge-pill ' + badgeCls + '">' + esc(hStr(h, 'estado', 'es')) + (mora > 0 ? ' (' + mora + 'm)' : '') + '</span></td>' +
-        '</tr>';
-    });
-    html += '</tbody></table></div>';
-    openModal('Cartola Histórica Anonimizada — Unidad ' + finUnit.unidad, html);
+    let legalHtml = '';
+    if (legal) {
+      const cutBadge = legal.isElectro
+        ? '<span class="badge-pill badge-electro">⚡ Electrodependiente (Corte Prohibido Ley 21.304)</span>'
+        : (legal.hasConvenio
+          ? '<span class="badge-pill">🤝 Bloqueado por Convenio Vigente</span>'
+          : (legal.alertaErroneaCF
+            ? '<span class="badge-pill badge-warn">⚠️ CF marca 3+ meses pero debe ' + legal.mesesRealesEquivalentes + ' GGCC (&lt; 3 GGCC)</span>'
+            : (legal.cumpleCorteLegal
+              ? '<span class="badge-pill badge-crit">⚖️ Corte Eléctrico Legalmente Habilitado (≥3 GGCC)</span>'
+              : '<span class="badge-pill badge-muted">✓ Sin causal legal de corte</span>')));
+      const voteBadge = legal.esHabilAsamblea
+        ? '<span class="badge-pill">🗳️ Hábil Asamblea (Art. 15/17)</span>'
+        : '<span class="badge-pill badge-warn">🚫 Inhábil Asamblea (Art. 15/17)</span>';
+
+      legalHtml =
+        '<div class="u360-legal-box">' +
+          '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
+            '<strong>⚖️ Escudo Legal Corte Eléctrico &amp; Protección (Ley 21.442 / 21.304)</strong>' +
+            '<div class="u360-pill-row" style="margin:0;">' + cutBadge + ' ' + voteBadge + '</div>' +
+          '</div>' +
+          '<div class="muted-text" style="font-size:0.79rem;margin-top:6px;">GGCC Mensual base: <strong>' + fmtClp(legal.ggccMensual) + '</strong> · Umbral 3 GGCC: <strong>' + fmtClp(legal.umbralCorte3GGCC) + '</strong> · Capital vencido: <strong>' + fmtClp(legal.baseCapitalCorte) + '</strong> (' + legal.mesesRealesEquivalentes + ' meses reales)</div>' +
+          '<div class="row-actions" style="margin-top:10px;flex-wrap:wrap;gap:10px;">' +
+            '<label class="u360-toggle"><input type="checkbox" id="u360-electro-chk"' + (prot.electrodependiente ? ' checked' : '') + '> <span>⚡ Residente Electrodependiente (prohíbe corte eléctrico)</span></label>' +
+            '<input type="text" id="u360-electro-nota" value="' + esc(prot.nota || '') + '" placeholder="Nota médica / respaldo SEC..." style="flex:1;min-width:190px;padding:6px 9px;font-size:0.8rem;">' +
+            '<button type="button" id="btn-u360-save-prot" class="btn-ghost btn-sm">💾 Guardar Protección</button>' +
+            '<button type="button" id="btn-u360-add-conv" class="btn-emerald btn-sm">+ Pactar Convenio</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    const contactHtml =
+      '<div class="u360-legal-box">' +
+        '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+          '<strong>👤 Contacto, Pagadores Habituales &amp; Diccionario (' + dictMatches.length + ')</strong>' +
+          '<div class="row-actions">' +
+            (waLink ? ('<a href="' + esc(waLink) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">💬 WhatsApp ↗</a>') : '') +
+            (mailPrimary ? ('<a href="mailto:' + esc(mailPrimary) + '" class="btn-ghost btn-sm">✉️ Correo ↗</a>') : '') +
+          '</div>' +
+        '</div>' +
+        (ctrlUnit ? ('<div class="muted-text" style="font-size:0.8rem;margin-top:4px;">Titular CF: <strong>' + esc(ctrlUnit.residente || '--') + '</strong>' + (ctrlUnit.rut ? (' · RUT ' + esc(ctrlUnit.rut)) : '') + (waPhone ? (' · Tel: +' + esc(waPhone)) : '') + (mailPrimary ? (' · ' + esc(mailPrimary)) : '') + '</div>') : '<div class="muted-text" style="font-size:0.78rem;margin-top:4px;">Cartola anonimizada activa (usa Directorio o GCO Control para vincular datos privados).</div>') +
+        (dictMatches.length > 0
+          ? '<div class="u360-pill-row">' + dictMatches.map((d) => '<span class="badge-pill ' + (d.multiUnidad ? 'badge-warn' : 'badge-muted') + '">' + esc(d.tipoClave) + ': ' + esc(d.clave) + ' (' + (d.pagosHist || 1) + 'x' + (d.multiUnidad ? ' · Multi-Unidad' : '') + ')</span>').join('') + '</div>'
+          : '') +
+        (convMatches.length > 0
+          ? '<div class="muted-text" style="font-size:0.79rem;margin-top:6px;"><strong>Convenios de esta unidad:</strong> ' + convMatches.map((c) => esc(c.estado) + ' ' + fmtClp(c.montoTotal) + ' (' + c.cuotasPagadas + '/' + c.cuotasTotales + ')').join(' · ') + '</div>'
+          : '') +
+        (logMatches.length > 0
+          ? '<div class="muted-text" style="font-size:0.79rem;margin-top:6px;"><strong>Últimos abonos conciliados vía API:</strong> ' + logMatches.slice(0, 4).map((p) => esc(p.fecha) + ' ' + fmtClp(p.monto) + (p.operacion ? (' Op.' + esc(p.operacion)) : '')).join(' · ') + '</div>'
+          : '') +
+      '</div>';
+
+    let html = '';
+    if (!finUnit && dictMatches.length === 0 && logMatches.length === 0 && !ctrlUnit) {
+      html = '<p class="muted-text">No hay registros financieros cargados para esta unidad en ComunidadFeliz.</p>';
+    } else {
+      if (finUnit) {
+        html +=
+          '<div class="kpi-strip" style="margin-bottom:14px;">' +
+            '<div class="kpi-box"><div class="kpi-label">Prorrateo Total</div><div class="kpi-val">' + esc(Number(finUnit.prorrateoPct || 0).toFixed(3)) + '%</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Balance Actual</div><div class="kpi-val" style="color:' + (finUnit.balanceActual < 0 ? 'var(--red)' : 'var(--emerald)') + ';">' + fmtClp(finUnit.balanceActual) + '</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Subunidades</div><div class="kpi-val" style="font-size:0.95rem;">' + esc(subs || 'Sin subunidades') + '</div></div>' +
+          '</div>';
+      }
+      html += legalHtml + contactHtml;
+      if (finUnit) {
+        html +=
+          (meses.length > histCount && histCount > 0 ? '<p class="muted-text" style="margin-bottom:8px;font-size:0.78rem;">Mostrando los últimos ' + histCount + ' meses de detalle por unidad (el resumen global del edificio conserva ' + meses.length + ' meses).</p>' : '') +
+          '<div class="fin-table-wrap"><table class="fin-table">' +
+            '<thead><tr><th>Mes</th><th>GC Egresos</th><th>F. Reserva</th><th>Otros Fondos</th><th>Total Mes</th><th>Cap. Atrasado</th><th>Total Cobrado</th><th>Pagado</th><th>Saldo Pend.</th><th>Forma Pago</th><th>Estado</th></tr></thead><tbody>';
+        meses.slice().reverse().forEach((m) => {
+          const h = hist[m.periodo];
+          if (!h) return;
+          const mora = hVal(h, 'mesesMora', 'mm');
+          const badgeCls = mora === 0 ? 'badge-pill' : (mora === 1 ? 'badge-warn' : 'badge-crit');
+          html +=
+            '<tr>' +
+              '<td><strong>' + esc(m.periodo) + '</strong></td>' +
+              '<td>' + fmtClp(hVal(h, 'gastoComunEgresos', 'gc')) + '</td>' +
+              '<td>' + fmtClp(hVal(h, 'fondoReserva', 'fr')) + '</td>' +
+              '<td>' + fmtClp(hVal(h, 'otrosFondos', 'of')) + '</td>' +
+              '<td>' + fmtClp(hVal(h, 'totalMes', 'tm')) + '</td>' +
+              '<td>' + fmtClp(hVal(h, 'capitalAtrasado', 'ca')) + '</td>' +
+              '<td>' + fmtClp(hVal(h, 'totalCobrado', 'tc')) + '</td>' +
+              '<td style="color:var(--emerald);">' + fmtClp(hVal(h, 'pagado', 'pg')) + '</td>' +
+              '<td style="color:' + (hVal(h, 'saldoPendiente', 'sp') > 0 ? 'var(--amber)' : 'var(--text-muted)') + ';">' + fmtClp(hVal(h, 'saldoPendiente', 'sp')) + '</td>' +
+              '<td>' + esc(hStr(h, 'formaPago', 'fm') || '--') + '</td>' +
+              '<td><span class="badge-pill ' + badgeCls + '">' + esc(hStr(h, 'estado', 'es')) + (mora > 0 ? ' (' + mora + 'm)' : '') + '</span></td>' +
+            '</tr>';
+        });
+        html += '</tbody></table></div>';
+      }
+    }
+
+    openModal('Ficha 360° — Unidad ' + (finUnit ? finUnit.unidad : unitCode), html);
+
+    const saveProtBtn = $('btn-u360-save-prot');
+    if (saveProtBtn) {
+      saveProtBtn.addEventListener('click', async () => {
+        if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+        if (!g.emergenciasChecklist.proteccionesLegales || typeof g.emergenciasChecklist.proteccionesLegales !== 'object') {
+          g.emergenciasChecklist.proteccionesLegales = {};
+        }
+        const electroOn = Boolean($('u360-electro-chk') && $('u360-electro-chk').checked);
+        const notaVal = String(($('u360-electro-nota') && $('u360-electro-nota').value) || '').trim();
+        if (electroOn || notaVal) {
+          g.emergenciasChecklist.proteccionesLegales[uk] = {
+            electrodependiente: electroOn,
+            nota: notaVal,
+            actualizadoEn: new Date().toISOString().slice(0, 10),
+          };
+        } else {
+          delete g.emergenciasChecklist.proteccionesLegales[uk];
+        }
+        persistLocalGemelo(g);
+        renderTabFinanzas();
+        renderTabAsamblea();
+        await syncCurrentToCloud();
+        openUnitHistoryModal(g, unitCode);
+      });
+    }
+    const addConvBtn = $('btn-u360-add-conv');
+    if (addConvBtn) {
+      addConvBtn.addEventListener('click', () => {
+        openNewConvenioModal(g, (finUnit ? finUnit.unidad : unitCode), legal ? legal.saldoPendiente : 0, () => {
+          renderTabFinanzas();
+          renderTabAsamblea();
+          syncCurrentToCloud();
+        });
+      });
+    }
   }
+  const openUnit360Modal = openUnitHistoryModal;
 
   /* ======================================================================
      TAB 1: EDIFICIO & PISOS
@@ -2328,6 +2593,7 @@
     const lastPer = state.finPeriod || (finMeses.length ? finMeses[finMeses.length - 1].periodo : '');
     const unidades = (fin && Array.isArray(fin.unidades)) ? fin.unidades : [];
 
+    const baselines = buildCommunityGGCCBaselinesIntranet(g, lastPer);
     const mora12 = [];
     const mora3Plus = [];
     unidades.forEach((u) => {
@@ -2335,8 +2601,9 @@
       const sp = h ? Number(hVal(h, 'saldoPendiente', 'sp') || 0) : Math.max(0, Number(u.balanceActual || 0));
       const mm = h ? Number(hVal(h, 'mesesMora', 'mm') || 0) : (sp > 500 ? 1 : 0);
       if (sp <= 500 && mm <= 0) return;
-      const rec = { unidad: u.unidad, deuda: sp, meses: Math.max(1, mm) };
-      if (rec.meses >= 3) mora3Plus.push(rec);
+      const legal = evaluateUnitLegalStatusIntranet(g, u, lastPer, baselines);
+      const rec = { unidad: u.unidad, deuda: sp, meses: Math.max(1, mm), legal };
+      if (rec.meses >= 3 || legal.cumpleCorteMonto) mora3Plus.push(rec);
       else mora12.push(rec);
     });
     mora12.sort((a, b) => b.deuda - a.deuda);
@@ -2388,12 +2655,23 @@
           '</div>' +
           (mora3Plus.length === 0
             ? '<p class="muted-text" style="font-size:0.82rem;">✓ Sin unidades con 3 o más meses impagos.</p>'
-            : '<div class="ops-list" style="max-height:190px;">' + mora3Plus.slice(0, 12).map((u, idx) => (
-                '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + u.meses + 'm (' + fmtClp(u.deuda) + ')</span>' +
-                  '<button type="button" class="btn-ghost btn-sm conv-hard-btn" data-m3="' + idx + '">⚖️ Carta/Convenio</button>' +
-                '</div>'
-              )).join('') + '</div>') +
+            : '<div class="ops-list" style="max-height:210px;">' + mora3Plus.slice(0, 15).map((u, idx) => {
+                const lg = u.legal || {};
+                const shieldBadge = lg.isElectro
+                  ? '<span class="badge-pill badge-electro">⚡ Electrodep.</span>'
+                  : (lg.hasConvenio
+                    ? '<span class="badge-pill">🤝 Convenio</span>'
+                    : (lg.alertaErroneaCF
+                      ? '<span class="badge-pill badge-warn">⚠️ ' + lg.mesesRealesEquivalentes + ' GGCC (&lt;3)</span>'
+                      : '<span class="badge-pill badge-crit">⚖️ Corte Legal</span>'));
+                return '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + fmtClp(u.deuda) + ' ' + shieldBadge + '</span>' +
+                  '<div class="row-actions">' +
+                    '<button type="button" class="btn-ghost btn-sm conv-360-btn" data-u="' + esc(u.unidad) + '">🔍 360°</button>' +
+                    '<button type="button" class="btn-ghost btn-sm conv-hard-btn" data-m3="' + idx + '">⚖️ Carta</button>' +
+                  '</div>' +
+                '</div>';
+              }).join('') + '</div>') +
         '</div>' +
       '</div>' +
       (convenios.length > 0
@@ -2418,6 +2696,9 @@
     });
     wrap.querySelectorAll('.conv-hard-btn').forEach((b) => {
       b.addEventListener('click', () => openNoticeComposer(mora3Plus[Number(b.getAttribute('data-m3'))], true));
+    });
+    wrap.querySelectorAll('.conv-360-btn').forEach((b) => {
+      b.addEventListener('click', () => openUnit360Modal(g, b.getAttribute('data-u')));
     });
     wrap.querySelectorAll('.conv-step-btn').forEach((b) => {
       b.addEventListener('click', () => {
@@ -2519,12 +2800,19 @@
           '<div class="ops-row"><div class="row-actions" style="justify-content:space-between;"><strong>' + esc(f.nombre) + '</strong><span class="badge-pill ' + (f.saldoMes < 0 ? 'badge-crit' : 'badge-pill') + '">Saldo: ' + fmtClp(f.saldoMes) + '</span></div><div class="muted-text" style="font-size:0.78rem;">Ref ' + esc(f.periodoRef) + ' · Cobrado mes: ' + fmtClp(f.cobradoMes) + ' · Recaudado: ' + fmtClp(f.recaudadoMes) + '</div></div>'
         )).join('');
 
+    const baselinesTab = buildCommunityGGCCBaselinesIntranet(g, activePer);
+    const legalList = (fin.unidades || []).map((u) => evaluateUnitLegalStatusIntranet(g, u, activePer, baselinesTab));
+    const cntCorteLegal = legalList.filter((l) => l.cumpleCorteLegal).length;
+    const cntProtegidos = legalList.filter((l) => l.bloqueoLegalCorte !== null).length;
+
     const moraChips = [
       { id: 'ALL', lbl: 'Todas (' + (fin.unidades || []).length + ')' },
       { id: '0', lbl: 'Al día (' + (pm.unidadesAlDia || 0) + ')' },
       { id: '1', lbl: '1 mes (' + (pm.unidadesMora1 || 0) + ')' },
       { id: '2', lbl: '2 meses (' + (pm.unidadesMora2 || 0) + ')' },
       { id: '3', lbl: '3+ meses (' + (pm.unidadesMora3Plus || 0) + ')' },
+      { id: 'CORTE', lbl: '⚖️ Corte Legal (' + cntCorteLegal + ')' },
+      { id: 'PROTEGIDO', lbl: '⚡ Protegidos (' + cntProtegidos + ')' },
     ];
     $('finanzas-mora-chips').innerHTML = moraChips.map((c) => (
       '<button type="button" class="chip-btn' + (state.finMoraFilter === c.id ? ' active' : '') + '" data-mf="' + c.id + '">' + esc(c.lbl) + '</button>'
@@ -2544,12 +2832,16 @@
     const fin = g.finanzasGC;
     if (!fin) return;
     const q = norm($('search-fin-units').value);
+    const baselines = buildCommunityGGCCBaselinesIntranet(g, activePer);
     const rows = (fin.unidades || []).filter((u) => {
       const h = (u.historial && u.historial[activePer]) || {};
       const mora = hVal(h, 'mesesMora', 'mm');
+      const legal = evaluateUnitLegalStatusIntranet(g, u, activePer, baselines);
       if (state.finMoraFilter !== 'ALL') {
-        if (state.finMoraFilter === '3' && mora < 3) return false;
-        if (state.finMoraFilter !== '3' && String(mora) !== state.finMoraFilter) return false;
+        if (state.finMoraFilter === 'CORTE' && !legal.cumpleCorteLegal) return false;
+        else if (state.finMoraFilter === 'PROTEGIDO' && legal.bloqueoLegalCorte === null) return false;
+        else if (state.finMoraFilter === '3' && mora < 3) return false;
+        else if (state.finMoraFilter !== 'CORTE' && state.finMoraFilter !== 'PROTEGIDO' && state.finMoraFilter !== '3' && String(mora) !== state.finMoraFilter) return false;
       }
       if (!q) return true;
       const subsTxt = (u.subunidades || []).map((s) => s.nombre).join(' ');
@@ -2561,15 +2853,25 @@
       return;
     }
 
-    let html = '<table class="fin-table"><thead><tr><th>Unidad</th><th>Prorrateo</th><th>Subunidades</th><th>Emisión Mes</th><th>Cap. Atrasado</th><th>Total Cobrado</th><th>Pagado</th><th>Saldo Pendiente</th><th>Forma Pago</th><th>Mora</th></tr></thead><tbody>';
+    let html = '<table class="fin-table"><thead><tr><th>Unidad</th><th>Prorrateo</th><th>Subunidades</th><th>Emisión Mes</th><th>Cap. Atrasado</th><th>Total Cobrado</th><th>Pagado</th><th>Saldo Pendiente</th><th>Forma Pago</th><th>Mora</th><th>Escudo Legal / Voto</th></tr></thead><tbody>';
     rows.forEach((u) => {
       const h = (u.historial && u.historial[activePer]) || {};
       const mora = hVal(h, 'mesesMora', 'mm');
+      const legal = evaluateUnitLegalStatusIntranet(g, u, activePer, baselines);
       const subs = (u.subunidades || []).map((s) => s.nombre).join(', ');
       const bCls = mora === 0 ? 'badge-pill' : (mora === 1 ? 'badge-warn' : 'badge-crit');
       const moraLbl = mora === 0 ? 'Al día' : (mora >= 3 ? '3+ meses' : mora + ' mes' + (mora > 1 ? 'es' : ''));
+      const legalPill = legal.isElectro
+        ? '<span class="badge-pill badge-electro">⚡ Electrodep.</span>'
+        : (legal.hasConvenio
+          ? '<span class="badge-pill">🤝 Convenio</span>'
+          : (legal.alertaErroneaCF
+            ? '<span class="badge-pill badge-warn">⚠️ &lt;3 GGCC (' + legal.mesesRealesEquivalentes + 'm)</span>'
+            : (legal.cumpleCorteLegal
+              ? '<span class="badge-pill badge-crit">⚖️ Corte Legal</span>'
+              : (legal.esHabilAsamblea ? '<span class="badge-pill badge-muted">🗳️ Hábil</span>' : '<span class="badge-pill badge-warn">🚫 Inhábil</span>'))));
       html +=
-        '<tr data-fin-unit="' + esc(u.unidad) + '">' +
+        '<tr data-fin-unit="' + esc(u.unidad) + '" title="Clic para abrir Ficha 360°">' +
           '<td><strong>' + esc(u.unidad) + '</strong></td>' +
           '<td>' + Number(u.prorrateoPct || 0).toFixed(3) + '%</td>' +
           '<td>' + esc(subs || '--') + '</td>' +
@@ -2580,6 +2882,7 @@
           '<td style="color:' + (hVal(h, 'saldoPendiente', 'sp') > 0 ? 'var(--amber)' : 'var(--text-muted)') + ';">' + fmtClp(hVal(h, 'saldoPendiente', 'sp')) + '</td>' +
           '<td>' + esc(hStr(h, 'formaPago', 'fm') || '--') + '</td>' +
           '<td><span class="badge-pill ' + bCls + '">' + esc(moraLbl) + '</span></td>' +
+          '<td>' + legalPill + '</td>' +
         '</tr>';
     });
     html += '</tbody></table>';
@@ -2692,6 +2995,193 @@
     renderConciliacionBandeja();
   }
 
+  function detectSpecialBankItem(g, it) {
+    if (!it) return null;
+    if (it.categoriaEspecial) {
+      return { tipo: it.categoriaEspecial, label: it.etiquetaEspecial || it.categoriaEspecial };
+    }
+    const gNorm = norm(it.glosa || '');
+    const m = Math.round(Number(it.monto || 0));
+    const isAp = norm(g && g.edificioId) === 'ap-8492k' || norm(g && g.nombre).indexOf('anibal pinto') !== -1;
+    if (/\b(quincho|sala multiuso|espacio comun|reserva quincho)\b/.test(gNorm) || (isAp && [5000, 10000, 15000, 20000, 25000, 30000].indexOf(m) !== -1)) {
+      const hrs = (m >= 5000 && m <= 30000 && m % 5000 === 0) ? (m / 5000) : 0;
+      return { tipo: 'QUINCHO', label: hrs ? ('🍖 Quincho (' + hrs + (hrs === 1 ? ' hr)' : ' hrs)')) : '🍖 Quincho / Espacio Común' };
+    }
+    if (/\bmudanza\b/.test(gNorm) || (isAp && m === 50000)) {
+      return { tipo: 'MUDANZA', label: '🚚 Mudanza / Garantía' };
+    }
+    return null;
+  }
+
+  function openMultiUnitSplitModal(idx) {
+    const g = getCurrentGemelo();
+    const items = state.concilItems || [];
+    const orig = items[idx];
+    if (!orig) return;
+
+    const totalMonto = Math.round(Number(orig.monto || 0));
+    const units = state.concilUnits || [];
+    const findUnitByText = (txt) => {
+      const tk = extractUnitFinKey(txt);
+      return units.find((u) => extractUnitFinKey(u.unidad) === tk || norm(u.unidad) === norm(txt)) || null;
+    };
+
+    const seedUnits = Array.isArray(orig.candidatasMultiUnidad) && orig.candidatasMultiUnidad.length >= 2
+      ? orig.candidatasMultiUnidad
+      : (orig.candidatasMultiUnidad && orig.candidatasMultiUnidad.length === 1 ? [orig.candidatasMultiUnidad[0], ''] : ['', '']);
+
+    let splitRows = seedUnits.map((cand) => {
+      const fu = cand ? findUnitByText(cand) : null;
+      return {
+        propertyId: fu ? fu.propertyId : null,
+        unidad: fu ? fu.unidad : '',
+        deuda: fu ? Number(fu.deuda || 0) : 0,
+        monto: 0,
+      };
+    });
+
+    // Auto-sugerencia inicial por deuda exacta si la suma de deudas calza
+    const sumCandDebt = splitRows.reduce((a, r) => a + (r.deuda > 0 ? r.deuda : 0), 0);
+    if (splitRows.every((r) => r.propertyId) && sumCandDebt === totalMonto) {
+      splitRows.forEach((r) => { r.monto = Math.round(r.deuda); });
+    }
+
+    const renderSplitModal = () => {
+      const assigned = splitRows.reduce((a, r) => a + Math.round(Number(r.monto || 0)), 0);
+      const diff = totalMonto - assigned;
+      const unitOpts = '<option value="">-- Elegir unidad --</option>' +
+        units.map((u) => '<option value="' + esc(u.propertyId) + '">' + esc(u.unidad) + (u.deuda > 0 ? (' (Deuda ' + fmtClp(u.deuda) + ')') : '') + '</option>').join('');
+
+      const rowsHtml = splitRows.map((r, rIdx) => (
+        '<div class="split-row">' +
+          '<select class="split-unit-sel" data-sidx="' + rIdx + '">' + unitOpts + '</select>' +
+          '<input type="number" min="0" step="1" class="split-amt-inp" data-sidx="' + rIdx + '" value="' + (r.monto || '') + '" placeholder="Monto CLP">' +
+          '<button type="button" class="btn-ghost btn-sm split-rm-btn" data-sidx="' + rIdx + '"' + (splitRows.length <= 2 ? ' disabled' : '') + '>✕</button>' +
+        '</div>'
+      )).join('');
+
+      openModal(
+        '✂️ Dividir Transferencia Multi-Unidad',
+        '<div class="u360-legal-box">' +
+          '<div><strong>Fecha:</strong> ' + esc(orig.fecha) + ' · <strong>Transferencia:</strong> ' + fmtClp(totalMonto) + '</div>' +
+          '<div class="muted-text" style="font-size:0.8rem;margin-top:4px;">' + esc(orig.glosa) + (orig.rutDetectado ? (' · RUT ' + esc(orig.rutDetectado)) : '') + '</div>' +
+        '</div>' +
+        '<div class="row-actions" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">' +
+          '<button type="button" id="btn-split-add-row" class="btn-ghost btn-sm">+ Agregar Unidad</button>' +
+          '<button type="button" id="btn-split-auto-debt" class="btn-ghost btn-sm">✨ Auto-distribuir por deuda CF</button>' +
+          '<button type="button" id="btn-split-equal" class="btn-ghost btn-sm">⚖️ Partes iguales</button>' +
+        '</div>' +
+        '<div id="split-rows-wrap">' + rowsHtml + '</div>' +
+        '<div id="split-balance-bar" class="' + (diff === 0 ? 'split-bar-ok' : 'split-bar-err') + '" style="margin-top:10px;">' +
+          'Total transferencia: <strong>' + fmtClp(totalMonto) + '</strong> · Asignado: <strong>' + fmtClp(assigned) + '</strong> · ' +
+          (diff === 0 ? '✓ Cuadre exacto ($0 diferencia)' : ('Diferencia pendiente: ' + fmtClp(diff))) +
+        '</div>' +
+        '<div class="row-actions" style="margin-top:12px;justify-content:flex-end;">' +
+          '<button type="button" id="btn-split-cancel" class="btn-ghost">Cancelar</button>' +
+          '<button type="button" id="btn-split-confirm" class="btn-emerald"' + ((diff !== 0 || splitRows.some((r) => !r.propertyId || Number(r.monto) <= 0)) ? ' disabled' : '') + '>✅ Confirmar División (' + splitRows.length + ' pagos)</button>' +
+        '</div>'
+      );
+
+      const syncButtons = () => {
+        const curAssigned = splitRows.reduce((a, r) => a + Math.round(Number(r.monto || 0)), 0);
+        const curDiff = totalMonto - curAssigned;
+        const bar = $('split-balance-bar');
+        if (bar) {
+          bar.className = curDiff === 0 ? 'split-bar-ok' : 'split-bar-err';
+          bar.innerHTML = 'Total transferencia: <strong>' + fmtClp(totalMonto) + '</strong> · Asignado: <strong>' + fmtClp(curAssigned) + '</strong> · ' + (curDiff === 0 ? '✓ Cuadre exacto ($0 diferencia)' : ('Diferencia pendiente: ' + fmtClp(curDiff)));
+        }
+        const okBtn = $('btn-split-confirm');
+        if (okBtn) okBtn.disabled = curDiff !== 0 || splitRows.some((r) => !r.propertyId || Number(r.monto) <= 0);
+      };
+
+      $('modal-body').querySelectorAll('.split-unit-sel').forEach((sel) => {
+        const rIdx = Number(sel.getAttribute('data-sidx'));
+        if (splitRows[rIdx].propertyId) sel.value = String(splitRows[rIdx].propertyId);
+        sel.onchange = () => {
+          const pid = Number(sel.value || 0);
+          const fu = units.find((u) => Number(u.propertyId) === pid);
+          splitRows[rIdx].propertyId = pid || null;
+          splitRows[rIdx].unidad = fu ? fu.unidad : '';
+          splitRows[rIdx].deuda = fu ? Number(fu.deuda || 0) : 0;
+          syncButtons();
+        };
+      });
+      $('modal-body').querySelectorAll('.split-amt-inp').forEach((inp) => {
+        const rIdx = Number(inp.getAttribute('data-sidx'));
+        inp.oninput = () => {
+          splitRows[rIdx].monto = Math.max(0, Math.round(Number(inp.value || 0)));
+          syncButtons();
+        };
+      });
+      $('modal-body').querySelectorAll('.split-rm-btn').forEach((b) => {
+        b.onclick = () => {
+          if (splitRows.length <= 2) return;
+          splitRows.splice(Number(b.getAttribute('data-sidx')), 1);
+          renderSplitModal();
+        };
+      });
+      $('btn-split-add-row').onclick = () => {
+        splitRows.push({ propertyId: null, unidad: '', deuda: 0, monto: 0 });
+        renderSplitModal();
+      };
+      $('btn-split-auto-debt').onclick = () => {
+        let rem = totalMonto;
+        splitRows.forEach((r, i) => {
+          if (i === splitRows.length - 1) {
+            r.monto = Math.max(0, rem);
+          } else {
+            const take = r.deuda > 0 ? Math.min(rem, Math.round(r.deuda)) : 0;
+            r.monto = take;
+            rem -= take;
+          }
+        });
+        renderSplitModal();
+      };
+      $('btn-split-equal').onclick = () => {
+        const base = Math.floor(totalMonto / splitRows.length);
+        let rem = totalMonto - base * splitRows.length;
+        splitRows.forEach((r, i) => {
+          r.monto = base + (i === splitRows.length - 1 ? rem : 0);
+        });
+        renderSplitModal();
+      };
+      $('btn-split-cancel').onclick = closeModal;
+      $('btn-split-confirm').onclick = () => {
+        const children = splitRows.map((r) => ({
+          hash: orig.hash + '|SPLIT|' + r.unidad,
+          parentHash: orig.hash,
+          isSplitChild: true,
+          splitGroupId: orig.hash,
+          splitOriginal: orig,
+          fecha: orig.fecha,
+          monto: Math.round(r.monto),
+          glosa: 'División (' + r.unidad + ' de ' + fmtClp(totalMonto) + ') · ' + orig.glosa,
+          operacion: orig.operacion,
+          semaforo: 'SEGURO',
+          reglaAplicada: 'SPLIT_MULTI_UNIDAD',
+          motivo: 'Dividido manualmente desde abono multi-unidad (' + fmtClp(totalMonto) + ')',
+          propertyId: r.propertyId,
+          unidad: r.unidad,
+          residenteCF: '',
+          deudaUnidad: r.deuda,
+          candidatasMultiUnidad: [],
+          rutDetectado: orig.rutDetectado || '',
+          titularBanco: orig.titularBanco || '',
+          paymentType: orig.paymentType || 'transference',
+          clavePagador: orig.clavePagador || '',
+          tipoClave: orig.tipoClave || '',
+          manualCurated: true,
+          checked: true,
+        }));
+        items.splice(idx, 1, ...children);
+        closeModal();
+        renderConciliacionBandeja();
+      };
+    };
+
+    renderSplitModal();
+  }
+
   function renderConciliacionBandeja() {
     const items = state.concilItems || [];
     const kpiBox = $('concil-kpis');
@@ -2699,6 +3189,7 @@
     const wrap = $('concil-table-wrap');
     const expBtn = $('btn-cf-export-xlsx');
     const subBtn = $('btn-cf-submit-payments');
+    const gCur = getCurrentGemelo();
 
     if (items.length === 0) {
       kpiBox.classList.add('hidden');
@@ -2741,6 +3232,7 @@
     const lastLoaded = state.concilLastLoadedDate || items.reduce((mx, i) => (i.semaforo === 'DUPLICADO' && i.fecha && i.fecha > mx ? i.fecha : mx), '');
     const isRowNew = (i) => i.semaforo !== 'DUPLICADO' && i.semaforo !== 'IGNORAR' && (!lastLoaded || !i.fecha || i.fecha >= lastLoaded);
     const cntNew = items.filter(isRowNew).length;
+    const cntEsp = items.filter((i) => !i.isSplitChild && Boolean(detectSpecialBankItem(gCur, i))).length;
 
     const filters = [
       { id: 'ALL', lbl: 'Todos (' + items.length + ')' },
@@ -2748,6 +3240,7 @@
       { id: 'SEGURO', lbl: '🟢 Doble Candado (' + cntSeg + ')' },
       { id: 'REVISAR', lbl: '🟡 Revisar (' + cntRev + ')' },
       { id: 'CONFLICTO', lbl: '🔴 Conflictos (' + cntConf + ')' },
+      ...(cntEsp > 0 ? [{ id: 'ESPECIAL', lbl: '🍖 Quincho/Mudanza (' + cntEsp + ')' }] : []),
       { id: 'SKIP', lbl: '⚪ Dup./Web (' + cntSkip + ')' },
     ];
     $('concil-filter-chips').innerHTML = filters.map((f) => (
@@ -2782,6 +3275,7 @@
 
     const visible = items.filter((it) => {
       if (state.concilFilter === 'NEW') return isRowNew(it);
+      if (state.concilFilter === 'ESPECIAL') return !it.isSplitChild && Boolean(detectSpecialBankItem(gCur, it));
       if (state.concilFilter === 'SEGURO') return it.semaforo === 'SEGURO';
       if (state.concilFilter === 'REVISAR') return it.semaforo === 'REVISAR';
       if (state.concilFilter === 'CONFLICTO') return it.semaforo === 'CONFLICTO';
@@ -2828,6 +3322,15 @@
       const gmailBtn = canSearchGmail
         ? '<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;padding:3px 7px;font-size:0.72rem;" data-gmail-idx="' + idx + '" title="Buscar comprobante en Gmail por monto y fecha">📧 Gmail</button>'
         : '';
+      const espInfo = (!it.isSplitChild && canSearchGmail) ? detectSpecialBankItem(gCur, it) : null;
+      const espHtml = espInfo
+        ? ('<div style="margin-top:3px;"><span class="badge-pill ' + (espInfo.tipo === 'MUDANZA' ? 'badge-mudanza' : 'badge-quincho') + '">' + esc(espInfo.label) + '</span> <button type="button" class="btn-ghost btn-sm" style="padding:2px 6px;font-size:0.69rem;" data-skip-esp="' + idx + '" title="Marcar como cobro extraordinario (no imputar como GC)">⚪ Ignorar</button></div>')
+        : '';
+      const splitBtn = (!it.isSplitChild && canSearchGmail)
+        ? ('<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;margin-left:3px;padding:3px 7px;font-size:0.72rem;" data-split-idx="' + idx + '" title="Dividir una transferencia entre 2 o más unidades">✂️ Dividir</button>')
+        : (it.isSplitChild
+          ? ('<div style="margin-top:3px;"><span class="badge-pill">✂️ Dividido</span> <button type="button" class="btn-ghost btn-sm" style="padding:2px 6px;font-size:0.69rem;" data-unsplit-idx="' + idx + '">↩️ Deshacer</button></div>')
+          : '');
       const curatedTag = it.manualCurated ? '<div style="margin-top:3px;"><span class="badge-pill">✓ Curado manual</span></div>' : '';
       let hintHtml = '';
       if (it.gmailHint) {
@@ -2868,7 +3371,7 @@
             '<div class="muted-text" style="font-size:0.73rem;">' + esc(it.motivo) + '</div>' +
             hintHtml +
           '</td>' +
-          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + (gmailBtn ? ('<div>' + gmailBtn + '</div>') : '') + '</td>' +
+          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + espHtml + ((gmailBtn || splitBtn) ? ('<div>' + gmailBtn + splitBtn + '</div>') : '') + '</td>' +
           '<td><select class="concil-select-unit" data-uidx="' + idx + '">' + unitOptsHtml + '</select></td>' +
           '<td><select class="concil-select-unit" style="min-width:110px;" data-tidx="' + idx + '">' +
             '<option value="transference"' + (it.paymentType === 'transference' ? ' selected' : '') + '>Transferencia</option>' +
@@ -2897,8 +3400,34 @@
     });
     wrap.querySelectorAll('[data-gmail-idx]').forEach((btn) => {
       btn.onclick = () => {
-        const gCur = getCurrentGemelo();
         openGmailSearchModal(gCur, Number(btn.getAttribute('data-gmail-idx')));
+      };
+    });
+    wrap.querySelectorAll('[data-split-idx]').forEach((btn) => {
+      btn.onclick = () => openMultiUnitSplitModal(Number(btn.getAttribute('data-split-idx')));
+    });
+    wrap.querySelectorAll('[data-unsplit-idx]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-unsplit-idx'));
+        const item = items[idx];
+        if (!item || !item.splitGroupId || !item.splitOriginal) return;
+        const firstIdx = items.findIndex((x) => x.splitGroupId === item.splitGroupId);
+        const origRec = item.splitOriginal;
+        const kept = items.filter((x) => x.splitGroupId !== item.splitGroupId);
+        kept.splice(firstIdx >= 0 ? firstIdx : 0, 0, origRec);
+        state.concilItems = kept;
+        renderConciliacionBandeja();
+      };
+    });
+    wrap.querySelectorAll('[data-skip-esp]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-skip-esp'));
+        if (!items[idx]) return;
+        items[idx].checked = false;
+        items[idx].propertyId = null;
+        items[idx].semaforo = 'IGNORAR';
+        items[idx].motivo = 'Marcado como ingreso especial (Quincho / Mudanza) — excluido de GC';
+        renderConciliacionBandeja();
       };
     });
     wrap.querySelectorAll('[data-gquick-idx]').forEach((btn) => {
@@ -4135,6 +4664,9 @@
     const asamb = (g && g.asamblea) || {};
     const f = (g && g.fichaLegal) || {};
     const finMap = getFinUnitMap(g);
+    const finMeses = (g && g.finanzasGC && g.finanzasGC.meses) || [];
+    const lastFinPer = finMeses.length ? finMeses[finMeses.length - 1].periodo : '';
+    const baselines = buildCommunityGGCCBaselinesIntranet(g, lastFinPer);
     const quorumUnits = [];
     (g.nivelesUnidades || []).forEach((nv) => {
       (nv.unidades || []).forEach((u) => {
@@ -4142,7 +4674,9 @@
         if (d.indexOf('habitacional') !== -1 || d.indexOf('oficina') !== -1) {
           const fu = finMap[extractUnitFinKey(u.codigo)];
           const prorr = Number(u.prorrateo || (fu && fu.prorrateo) || 0);
-          quorumUnits.push({ codigo: u.codigo, prorrateo: prorr });
+          const legal = fu ? evaluateUnitLegalStatusIntranet(g, fu, lastFinPer, baselines) : null;
+          const esHabil = legal ? legal.esHabilAsamblea : true;
+          quorumUnits.push({ codigo: u.codigo, prorrateo: prorr, esHabil: esHabil });
         }
       });
     });
@@ -4150,11 +4684,17 @@
     const totalQuorum = quorumUnits.length || Number(asamb.totalUnidadesQuorum) || Number((f.totales && f.totales.departamentos) || 0) || 1;
     const useProrrateo = sumDefinedProrr > 0.2;
     const presentUnits = quorumUnits.filter((q) => state.quorumPresentMap[g.edificioId + ':' + q.codigo]);
+    const habilPresentUnits = presentUnits.filter((q) => q.esHabil);
     const presentCount = presentUnits.length;
+    const habilPresentCount = habilPresentUnits.length;
     const presentProrrSum = presentUnits.reduce((acc, q) => acc + q.prorrateo, 0);
+    const habilProrrSum = habilPresentUnits.reduce((acc, q) => acc + q.prorrateo, 0);
     const presentProrrPct = useProrrateo
       ? Math.round(presentProrrSum * 10000) / 100
       : Math.round((presentCount / totalQuorum) * 10000) / 100;
+    const habilProrrPct = useProrrateo
+      ? Math.round(habilProrrSum * 10000) / 100
+      : Math.round((habilPresentCount / totalQuorum) * 10000) / 100;
 
     return {
       quorumUnits,
@@ -4162,8 +4702,10 @@
       useProrrateo,
       presentUnits,
       presentCount,
+      habilPresentCount,
       presentProrrSum,
       quorumPct: presentProrrPct,
+      habilQuorumPct: habilProrrPct,
     };
   }
 
@@ -4525,19 +5067,20 @@
         baseTitle: 'Calculadora de Quórum en Vivo por Derechos (Ley 21.442)',
         html:
           '<div class="kpi-strip">' +
-            '<div class="kpi-box"><div class="kpi-label">Unidades Presentes / Poder</div><div class="kpi-val">' + presentCount + ' / ' + totalQuorum + '</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Unidades Presentes / Poder</div><div class="kpi-val">' + presentCount + ' / ' + totalQuorum + '</div><div class="kpi-sub">Hábiles c/ voto (Art. 15): ' + qCtx.habilPresentCount + ' (' + qCtx.habilQuorumPct.toFixed(1) + '%)</div></div>' +
             '<div class="kpi-box"><div class="kpi-label">% Derechos Representados</div><div class="kpi-val" style="color:' + (quorumPct >= 33 ? 'var(--emerald)' : 'var(--amber)') + ';">' + quorumPct.toFixed(2) + '%</div><div class="kpi-sub">' + (useProrrateo ? 'Cálculo exacto por prorrateo' : 'Cálculo equitativo por unidad') + '</div></div>' +
             '<div class="kpi-box"><div class="kpi-label">Asamblea Ordinaria (≥33%)</div><div class="kpi-val" style="font-size:1.1rem;">' + (quorumPct >= 33 ? '✓ Constituye' : 'En espera') + '</div></div>' +
             '<div class="kpi-box"><div class="kpi-label">Extraordinaria (≥50% / 66%)</div><div class="kpi-val" style="font-size:1.1rem;">' + (quorumPct >= 66 ? '✓ Quórum Reforzado' : (quorumPct >= 50 ? '✓ Mayoría Absoluta' : 'Bajo 50%')) + '</div></div>' +
           '</div>' +
-          '<div class="row-actions no-print" style="justify-content:space-between;"><p class="muted-text">Toca cada unidad a medida que acreditan asistencia o poder:</p><button type="button" id="btn-clear-quorum" class="btn-ghost btn-sm">Limpiar marcas</button></div>' +
+          '<div class="row-actions no-print" style="justify-content:space-between;"><p class="muted-text">Toca cada unidad a medida que acreditan asistencia o poder (marcadas Art. 15 = inhabilitadas de voto sin convenio):</p><button type="button" id="btn-clear-quorum" class="btn-ghost btn-sm">Limpiar marcas</button></div>' +
           '<div class="quorum-grid">' +
             (quorumUnits.length > 0
               ? quorumUnits.map((q) => {
                   const key = g.edificioId + ':' + q.codigo;
                   const on = Boolean(state.quorumPresentMap[key]);
                   const pctTxt = q.prorrateo ? ('<br><span style="font-size:0.68rem;opacity:0.78;">' + (q.prorrateo * 100).toFixed(2) + '%</span>') : '';
-                  return '<button type="button" class="quorum-unit' + (on ? ' present' : '') + '" data-qkey="' + esc(key) + '">' + esc(q.codigo) + pctTxt + '</button>';
+                  const inhTag = !q.esHabil ? '<span class="quorum-inhabil-tag">Inhábil Art.15</span>' : '';
+                  return '<button type="button" class="quorum-unit' + (on ? ' present' : '') + (!q.esHabil ? ' inhabil' : '') + '" data-qkey="' + esc(key) + '">' + esc(q.codigo) + pctTxt + inhTag + '</button>';
                 }).join('')
               : '<p class="muted-text">Carga los pisos y unidades del edificio para marcar asistencia unidad por unidad.</p>') +
           '</div>',
@@ -4916,8 +5459,28 @@
         state.activeTab = tab;
         document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
         document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + tab));
+        if (tab === 'directorio') renderTabDirectorio();
       });
     });
+
+    const btnGlobalSearch = $('btn-global-search');
+    if (btnGlobalSearch) btnGlobalSearch.addEventListener('click', openGlobalSearchModal);
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+        if (!state.token || $('view-login') && !$('view-login').classList.contains('hidden')) return;
+        e.preventDefault();
+        openGlobalSearchModal();
+      }
+    });
+    const searchDirInp = $('search-directorio');
+    if (searchDirInp) {
+      searchDirInp.addEventListener('input', () => {
+        state.dirSearch = searchDirInp.value;
+        renderTabDirectorio();
+      });
+    }
+    const btnAddDirContact = $('btn-add-dir-contact');
+    if (btnAddDirContact) btnAddDirContact.addEventListener('click', () => openAddDirectoryContactModal(getCurrentGemelo()));
 
     // Capas torre
     $('layer-switcher').querySelectorAll('[data-layer]').forEach((btn) => {
@@ -5570,44 +6133,7 @@
     // #2 Botón + Registrar Convenio Ley 21.442
     const btnAddConv = $('btn-add-convenio');
     if (btnAddConv) {
-      btnAddConv.addEventListener('click', () => {
-        const g = getCurrentGemelo();
-        if (!g) return;
-        openModal(
-          '⚖️ Registrar Convenio de Pago — ' + g.nombre,
-          '<form id="add-conv-form" class="stack-form">' +
-            '<div class="two-col-grid">' +
-              '<label class="field"><span>Unidad (N° Depto / Oficina)</span><input name="unidad" placeholder="Ej. 304" required></label>' +
-              '<label class="field"><span>Monto Pactado (CLP)</span><input name="montoTotal" type="number" min="1" required></label>' +
-              '<label class="field"><span>Total Cuotas</span><input name="cuotasTotales" type="number" min="1" max="24" value="3" required></label>' +
-              '<label class="field"><span>Próximo Vencimiento</span><input name="proximoVencimiento" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
-            '</div>' +
-            '<label class="field"><span>Condiciones / Nota</span><input name="nota" placeholder="Ej. Pie $150.000 + 3 cuotas junto con GC"></label>' +
-            '<button type="submit" class="btn-emerald">💾 Guardar Convenio</button>' +
-          '</form>'
-        );
-        $('add-conv-form').onsubmit = (e) => {
-          e.preventDefault();
-          const fm = e.target;
-          if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
-          if (!Array.isArray(g.emergenciasChecklist.convenios)) g.emergenciasChecklist.convenios = [];
-          g.emergenciasChecklist.convenios.unshift({
-            id: 'CONV-' + Date.now(),
-            unidad: fm.unidad.value.trim(),
-            montoTotal: Number(fm.montoTotal.value || 0),
-            cuotasTotales: Number(fm.cuotasTotales.value || 1),
-            cuotasPagadas: 0,
-            proximoVencimiento: fm.proximoVencimiento.value,
-            nota: fm.nota.value.trim(),
-            estado: 'Vigente',
-          });
-          g._dirtyConvenios = true;
-          persistLocalGemelo(g);
-          closeModal();
-          renderConveniosPanel(g);
-          syncCurrentToCloud();
-        };
-      });
+      btnAddConv.addEventListener('click', () => openNewConvenioModal(getCurrentGemelo(), '', 0));
     }
 
     // #3 Lámina A4 de Emergencia para Conserjería
@@ -5787,17 +6313,18 @@
       const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
       if (selected.length === 0) return;
       const rows = selected.map((it) => ({
-        Unidad: it.unidad,
+        Folio: '',
+        Propiedad: it.unidad,
+        'Monto a pagar': Math.round(Number(it.monto || 0)),
         'Fecha de pago': it.fecha,
-        Monto: it.monto,
         'Medio de pago': it.paymentType === 'deposit' ? 'Depósito' : (it.paymentType === 'cheque' ? 'Cheque' : 'Transferencia'),
-        'Número de pago': it.operacion || '',
-        Glosa: it.glosa,
+        'Número documento de pago': it.operacion || '',
+        'Comentarios del pago': String(it.glosa || '').replace(/[\r\n]+/g, ' ').replace(/,/g, ' ').trim().slice(0, 75),
       }));
       const ws = window.XLSX.utils.json_to_sheet(rows);
       const wb = window.XLSX.utils.book_new();
       window.XLSX.utils.book_append_sheet(wb, ws, 'Pagos_Conciliados');
-      window.XLSX.writeFile(wb, (g ? g.edificioId : 'GCO') + '_pagos_conciliados_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      window.XLSX.writeFile(wb, (g ? g.edificioId : 'GCO') + '_planilla_masiva_cf_' + new Date().toISOString().slice(0, 10) + '.xlsx');
     });
 
     $('btn-cf-submit-payments').addEventListener('click', async () => {
@@ -6223,6 +6750,300 @@
     win.document.open();
     win.document.write(html);
     win.document.close();
+  }
+
+  /* ======================================================================
+     RONDA 19: BUSCADOR GLOBAL CTRL+K & DIRECTORIO UNIFICADO
+     ====================================================================== */
+  function openGlobalSearchModal() {
+    openModal(
+      '🔍 Buscador Global GCO (Ctrl+K)',
+      '<input type="search" id="gsearch-inp" class="gsearch-input" placeholder="Busca unidad (ej. 304), residente, RUT, equipo, ticket o proveedor...">' +
+      '<div id="gsearch-results" style="max-height:420px;overflow-y:auto;"></div>'
+    );
+    const inp = $('gsearch-inp');
+    const out = $('gsearch-results');
+
+    const renderResults = () => {
+      const q = norm(inp.value);
+      const gemelos = Object.values(state.gemelosById || {});
+      const snap = state.adminSnapshot || {};
+      const actions = [];
+
+      // 1. Comunidades
+      const commMatches = gemelos.filter((g) => !q || norm(g.nombre + ' ' + g.edificioId + ' ' + g.comuna).indexOf(q) !== -1).slice(0, 4);
+      // 2. Unidades & Pagadores (Finanzas + Diccionario)
+      const unitMatches = [];
+      const seenU = {};
+      gemelos.forEach((g) => {
+        const finUnits = (g.finanzasGC && g.finanzasGC.unidades) || [];
+        const ctrl = findControlDataForGemelo(g);
+        const ctrlMap = {};
+        ((ctrl && ctrl.units) || []).forEach((cu) => { ctrlMap[extractUnitFinKey(cu.unidad)] = cu; });
+        finUnits.forEach((u) => {
+          const uk = extractUnitFinKey(u.unidad);
+          const cu = ctrlMap[uk];
+          const dictHits = (state.cfDiccionario || []).filter((d) => norm(d.edificioId) === norm(g.edificioId) && extractUnitFinKey(d.unidad) === uk);
+          const hay = norm(g.nombre + ' ' + u.unidad + ' ' + (cu ? (cu.residente + ' ' + cu.rut + ' ' + (cu.phones || []).join(' ')) : '') + ' ' + dictHits.map((d) => d.clave).join(' '));
+          if (!q || hay.indexOf(q) !== -1) {
+            const k = g.edificioId + '|' + uk;
+            if (!seenU[k] && unitMatches.length < 8) {
+              seenU[k] = true;
+              unitMatches.push({ g, unidad: u.unidad, balance: u.balanceActual, sub: cu ? (cu.residente || '') : (dictHits[0] ? dictHits[0].clave : '') });
+            }
+          }
+        });
+      });
+      // 3. Equipos & Tickets/OTs
+      const eqMatches = (snap.equipos || []).filter((e) => norm(e.edificioId) !== 'demo' && (!q || norm(e.nombre + ' ' + e.empresa + ' ' + e.equipoId).indexOf(q) !== -1)).slice(0, 6);
+      const tkMatches = (snap.tickets || []).filter((t) => norm(t.estado) !== 'resuelto' && (!q || norm(t.descripcion + ' ' + t.equipoId + ' ' + t.id).indexOf(q) !== -1)).slice(0, 5);
+      const otMatches = (snap.ordenes || []).filter((o) => norm(o.estado) !== 'completada' && (!q || norm(o.titulo + ' ' + o.detalle + ' ' + o.id).indexOf(q) !== -1)).slice(0, 5);
+
+      const renderGroup = (title, rowsHtml) => rowsHtml ? ('<div class="gsearch-group-title">' + esc(title) + '</div><div class="gsearch-list">' + rowsHtml + '</div>') : '';
+      const addAct = (fn) => { actions.push(fn); return actions.length - 1; };
+
+      const commHtml = commMatches.map((g) => {
+        const ai = addAct(() => { closeModal(); openBuilding(g.edificioId); });
+        return '<button type="button" class="gsearch-item" data-gsi="' + ai + '"><span><strong>' + esc(g.nombre) + '</strong> <span class="muted-text">(' + esc(g.comuna || g.edificioId) + ')</span></span><span class="badge-pill">Abrir Gemelo →</span></button>';
+      }).join('');
+
+      const unitHtml = unitMatches.map((u) => {
+        const ai = addAct(() => {
+          closeModal();
+          openBuilding(u.g.edificioId);
+          openUnit360Modal(u.g, u.unidad);
+        });
+        return '<button type="button" class="gsearch-item" data-gsi="' + ai + '"><span><strong>' + esc(u.g.nombre) + ' · Unidad ' + esc(u.unidad) + '</strong>' + (u.sub ? (' <span class="muted-text">(' + esc(u.sub) + ')</span>') : '') + '</span><span class="badge-pill ' + (u.balance < 0 ? 'badge-warn' : '') + '">Ficha 360° →</span></button>';
+      }).join('');
+
+      const eqHtml = eqMatches.map((e) => {
+        const ai = addAct(() => {
+          closeModal();
+          openBuilding(e.edificioId);
+          const tb = document.querySelector('.tab-btn[data-tab="operacion"]');
+          if (tb) tb.click();
+        });
+        return '<button type="button" class="gsearch-item" data-gsi="' + ai + '"><span><strong>' + esc(e.nombre) + '</strong> · ' + esc(e.empresa || 'Sin mantenedor') + '</span><span class="badge-pill ' + (e.semaforo && e.semaforo.color === 'rojo' ? 'badge-crit' : 'badge-muted') + '">' + esc((e.semaforo && e.semaforo.etiquetaCorta) || e.edificioId) + '</span></button>';
+      }).join('');
+
+      const opsHtml = tkMatches.map((t) => {
+        const ai = addAct(() => {
+          closeModal();
+          openBuilding(t.edificioId);
+          const tb = document.querySelector('.tab-btn[data-tab="operacion"]');
+          if (tb) tb.click();
+        });
+        return '<button type="button" class="gsearch-item" data-gsi="' + ai + '"><span><span class="badge-pill badge-warn">Ticket</span> ' + esc(t.equipoId || '') + ': ' + esc(String(t.descripcion || '').slice(0, 60)) + '</span><span class="badge-pill badge-muted">' + esc(t.edificioId) + '</span></button>';
+      }).join('') + otMatches.map((o) => {
+        const ai = addAct(() => {
+          closeModal();
+          openBuilding(o.edificioId);
+          const tb = document.querySelector('.tab-btn[data-tab="operacion"]');
+          if (tb) tb.click();
+        });
+        return '<button type="button" class="gsearch-item" data-gsi="' + ai + '"><span><span class="badge-pill badge-blue">OT</span> ' + esc(o.titulo || o.id) + '</span><span class="badge-pill badge-muted">' + esc(o.edificioId) + '</span></button>';
+      }).join('');
+
+      out.innerHTML = (
+        renderGroup('Comunidades', commHtml) +
+        renderGroup('Unidades & Pagadores (Ficha 360°)', unitHtml) +
+        renderGroup('Equipos & Mantenedores', eqHtml) +
+        renderGroup('Tickets & Órdenes Abiertas', opsHtml)
+      ) || '<p class="muted-text">Sin resultados para "' + esc(inp.value) + '".</p>';
+
+      out.querySelectorAll('[data-gsi]').forEach((b) => {
+        b.onclick = () => actions[Number(b.getAttribute('data-gsi'))]();
+      });
+    };
+
+    inp.addEventListener('input', renderResults);
+    renderResults();
+    setTimeout(() => inp.focus(), 30);
+  }
+
+  function openAddDirectoryContactModal(g) {
+    if (!g) return;
+    openModal(
+      '📇 Agregar Contacto al Directorio — ' + g.nombre,
+      '<form id="dir-add-form" class="stack-form">' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Nombre / Empresa</span><input name="nombre" placeholder="Ej. Ascensores JGR / Eléctrico" required></label>' +
+          '<label class="field"><span>Categoría</span><select name="categoria"><option value="PROVEEDOR">Proveedor / Mantenedor</option><option value="COMITE">Comité / Personal</option><option value="EMERGENCIA">Emergencia / Siniestros</option></select></label>' +
+          '<label class="field"><span>Rol / Especialidad</span><input name="rol" placeholder="Ej. Gasfitería / Corredor Seguros"></label>' +
+          '<label class="field"><span>Teléfono / WhatsApp</span><input name="telefono" placeholder="+569..."></label>' +
+        '</div>' +
+        '<label class="field"><span>Correo Electrónico</span><input name="email" type="email" placeholder="contacto@empresa.cl"></label>' +
+        '<label class="field"><span>Notas</span><input name="notas" placeholder="Horario, N° contrato o detalle..."></label>' +
+        '<button type="submit" class="btn-emerald">💾 Guardar en Directorio</button>' +
+      '</form>'
+    );
+    $('dir-add-form').onsubmit = (ev) => {
+      ev.preventDefault();
+      const fm = ev.target;
+      if (!g.fichaLegal) g.fichaLegal = {};
+      if (!Array.isArray(g.fichaLegal.directorioCustom)) g.fichaLegal.directorioCustom = [];
+      g.fichaLegal.directorioCustom.unshift({
+        id: 'DIR-' + Date.now(),
+        nombre: fm.nombre.value.trim(),
+        categoria: fm.categoria.value,
+        rol: fm.rol.value.trim(),
+        telefono: fm.telefono.value.trim(),
+        email: fm.email.value.trim(),
+        notas: fm.notas.value.trim(),
+      });
+      persistLocalGemelo(g);
+      closeModal();
+      renderTabDirectorio();
+      syncCurrentToCloud();
+    };
+  }
+
+  function renderTabDirectorio() {
+    const wrap = $('directorio-content-wrap');
+    const chipsWrap = $('dir-filter-chips');
+    const g = getCurrentGemelo();
+    if (!wrap || !chipsWrap || !g) return;
+
+    const entries = [];
+    const seenProv = {};
+    const snap = state.adminSnapshot || {};
+    const contratosMap = (g.fichaLegal && g.fichaLegal.contratosEquipos) || {};
+    const commProf = (snap.comunidades || []).find((c) => norm(c.edificioId) === norm(g.edificioId)) || {};
+
+    // 1. Proveedores desde Equipos + Contratos + Cotizaciones + Póliza + Custom
+    getEquiposForBuilding(g.edificioId).forEach((eq) => {
+      const emp = String(eq.empresa || '').trim();
+      const ct = contratosMap[eq.equipoId] || {};
+      if (!emp && !ct.telefonoEmergencia && !ct.emailContacto) return;
+      const key = norm(emp || eq.nombre);
+      if (seenProv[key]) {
+        seenProv[key].nota += ', ' + eq.nombre;
+        return;
+      }
+      const item = {
+        cat: 'PROVEEDOR',
+        titulo: emp || eq.nombre,
+        rol: 'Mantenedor · ' + (ct.tarifaMensual || 'Contrato equipo'),
+        telefono: ct.telefonoEmergencia || '',
+        email: ct.emailContacto || '',
+        nota: 'Equipos: ' + eq.nombre,
+      };
+      seenProv[key] = item;
+      entries.push(item);
+    });
+
+    const pol = (g.segurosGarantias && g.segurosGarantias.poliza) || {};
+    if (pol.corredorNombre || pol.corredorEmail) {
+      entries.push({
+        cat: 'PROVEEDOR',
+        titulo: pol.corredorNombre || pol.aseguradora || 'Seguro Multirriesgo',
+        rol: 'Corredor Seguros · Póliza ' + (pol.numeroPoliza || '--'),
+        telefono: pol.asistenciaTelefono || pol.callCenterSiniestros || '',
+        email: pol.corredorEmail || '',
+        nota: 'Vence ' + (pol.vigenciaFin || '--'),
+      });
+    }
+
+    ((g.fichaLegal && g.fichaLegal.directorioCustom) || []).forEach((dc) => {
+      entries.push({
+        cat: dc.categoria === 'COMITE' ? 'COMITE' : 'PROVEEDOR',
+        titulo: dc.nombre,
+        rol: dc.rol || dc.categoria,
+        telefono: dc.telefono || '',
+        email: dc.email || '',
+        nota: dc.notas || '',
+        customId: dc.id,
+      });
+    });
+
+    // 2. Comité, Conserjería y Emergencias (hoja Comunidades)
+    if (commProf.comiteRepresentantes) {
+      entries.push({ cat: 'COMITE', titulo: 'Comité de Administración', rol: 'Vigencia ' + (commProf.comiteVigencia || '--'), telefono: '', email: '', nota: commProf.comiteRepresentantes });
+    }
+    if (commProf.personalTurnos) {
+      entries.push({ cat: 'COMITE', titulo: 'Personal / Conserjería', rol: 'Turnos del Edificio', telefono: '', email: '', nota: commProf.personalTurnos });
+    }
+    if (commProf.contactosEmergencia) {
+      entries.push({ cat: 'COMITE', titulo: 'Contactos de Emergencia', rol: 'Protocolo Operativo', telefono: '', email: '', nota: commProf.contactosEmergencia });
+    }
+
+    // 3. Residentes y Pagadores por Unidad (Finanzas + Diccionario + GCO Control si existe)
+    const finUnits = (g.finanzasGC && g.finanzasGC.unidades) || [];
+    const ctrl = findControlDataForGemelo(g);
+    const ctrlMap = {};
+    ((ctrl && ctrl.units) || []).forEach((cu) => { ctrlMap[extractUnitFinKey(cu.unidad)] = cu; });
+    finUnits.forEach((u) => {
+      const uk = extractUnitFinKey(u.unidad);
+      const cu = ctrlMap[uk];
+      const dictHits = (state.cfDiccionario || []).filter((d) => norm(d.edificioId) === norm(g.edificioId) && extractUnitFinKey(d.unidad) === uk);
+      entries.push({
+        cat: 'RESIDENTE',
+        titulo: 'Unidad ' + u.unidad + (cu && cu.residente ? (' — ' + cu.residente) : ''),
+        rol: 'Prorrateo ' + Number(u.prorrateoPct || 0).toFixed(2) + '% · Balance ' + fmtClp(u.balanceActual || 0),
+        telefono: (cu && cu.phones && cu.phones[0]) || '',
+        email: (cu && cu.emails && cu.emails[0]) || '',
+        nota: dictHits.length ? ('Pagadores: ' + dictHits.slice(0, 3).map((d) => d.clave).join(' / ')) : 'Clic en Ficha 360° para ver historial',
+        unitCode: u.unidad,
+      });
+    });
+
+    const cntBy = {
+      ALL: entries.length,
+      PROVEEDOR: entries.filter((e) => e.cat === 'PROVEEDOR').length,
+      COMITE: entries.filter((e) => e.cat === 'COMITE').length,
+      RESIDENTE: entries.filter((e) => e.cat === 'RESIDENTE').length,
+    };
+    const chips = [
+      { id: 'ALL', lbl: 'Todos (' + cntBy.ALL + ')' },
+      { id: 'PROVEEDOR', lbl: '🔧 Proveedores (' + cntBy.PROVEEDOR + ')' },
+      { id: 'COMITE', lbl: '🏛️ Comité y Personal (' + cntBy.COMITE + ')' },
+      { id: 'RESIDENTE', lbl: '🏠 Unidades / Residentes (' + cntBy.RESIDENTE + ')' },
+    ];
+    chipsWrap.innerHTML = chips.map((c) => '<button type="button" class="chip-btn' + (state.dirFilter === c.id ? ' active' : '') + '" data-df="' + c.id + '">' + esc(c.lbl) + '</button>').join('');
+    chipsWrap.querySelectorAll('[data-df]').forEach((b) => {
+      b.onclick = () => { state.dirFilter = b.getAttribute('data-df'); renderTabDirectorio(); };
+    });
+
+    const q = norm(state.dirSearch);
+    const filtered = entries.filter((e) => {
+      if (state.dirFilter !== 'ALL' && e.cat !== state.dirFilter) return false;
+      if (!q) return true;
+      return norm(e.titulo + ' ' + e.rol + ' ' + e.telefono + ' ' + e.email + ' ' + e.nota).indexOf(q) !== -1;
+    });
+
+    wrap.innerHTML = filtered.length === 0
+      ? '<p class="muted-text">No hay contactos que coincidan con el filtro.</p>'
+      : '<div class="dir-grid">' + filtered.slice(0, 90).map((e, i) => {
+          const waNum = String(e.telefono || '').replace(/\D/g, '');
+          const waHref = waNum ? ('https://wa.me/' + (waNum.length === 8 ? ('569' + waNum) : (waNum.length === 9 ? ('56' + waNum) : waNum))) : '';
+          return '<div class="dir-card">' +
+            '<div class="row-actions" style="justify-content:space-between;align-items:flex-start;">' +
+              '<strong>' + esc(e.titulo) + '</strong>' +
+              '<span class="badge-pill ' + (e.cat === 'PROVEEDOR' ? 'badge-blue' : (e.cat === 'COMITE' ? '' : 'badge-muted')) + '">' + esc(e.cat) + '</span>' +
+            '</div>' +
+            '<div class="muted-text" style="font-size:0.78rem;">' + esc(e.rol) + '</div>' +
+            (e.nota ? ('<div class="muted-text" style="font-size:0.77rem;">' + esc(e.nota) + '</div>') : '') +
+            '<div class="row-actions" style="margin-top:auto;padding-top:4px;flex-wrap:wrap;gap:6px;">' +
+              (waHref ? ('<a href="' + esc(waHref) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">💬 WhatsApp</a>') : '') +
+              (e.email ? ('<a href="mailto:' + esc(e.email) + '" class="btn-ghost btn-sm">✉️ Correo</a>') : '') +
+              (e.unitCode ? ('<button type="button" class="btn-emerald btn-sm dir-u360-btn" data-u="' + esc(e.unitCode) + '">🔍 Ficha 360°</button>') : '') +
+              (e.customId ? ('<button type="button" class="btn-ghost btn-sm dir-del-btn" data-did="' + esc(e.customId) + '">🗑️</button>') : '') +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+
+    wrap.querySelectorAll('.dir-u360-btn').forEach((b) => {
+      b.onclick = () => openUnit360Modal(g, b.getAttribute('data-u'));
+    });
+    wrap.querySelectorAll('.dir-del-btn').forEach((b) => {
+      b.onclick = () => {
+        const did = b.getAttribute('data-did');
+        if (!g.fichaLegal || !Array.isArray(g.fichaLegal.directorioCustom)) return;
+        g.fichaLegal.directorioCustom = g.fichaLegal.directorioCustom.filter((x) => x.id !== did);
+        persistLocalGemelo(g);
+        renderTabDirectorio();
+      };
+    });
   }
 
   bindEvents();

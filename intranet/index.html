@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261214f">
+  <link rel="stylesheet" href="intranet.css?v=20261214g">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -78,6 +78,7 @@
       </div>
 
       <div class="topbar-right">
+        <button type="button" id="btn-global-search" class="btn-ghost btn-sm" title="Buscador global de unidades, equipos y contactos (Ctrl+K)">🔍 Buscar (Ctrl+K)</button>
         <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">GCO App ↗</a>
         <a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Finanzas ↗</a>
         <button type="button" id="btn-import-seed" class="btn-ghost btn-sm" title="Importar ficha JSON local de un edificio">📥 Importar JSON</button>
@@ -187,6 +188,7 @@
         <button type="button" class="tab-btn" data-tab="conciliacion">🏦 Conciliación &amp; API CF</button>
         <button type="button" class="tab-btn" data-tab="ficha">🛡️ Ficha, Garantías &amp; Seguros</button>
         <button type="button" class="tab-btn" data-tab="operacion">⚙️ Operación &amp; Ley 21.442</button>
+        <button type="button" class="tab-btn" data-tab="directorio">📇 Directorio</button>
         <button type="button" class="tab-btn" data-tab="bitacora">🧠 Bitácora Admin &amp; IA</button>
         <button type="button" class="tab-btn" data-tab="asamblea">🎤 Modo Asamblea</button>
       </nav>
@@ -498,6 +500,28 @@
         </div>
       </section>
 
+      <!-- TAB 4B: DIRECTORIO UNIFICADO (PROVEEDORES, COMITÉ Y RESIDENTES) -->
+      <section id="tab-directorio" class="tab-pane hidden">
+        <div class="panel-card">
+          <div class="card-head">
+            <div>
+              <h2>📇 Directorio Unificado — Proveedores, Comité y Residentes</h2>
+              <p>Agenda operativa consolidada por comunidad con WhatsApp, correo, contratos y ficha 360° de unidades</p>
+            </div>
+            <div class="row-actions">
+              <button type="button" id="btn-add-dir-contact" class="btn-emerald btn-sm">+ Agregar Contacto</button>
+            </div>
+          </div>
+
+          <div class="planos-toolbar" style="margin-bottom:12px;">
+            <div id="dir-filter-chips" class="chips-wrap" style="margin-bottom:0;"></div>
+            <input type="search" id="search-directorio" class="search-input" placeholder="Buscar por nombre, unidad, rubro, teléfono o correo...">
+          </div>
+
+          <div id="directorio-content-wrap"></div>
+        </div>
+      </section>
+
       <!-- TAB 5: BITÁCORA PRIVADA ADMIN & IA -->
       <section id="tab-bitacora" class="tab-pane hidden">
         <div class="two-col-grid">
@@ -703,7 +727,7 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261214f"></script>
-  <script src="intranet.js?v=20261214f"></script>
+  <script src="../app/qrcode.min.js?v=20261214g"></script>
+  <script src="intranet.js?v=20261214g"></script>
 </body>
 </html>
