@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261213f">
+  <link rel="stylesheet" href="intranet.css?v=20261214b">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -135,6 +135,20 @@
           <input type="search" id="search-communities" class="search-input" placeholder="Buscar por nombre, comuna o ID...">
           <div id="communities-list" class="communities-list"></div>
         </div>
+      </section>
+
+      <section class="panel-card" style="margin-top:16px;">
+        <div class="card-head">
+          <div>
+            <h2>📋 Checkpoints Mensuales de Cartera (Ciclo Administrativo)</h2>
+            <p>Seguimiento mensual por comunidad: toca cualquier hito para cambiar su estado (Pendiente → En curso → OK)</p>
+          </div>
+          <div class="row-actions">
+            <input type="month" id="cartera-chk-month" class="select-quick" style="min-width:155px;" aria-label="Mes checkpoints cartera">
+            <button type="button" id="btn-save-checkpoints" class="btn-emerald btn-sm">💾 Guardar Checkpoints</button>
+          </div>
+        </div>
+        <div id="cartera-checkpoints-wrap" class="fin-table-wrap"></div>
       </section>
     </main>
 
@@ -280,9 +294,10 @@
             <div class="panel-card" style="background:rgba(7,13,20,0.55);">
               <div class="card-head">
                 <div>
-                  <h2>Evolución Mensual (Emitido vs Recaudado vs Egresos)</h2>
-                  <p>Comparativa histórica en CLP</p>
+                  <h2>Evolución Mensual del Gasto Común</h2>
+                  <p>Nominal vs. ajustado por IPC (pesos de hoy) o barras Emitido / Recaudado / Egresos</p>
                 </div>
+                <div id="finanzas-chart-controls" class="ipc-controls-row"></div>
               </div>
               <div id="finanzas-chart-wrap"></div>
             </div>
@@ -294,9 +309,19 @@
                   <p>Saldos y recaudación según cartola de Fondos</p>
                 </div>
               </div>
-              <div id="finanzas-fondos-wrap" class="ops-list" style="max-height:260px;"></div>
+              <div id="finanzas-fondos-wrap" class="ops-list" style="max-height:340px;"></div>
             </div>
           </div>
+        </div>
+
+        <div class="panel-card" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h2>Estructura de Egresos y Servicios Básicos</h2>
+              <p>Desglose histórico por categoría (ComunidadFeliz) combinado con pulso vivo de GCO Control</p>
+            </div>
+          </div>
+          <div id="finanzas-egresos-wrap"></div>
         </div>
 
         <div class="panel-card">
@@ -354,6 +379,17 @@
               </div>
               <div id="poliza-view"></div>
               <form id="poliza-form" class="hidden stack-form"></form>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>🛡️ Tracker de Siniestros y Reclamos de Garantía LGUC</h2>
+                  <p>Seguimiento de reclamos constructivos, seguros y plazos legales</p>
+                </div>
+                <button type="button" id="btn-add-siniestro" class="btn-emerald btn-sm">+ Nuevo Caso</button>
+              </div>
+              <div id="siniestros-list" class="ops-list"></div>
             </div>
 
             <div class="panel-card">
@@ -497,6 +533,20 @@
               <button type="submit" id="btn-ask-ia" class="btn-emerald">✨ Consultar GCO IA</button>
             </form>
             <div id="ia-answer-box" class="ia-answer-box hidden"></div>
+
+            <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;">
+            <div class="card-head" style="margin-bottom:8px;">
+              <div>
+                <h2>🤖 Extractor IA: Reunión de Comité → Acuerdos</h2>
+                <p>Pega notas o transcripción de sesión para extraer acuerdos y guardarlos directo en GCO App</p>
+              </div>
+            </div>
+            <form id="meeting-ai-form" class="stack-form">
+              <label class="field"><span>Fecha de sesión</span><input type="date" id="meeting-date"></label>
+              <textarea id="meeting-notes" rows="4" placeholder="Pega aquí la transcripción, acta borrador o puntos acordados con el Comité..." required></textarea>
+              <button type="submit" id="btn-extract-meeting" class="btn-accent btn-sm">✨ Extraer Acuerdos y Tareas con IA</button>
+            </form>
+            <div id="meeting-agreements-preview" class="hidden" style="margin-top:12px;"></div>
           </div>
         </div>
       </section>
@@ -524,6 +574,8 @@
               <button type="button" id="btn-cf-sync-finanzas" class="btn-emerald btn-sm">🔄 Sincronizar Finanzas en Vivo</button>
             </div>
             <div class="row-actions">
+              <button type="button" id="btn-cf-backfill-pids" class="btn-ghost btn-sm" title="Completa Property_ID en CF_Diccionario_Pagadores usando la API de CF">🔑 Completar Property_IDs</button>
+              <button type="button" id="btn-cf-sync-dict-control" class="btn-ghost btn-sm" title="Envía el diccionario depurado de vuelta a GCO Control">🧹 Sincronizar Dict. → GCO Control</button>
               <button type="button" id="btn-cf-connect" class="btn-accent btn-sm">🔌 Conectar ComunidadFeliz</button>
               <button type="button" id="btn-cf-disconnect" class="btn-ghost btn-sm hidden">Desconectar</button>
             </div>
@@ -584,6 +636,7 @@
               <h2 id="asamblea-slide-title">Presentación</h2>
             </div>
             <div class="row-actions">
+              <button type="button" id="btn-asamblea-config" class="btn-ghost btn-sm no-print">⚙️ Configurar</button>
               <button type="button" id="btn-asamblea-prev" class="btn-ghost btn-sm">← Anterior</button>
               <span id="asamblea-counter" class="muted-text">1 / 7</span>
               <button type="button" id="btn-asamblea-next" class="btn-ghost btn-sm">Siguiente →</button>
@@ -612,6 +665,6 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="intranet.js?v=20261213f"></script>
+  <script src="intranet.js?v=20261214b"></script>
 </body>
 </html>

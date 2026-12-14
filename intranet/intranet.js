@@ -22,6 +22,34 @@
     { id: 'l12', item: 'Archivo completo de planos y recepciones (Carpeta Cero)', estado: 'En proceso', nota: '' },
   ];
 
+  // Variación mensual oficial IPC Chile (INE / SII, %)
+  const IPC_MENSUAL_CL = {
+    '2022-01': 1.2, '2022-02': 0.3, '2022-03': 1.9, '2022-04': 1.4, '2022-05': 1.2, '2022-06': 0.9,
+    '2022-07': 1.4, '2022-08': 1.2, '2022-09': 0.9, '2022-10': 0.5, '2022-11': 1.0, '2022-12': 0.3,
+    '2023-01': 0.8, '2023-02': -0.1, '2023-03': 1.1, '2023-04': 0.3, '2023-05': 0.1, '2023-06': -0.2,
+    '2023-07': 0.4, '2023-08': 0.1, '2023-09': 0.7, '2023-10': 0.4, '2023-11': 0.7, '2023-12': -0.5,
+    '2024-01': 0.7, '2024-02': 0.6, '2024-03': 0.4, '2024-04': 0.5, '2024-05': 0.3, '2024-06': -0.1,
+    '2024-07': 0.7, '2024-08': 0.3, '2024-09': 0.1, '2024-10': 1.0, '2024-11': 0.2, '2024-12': -0.2,
+    '2025-01': 1.1, '2025-02': 0.4, '2025-03': 0.5, '2025-04': 0.2, '2025-05': 0.2, '2025-06': -0.4,
+    '2025-07': 0.9, '2025-08': 0.0, '2025-09': 0.4, '2025-10': 0.0, '2025-11': 0.3, '2025-12': -0.2,
+    '2026-01': 0.4, '2026-02': 0.0, '2026-03': 1.0, '2026-04': 1.3, '2026-05': 0.2, '2026-06': 0.0,
+    '2026-07': 0.1, '2026-08': 0.6, '2026-09': 0.4, '2026-10': 0.5, '2026-11': 0.6,
+  };
+
+  const ASAMBLEA_SLIDE_CATALOG = [
+    { id: 'portada', label: 'Portada y Ficha Ejecutiva del Edificio' },
+    { id: 'orden', label: 'Tabla / Orden del Día' },
+    { id: 'quorum', label: 'Calculadora de Quórum en Vivo por Derechos (Ley 21.442)' },
+    { id: 'balance_gco', label: 'Balance de Gestión Operativa GCO' },
+    { id: 'estado_tecnico', label: 'Estado Técnico e Instalaciones Críticas' },
+    { id: 'finanzas_ipc', label: 'Gasto Común Nominal vs. IPC, Recaudación y Mora' },
+    { id: 'egresos_fondos', label: 'Estructura de Egresos, Servicios Básicos y Fondos' },
+    { id: 'planos', label: 'Infraestructura por Pisos y Catastro de Planos' },
+    { id: 'seguros', label: 'Póliza de Seguros y Garantías Constructivas' },
+    { id: 'votaciones', label: 'Votaciones en Vivo por Prorrateo' },
+    { id: 'acuerdos', label: 'Acuerdos y Próximos Pasos' },
+  ];
+
   const state = {
     token: '',
     user: null,
@@ -37,10 +65,13 @@
     planoSpecFilter: 'ALL',
     finPeriod: '',
     finMoraFilter: 'ALL',
+    finChartMode: 'ipc',
+    finChartRange: 'all',
     timelinePeriod: '',
     timelineTimer: null,
     asambleaSlide: 0,
     quorumPresentMap: {},
+    activeVoteId: '',
     mapStyle: 'gmaps',
     leafletMap: null,
     leafletBaseLayer: null,
@@ -55,7 +86,19 @@
     concilFilter: 'ALL',
     gcoControl: null,
     gcoControlDict: [],
+    checkpointMonth: new Date().toISOString().slice(0, 7),
   };
+
+  const CARTERA_CHECKPOINT_ITEMS = [
+    { key: 'emision_gc', label: 'Emisión GC' },
+    { key: 'conciliacion', label: 'Conciliación' },
+    { key: 'facturas', label: 'Facturas' },
+    { key: 'previred', label: 'Previred' },
+    { key: 'sueldos', label: 'Sueldos' },
+    { key: 'serv_basicos', label: 'Serv. Básicos' },
+    { key: 'rondas', label: 'Rondas' },
+    { key: 'normativa', label: 'Normativa' },
+  ];
 
   const $ = (id) => document.getElementById(id);
 
@@ -331,6 +374,7 @@
       asamblea: {
         titulo: 'Asamblea — ' + (nombre || edificioId),
         subtitulo: '',
+        fechaInicioGco: '',
         totalUnidadesQuorum: 0,
         ordenDelDia: [
           '1. Verificación de quórum',
@@ -339,6 +383,9 @@
           '4. Presupuesto y acuerdos',
         ],
         proximosPasos: [],
+        slidesConfig: [],
+        votaciones: [],
+        eventosFinancieros: [],
       },
     };
   }
@@ -895,6 +942,60 @@
     renderEcosystemBar();
     initOrUpdateMap(items);
     renderCommunitiesList();
+    renderCarteraCheckpoints();
+  }
+
+  function renderCarteraCheckpoints() {
+    const wrap = $('cartera-checkpoints-wrap');
+    const monthInp = $('cartera-chk-month');
+    if (!wrap) return;
+    const mes = (monthInp && monthInp.value) || state.checkpointMonth || new Date().toISOString().slice(0, 7);
+    state.checkpointMonth = mes;
+    if (monthInp && !monthInp.value) monthInp.value = mes;
+
+    const items = getCommunityList();
+    if (items.length === 0) {
+      wrap.innerHTML = '<p class="muted-text">No hay comunidades registradas.</p>';
+      return;
+    }
+
+    let html = '<table class="fin-table"><thead><tr><th>Comunidad</th>' +
+      CARTERA_CHECKPOINT_ITEMS.map((c) => '<th>' + esc(c.label) + '</th>').join('') +
+      '</tr></thead><tbody>';
+
+    items.forEach((it) => {
+      const g = it.gemelo;
+      const chkRoot = (g.emergenciasChecklist && g.emergenciasChecklist.checkpointsMensuales) || {};
+      const rowMap = chkRoot[mes] || {};
+      html += '<tr><td><strong>' + esc(g.nombre || it.id) + '</strong><br><span class="muted-text" style="font-size:0.72rem;">' + esc(it.id) + '</span></td>' +
+        CARTERA_CHECKPOINT_ITEMS.map((c) => {
+          const st = rowMap[c.key] || 'Pendiente';
+          const cls = st === 'OK' ? 'chk-ok' : (st === 'En curso' ? 'chk-curso' : '');
+          const icon = st === 'OK' ? '✓ OK' : (st === 'En curso' ? '⏳ En curso' : '○ Pendiente');
+          return '<td><button type="button" class="chk-pill ' + cls + '" data-chk-ed="' + esc(it.id) + '" data-chk-key="' + esc(c.key) + '">' + icon + '</button></td>';
+        }).join('') +
+        '</tr>';
+    });
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+
+    wrap.querySelectorAll('[data-chk-ed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const edId = btn.getAttribute('data-chk-ed');
+        const key = btn.getAttribute('data-chk-key');
+        const g = state.gemelosById[edId];
+        if (!g) return;
+        if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+        if (!g.emergenciasChecklist.checkpointsMensuales) g.emergenciasChecklist.checkpointsMensuales = {};
+        if (!g.emergenciasChecklist.checkpointsMensuales[mes]) g.emergenciasChecklist.checkpointsMensuales[mes] = {};
+        const cur = g.emergenciasChecklist.checkpointsMensuales[mes][key] || 'Pendiente';
+        const next = cur === 'Pendiente' ? 'En curso' : (cur === 'En curso' ? 'OK' : 'Pendiente');
+        g.emergenciasChecklist.checkpointsMensuales[mes][key] = next;
+        g._dirtyCheckpoints = true;
+        persistLocalGemelo(g);
+        renderCarteraCheckpoints();
+      });
+    });
   }
 
   function renderCommunitiesList() {
@@ -1528,6 +1629,368 @@
     );
   }
 
+  function getIpcMonthPct(periodo) {
+    const k = String(periodo || '').trim();
+    if (Object.prototype.hasOwnProperty.call(IPC_MENSUAL_CL, k)) {
+      return { pct: IPC_MENSUAL_CL[k], estimated: false };
+    }
+    return { pct: 0.3, estimated: true };
+  }
+
+  function stepMonthRangeFactor(fromPer, toPer) {
+    // Compone (1 + ipc/100) mes a mes desde el mes siguiente a fromPer hasta toPer inclusive
+    const parseYm = (s) => {
+      const m = String(s || '').match(/^(\d{4})-(\d{2})$/);
+      return m ? { y: Number(m[1]), m: Number(m[2]) } : null;
+    };
+    const a = parseYm(fromPer);
+    const b = parseYm(toPer);
+    if (!a || !b) return { factor: 1, estimated: false };
+    let y = a.y, m = a.m;
+    let factor = 1;
+    let estimated = false;
+    let guard = 0;
+    while ((y < b.y || (y === b.y && m < b.m)) && guard < 240) {
+      guard++;
+      m++;
+      if (m > 12) { m = 1; y++; }
+      const ym = y + '-' + (m < 10 ? '0' + m : String(m));
+      const info = getIpcMonthPct(ym);
+      if (info.estimated) estimated = true;
+      factor *= (1 + info.pct / 100);
+    }
+    return { factor, estimated };
+  }
+
+  function computeIpcAdjustedSeries(meses) {
+    const valid = (meses || [])
+      .filter((m) => m && m.periodo)
+      .slice()
+      .sort((a, b) => String(a.periodo).localeCompare(String(b.periodo)));
+    if (valid.length === 0) {
+      return {
+        refPeriodo: '',
+        rows: [],
+        ipcAcumuladoPct: 0,
+        promNominal: 0,
+        promReal: 0,
+        varNominalPct: 0,
+        varRealPct: 0,
+        promInvierno: 0,
+        promResto: 0,
+        hasEstimated: false,
+      };
+    }
+
+    let refIdx = valid.length - 1;
+    for (let i = valid.length - 1; i >= 0; i--) {
+      if (Number(valid[i].totalEmitidoMes || 0) > 0) {
+        refIdx = i;
+        break;
+      }
+    }
+    const refPeriodo = String(valid[refIdx].periodo);
+    let hasEstimated = false;
+
+    const factors = new Array(valid.length).fill(1);
+    for (let i = refIdx - 1; i >= 0; i--) {
+      const step = stepMonthRangeFactor(valid[i].periodo, valid[i + 1].periodo);
+      if (step.estimated) hasEstimated = true;
+      factors[i] = factors[i + 1] * step.factor;
+    }
+    for (let i = refIdx + 1; i < valid.length; i++) {
+      const step = stepMonthRangeFactor(valid[i - 1].periodo, valid[i].periodo);
+      if (step.estimated) hasEstimated = true;
+      factors[i] = factors[i - 1] / step.factor;
+    }
+
+    const rows = valid.map((m, i) => {
+      const nom = Number(m.totalEmitidoMes || 0);
+      const real = Math.round(nom * factors[i]);
+      const monthNum = String(m.periodo).split('-')[1] || '';
+      const isWinter = monthNum === '06' || monthNum === '07' || monthNum === '08' || monthNum === '09';
+      return {
+        periodo: String(m.periodo),
+        etiqueta: String(m.etiqueta || m.periodo),
+        nominal: nom,
+        realIpc: real,
+        egresos: Number(m.totalEgresos || 0),
+        pagado: Number(m.totalPagado || 0),
+        factorIpc: factors[i],
+        ipcMesPct: getIpcMonthPct(m.periodo).pct,
+        isWinter: isWinter,
+      };
+    });
+
+    const nonZero = rows.filter((r) => r.nominal > 0);
+    const promNominal = nonZero.length ? Math.round(nonZero.reduce((a, r) => a + r.nominal, 0) / nonZero.length) : 0;
+    const promReal = nonZero.length ? Math.round(nonZero.reduce((a, r) => a + r.realIpc, 0) / nonZero.length) : 0;
+    const winterRows = nonZero.filter((r) => r.isWinter);
+    const otherRows = nonZero.filter((r) => !r.isWinter);
+    const promInvierno = winterRows.length ? Math.round(winterRows.reduce((a, r) => a + r.realIpc, 0) / winterRows.length) : 0;
+    const promResto = otherRows.length ? Math.round(otherRows.reduce((a, r) => a + r.realIpc, 0) / otherRows.length) : 0;
+
+    const firstRow = nonZero[0] || rows[0];
+    const lastRow = nonZero[nonZero.length - 1] || rows[rows.length - 1];
+    const ipcAcumuladoPct = firstRow && firstRow.factorIpc ? Math.round((firstRow.factorIpc - 1) * 1000) / 10 : 0;
+    const varNominalPct = firstRow && firstRow.nominal > 0 ? Math.round(((lastRow.nominal - firstRow.nominal) / firstRow.nominal) * 1000) / 10 : 0;
+    const varRealPct = firstRow && firstRow.realIpc > 0 ? Math.round(((lastRow.realIpc - firstRow.realIpc) / firstRow.realIpc) * 1000) / 10 : 0;
+
+    return {
+      refPeriodo,
+      rows,
+      ipcAcumuladoPct,
+      promNominal,
+      promReal,
+      varNominalPct,
+      varRealPct,
+      promInvierno,
+      promResto,
+      hasEstimated,
+    };
+  }
+
+  function buildIpcChartHtml(meses, opts) {
+    const options = opts || {};
+    const range = options.range || 'all';
+    const fechaInicioGco = String(options.fechaInicioGco || '').trim();
+    const chartId = options.chartId || ('ipc-chart-' + Math.random().toString(36).slice(2, 7));
+
+    const calc = computeIpcAdjustedSeries(meses);
+    if (!calc.rows.length) return '<p class="muted-text">Sin datos mensuales para graficar.</p>';
+    const rows = (range === '12m' && calc.rows.length > 12) ? calc.rows.slice(calc.rows.length - 12) : calc.rows;
+
+    const w = 720, h = 250, padL = 58, padR = 20, padT = 24, padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxVal = Math.max(1, ...rows.map((r) => Math.max(r.nominal, r.realIpc)));
+    const minVal = 0;
+    const stepX = rows.length > 1 ? (plotW / (rows.length - 1)) : 0;
+    const xAt = (i) => rows.length > 1 ? (padL + i * stepX) : (padL + plotW / 2);
+    const yAt = (v) => padT + plotH - (((v - minVal) / (maxVal - minVal || 1)) * plotH);
+
+    // Bandas sombreadas de invierno (jun-sep)
+    let bands = '';
+    const slotW = rows.length > 1 ? stepX : plotW;
+    rows.forEach((r, i) => {
+      if (r.isWinter) {
+        const bx = Math.max(padL, xAt(i) - slotW / 2);
+        const bw = Math.min(padL + plotW - bx, slotW);
+        bands += '<rect x="' + bx.toFixed(1) + '" y="' + padT + '" width="' + bw.toFixed(1) + '" height="' + plotH + '" fill="rgba(56,189,248,0.09)"/>';
+      }
+    });
+
+    // Marcador vertical de Inicio Gestión GCO
+    let markerGco = '';
+    if (fechaInicioGco) {
+      let gcoIdx = rows.findIndex((r) => r.periodo === fechaInicioGco);
+      if (gcoIdx === -1 && rows.length > 0 && fechaInicioGco < rows[0].periodo) gcoIdx = 0;
+      if (gcoIdx !== -1) {
+        const gx = xAt(gcoIdx);
+        markerGco =
+          '<rect x="' + gx.toFixed(1) + '" y="' + padT + '" width="' + Math.max(0, (padL + plotW - gx)).toFixed(1) + '" height="' + plotH + '" fill="rgba(124,224,137,0.06)"/>' +
+          '<line x1="' + gx.toFixed(1) + '" y1="' + padT + '" x2="' + gx.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="#7CE089" stroke-width="1.6" stroke-dasharray="4 3"/>' +
+          '<text x="' + Math.min(w - padR - 115, gx + 5).toFixed(1) + '" y="' + (padT + 12) + '" fill="#7CE089" font-size="10" font-weight="700">Inicio GCO (' + esc(fechaInicioGco) + ')</text>';
+      }
+    }
+
+    const midY = padT + plotH / 2;
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + midY + '" x2="' + (w - padR) + '" y2="' + midY + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.3)"/>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="10">$' + (Math.round(maxVal / 100000) / 10) + 'M</text>' +
+      '<text x="' + (padL - 6) + '" y="' + (midY + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="10">$' + (Math.round(maxVal / 200000) / 10) + 'M</text>';
+
+    const ptsReal = rows.map((r, i) => xAt(i).toFixed(1) + ',' + yAt(r.realIpc).toFixed(1)).join(' ');
+    const ptsNom = rows.map((r, i) => xAt(i).toFixed(1) + ',' + yAt(r.nominal).toFixed(1)).join(' ');
+    const areaReal = rows.length > 1
+      ? ('M ' + xAt(0).toFixed(1) + ',' + (padT + plotH) + ' L ' + rows.map((r, i) => xAt(i).toFixed(1) + ',' + yAt(r.realIpc).toFixed(1)).join(' L ') + ' L ' + xAt(rows.length - 1).toFixed(1) + ',' + (padT + plotH) + ' Z')
+      : '';
+
+    let dotsAndLabels = '';
+    const labelStep = rows.length > 10 ? 2 : 1;
+    rows.forEach((r, i) => {
+      const cx = xAt(i);
+      const cyNom = yAt(r.nominal);
+      const cyReal = yAt(r.realIpc);
+      dotsAndLabels +=
+        '<circle cx="' + cx.toFixed(1) + '" cy="' + cyReal.toFixed(1) + '" r="3.4" fill="#F59E0B"/>' +
+        '<circle cx="' + cx.toFixed(1) + '" cy="' + cyNom.toFixed(1) + '" r="3.4" fill="#7CE089"/>';
+      if (i % labelStep === 0 || i === rows.length - 1) {
+        dotsAndLabels += '<text x="' + cx.toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="9.5">' + esc(r.periodo.slice(2)) + '</text>';
+      }
+      const hx = Math.max(padL, cx - slotW / 2);
+      const hw = Math.max(12, Math.min(padL + plotW - hx, slotW));
+      dotsAndLabels += '<rect class="ipc-hit" data-ipc-idx="' + i + '" x="' + hx.toFixed(1) + '" y="' + padT + '" width="' + hw.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
+    });
+
+    const lastPt = rows[rows.length - 1];
+    const lastTip =
+      '<strong>' + esc(lastPt.etiqueta) + (lastPt.isWinter ? ' ❄️ Invierno' : '') + '</strong>' +
+      '<span>Nominal: <strong style="color:#7CE089;">' + fmtClp(lastPt.nominal) + '</strong></span>' +
+      '<span>Pesos de hoy (' + esc(calc.refPeriodo) + '): <strong style="color:#F59E0B;">' + fmtClp(lastPt.realIpc) + '</strong></span>' +
+      '<span>IPC mes: ' + (lastPt.ipcMesPct >= 0 ? '+' : '') + lastPt.ipcMesPct + '%</span>';
+
+    const payloadJson = esc(JSON.stringify({ refPeriodo: calc.refPeriodo, rows: rows }));
+
+    return (
+      '<div class="ipc-chart-shell" id="' + esc(chartId) + '" data-ipc-series="' + payloadJson + '">' +
+        '<div class="ipc-kpis-mini">' +
+          '<div class="ipc-kpi-mini"><div class="lbl">Promedio Mensual</div><div class="val">' + fmtClp(calc.promReal) + '</div><div class="sub">Nominal: ' + fmtClp(calc.promNominal) + ' · Real IPC (' + esc(calc.refPeriodo) + ')</div></div>' +
+          '<div class="ipc-kpi-mini"><div class="lbl">IPC Acumulado del Tramo</div><div class="val" style="color:var(--amber);">+' + calc.ipcAcumuladoPct + '%</div><div class="sub">Var. nominal: ' + (calc.varNominalPct >= 0 ? '+' : '') + calc.varNominalPct + '% · Var. real: ' + (calc.varRealPct >= 0 ? '+' : '') + calc.varRealPct + '%</div></div>' +
+          '<div class="ipc-kpi-mini"><div class="lbl">Invierno (Jun–Sep) Real</div><div class="val" style="color:#38BDF8;">' + fmtClp(calc.promInvierno || calc.promReal) + '</div><div class="sub">Resto del año: ' + fmtClp(calc.promResto || calc.promReal) + '</div></div>' +
+        '</div>' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' +
+          bands + grid + markerGco +
+          (areaReal ? '<path d="' + areaReal + '" fill="rgba(245,158,11,0.10)"/>' : '') +
+          (rows.length > 1 ? '<polyline fill="none" stroke="#F59E0B" stroke-width="2.2" stroke-dasharray="6 4" points="' + ptsReal + '"/>' : '') +
+          (rows.length > 1 ? '<polyline fill="none" stroke="#7CE089" stroke-width="2.6" points="' + ptsNom + '"/>' : '') +
+          dotsAndLabels +
+        '</svg>' +
+        '<div class="ipc-tooltip-bar" data-ipc-tooltip>' + lastTip + '</div>' +
+        '<div class="chart-legend">' +
+          '<span><i class="dot" style="background:#7CE089"></i> Emitido Nominal (CLP)</span>' +
+          '<span><i class="dot" style="background:#F59E0B"></i> En Pesos de Hoy (ajustado IPC INE)</span>' +
+          '<span><i class="dot" style="background:rgba(56,189,248,0.55)"></i> Invierno (jun–sep)</span>' +
+          (calc.hasEstimated ? '<span class="muted-text">* Meses aún sin IPC publicado usan 0,3% referencial</span>' : '') +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function wireIpcChartInteractions(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('.ipc-chart-shell[data-ipc-series]').forEach((shell) => {
+      let data = null;
+      try { data = JSON.parse(shell.getAttribute('data-ipc-series') || '{}'); } catch (e) { return; }
+      const tip = shell.querySelector('[data-ipc-tooltip]');
+      if (!tip || !Array.isArray(data.rows)) return;
+      const showIdx = (idx) => {
+        const pt = data.rows[idx];
+        if (!pt) return;
+        tip.innerHTML =
+          '<strong>' + esc(pt.etiqueta) + (pt.isWinter ? ' ❄️ Invierno' : '') + '</strong>' +
+          '<span>Nominal: <strong style="color:#7CE089;">' + fmtClp(pt.nominal) + '</strong></span>' +
+          '<span>Pesos de hoy (' + esc(data.refPeriodo) + '): <strong style="color:#F59E0B;">' + fmtClp(pt.realIpc) + '</strong></span>' +
+          '<span>IPC mes: ' + (pt.ipcMesPct >= 0 ? '+' : '') + pt.ipcMesPct + '%</span>';
+      };
+      shell.querySelectorAll('[data-ipc-idx]').forEach((hit) => {
+        const idx = Number(hit.getAttribute('data-ipc-idx'));
+        hit.addEventListener('mouseenter', () => showIdx(idx));
+        hit.addEventListener('click', () => showIdx(idx));
+      });
+    });
+  }
+
+  function openSuper8Modal(g) {
+    const meses = (g && g.finanzasGC && g.finanzasGC.meses) || [];
+    const last = meses.length ? meses[meses.length - 1] : null;
+    const totalUn = (g && g.finanzasGC && g.finanzasGC.totalUnidadesFinancieras) || 60;
+    const defMonto = last && last.totalEmitidoMes > 0 ? Math.round((last.totalEmitidoMes / Math.max(1, totalUn)) / 1000) * 1000 : 100000;
+
+    openModal(
+      '¿Por qué sube el Gasto Común? — Explicador de Inflación ("Super 8")',
+      '<p class="muted-text">La inflación hace que el mismo billete compre menos cosas con el paso de los años. Un ejemplo simple para explicar a la asamblea por qué los montos nominales suben aunque se contenga el gasto real:</p>' +
+      '<div class="super8-grid">' +
+        '<div class="super8-card">' +
+          '<div class="badge-pill badge-muted">Hace unos años</div>' +
+          '<div class="super8-big" id="s8-antes-qty">1.000 Super 8</div>' +
+          '<p class="muted-text" style="margin:0;font-size:0.84rem;">Con <strong>$100.000</strong> de gasto común a <strong>$100</strong> cada Super 8.</p>' +
+        '</div>' +
+        '<div class="super8-card highlight">' +
+          '<div class="badge-pill">Hoy (2026)</div>' +
+          '<div class="super8-big" id="s8-hoy-qty">200 Super 8</div>' +
+          '<p class="muted-text" style="margin:0;font-size:0.84rem;">Con los mismos <strong>$100.000</strong> a <strong>$500</strong> cada Super 8: el dinero pierde poder de compra.</p>' +
+        '</div>' +
+      '</div>' +
+      '<div class="panel-card" style="background:rgba(11,26,19,0.65);margin-bottom:12px;">' +
+        '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+          '<label class="field-inline"><span>Probar con gasto común promedio de la unidad (CLP):</span>' +
+          '<input type="number" id="s8-input-monto" value="' + defMonto + '" step="5000" min="10000" style="width:140px;"></label>' +
+          '<span id="s8-live-result" class="badge-pill"></span>' +
+        '</div>' +
+      '</div>' +
+      '<h3 style="margin:8px 0 4px;font-size:0.95rem;">¿Por qué el gasto común suele crecer incluso sobre el IPC?</h3>' +
+      '<div class="super8-factor-pills">' +
+        '<div class="control-subcard"><h3>👷 Sueldo Mínimo y Leyes Sociales</h3><p class="muted-text" style="margin:0;font-size:0.8rem;">Conserjería y aseo representan típicamente 45%–60% del presupuesto; los reajustes legales superan al IPC promedio.</p></div>' +
+        '<div class="control-subcard"><h3>🧾 IVA a Servicios Profesionales</h3><p class="muted-text" style="margin:0;font-size:0.8rem;">Desde 2023 múltiples servicios técnicos, mantenciones y asesorías pasaron a estar afectos a 19% de IVA.</p></div>' +
+        '<div class="control-subcard"><h3>⚡ Energía Eléctrica, Gas y Agua</h3><p class="muted-text" style="margin:0;font-size:0.8rem;">Alzas reguladas en tarifas eléctricas y mayor consumo invernal de bombas/calderas inciden directo en la boleta.</p></div>' +
+      '</div>'
+    );
+
+    const inp = $('s8-input-monto');
+    const out = $('s8-live-result');
+    const recalc = () => {
+      const m = Math.max(0, Number(inp.value || 0));
+      const qAntes = Math.round(m / 100);
+      const qHoy = Math.round(m / 500);
+      $('s8-antes-qty').textContent = qAntes.toLocaleString('es-CL') + ' Super 8';
+      $('s8-hoy-qty').textContent = qHoy.toLocaleString('es-CL') + ' Super 8';
+      out.textContent = fmtClp(m) + ' antes = ' + qAntes.toLocaleString('es-CL') + ' unid. | hoy = ' + qHoy.toLocaleString('es-CL') + ' unid.';
+    };
+    inp.addEventListener('input', recalc);
+    recalc();
+  }
+
+  function renderEgresosPanelHtml(g, ctrl, compact) {
+    const fin = (g && g.finanzasGC) || {};
+    const histCats = Array.isArray(fin.egresosResumen) ? fin.egresosResumen : [];
+    const servMensual = Array.isArray(fin.serviciosBasicosMensual) ? fin.serviciosBasicosMensual : [];
+    const ctrlEgr = (ctrl && ctrl.stats && ctrl.stats.flujoEgresos) || null;
+    const ctrlTop = (ctrlEgr && Array.isArray(ctrlEgr.top)) ? ctrlEgr.top : [];
+
+    let items = [];
+    let sourceLabel = '';
+    if (histCats.length > 0) {
+      items = histCats.map((c) => ({
+        nombre: c.categoria || 'Categoría',
+        monto: Number(c.promedioMensual || c.montoTotal || 0),
+        extra: c.pct ? (c.pct + '% · Total histórico ' + fmtClp(c.montoTotal)) : fmtClp(c.montoTotal),
+        pct: Number(c.pct || 0),
+      }));
+      sourceLabel = 'Histórico ComunidadFeliz (promedio mensual)';
+    } else if (ctrlTop.length > 0) {
+      const sumTop = ctrlTop.reduce((a, x) => a + Number(x.montoActual || 0), 0) || 1;
+      items = ctrlTop.map((e) => {
+        const m = Number(e.montoActual || 0);
+        const pct = Math.round((m / sumTop) * 1000) / 10;
+        return { nombre: e.concepto || 'Egreso', monto: m, extra: pct + '% del corte actual', pct: pct };
+      });
+      sourceLabel = 'Pulso en vivo GCO Control (' + ((ctrl && ctrl.periodoLabel) || 'Vigente') + ')';
+    }
+
+    const maxMonto = Math.max(1, ...items.map((x) => x.monto));
+    const barsHtml = items.length > 0
+      ? '<div class="egresos-bar-list">' +
+          items.slice(0, compact ? 7 : 10).map((it) => {
+            const wPct = Math.max(4, Math.round((it.monto / maxMonto) * 100));
+            return (
+              '<div class="egresos-bar-row">' +
+                '<div class="egresos-bar-head"><strong>' + esc(it.nombre) + '</strong><span>' + fmtClp(it.monto) + ' <span class="muted-text" style="font-size:0.74rem;">(' + esc(it.extra) + ')</span></span></div>' +
+                '<div class="egresos-bar-track"><div class="egresos-bar-fill" style="width:' + wPct + '%"></div></div>' +
+              '</div>'
+            );
+          }).join('') +
+        '</div>'
+      : '<p class="muted-text">Sin desglose por categoría aún. Ejecuta <code>importar_comunidad_feliz.ps1</code> con <code>Egresos_*.xlsx</code> o sincroniza <code>flujoEgresos</code> desde GCO Control.</p>';
+
+    const ultServ = servMensual.slice(-6).reverse();
+    const servHtml = ultServ.length > 0
+      ? '<h3 style="margin:12px 0 6px;font-size:0.9rem;">Servicios Básicos Recientes (CLP)</h3>' +
+        '<div class="fin-table-wrap" style="max-height:200px;"><table class="fin-table"><thead><tr><th>Período</th><th>⚡ Electricidad</th><th>💧 Agua</th><th>🔥 Gas / Calef.</th><th>Total</th></tr></thead><tbody>' +
+        ultServ.map((s) => (
+          '<tr><td><strong>' + esc(s.periodo) + '</strong></td><td>' + fmtClp(s.electricidad) + '</td><td>' + fmtClp(s.agua) + '</td><td>' + fmtClp(s.gas) + '</td><td><strong>' + fmtClp(s.total) + '</strong></td></tr>'
+        )).join('') +
+        '</tbody></table></div>'
+      : '';
+
+    return (
+      (sourceLabel ? '<p class="muted-text" style="margin:0 0 8px;font-size:0.78rem;">Fuente: <span class="badge-source">' + esc(sourceLabel) + '</span></p>' : '') +
+      barsHtml + servHtml
+    );
+  }
+
   function renderControlLiveFinanzas(g) {
     const box = $('finanzas-control-live');
     if (!box) return;
@@ -1614,10 +2077,16 @@
   function renderTabFinanzas() {
     const g = getCurrentGemelo();
     renderControlLiveFinanzas(g);
+    const ctrlFin = findControlDataForGemelo(g);
     const fin = g.finanzasGC;
+    const ctrlWrap = $('finanzas-chart-controls');
+    const egrWrap = $('finanzas-egresos-wrap');
+    if (egrWrap) egrWrap.innerHTML = renderEgresosPanelHtml(g, ctrlFin, false);
+
     if (!fin || !Array.isArray(fin.meses) || fin.meses.length === 0) {
       $('select-fin-month').innerHTML = '<option value="">Sin datos</option>';
       $('finanzas-kpis').innerHTML = '<div class="lguc-item" style="grid-column:1/-1;">Este edificio aún no tiene históricos de ComunidadFeliz cargados. Usa el script <code>importar_comunidad_feliz.ps1</code> o importa su JSON.</div>';
+      if (ctrlWrap) ctrlWrap.innerHTML = '';
       $('finanzas-chart-wrap').innerHTML = '';
       $('finanzas-fondos-wrap').innerHTML = '';
       $('finanzas-mora-chips').innerHTML = '';
@@ -1642,7 +2111,36 @@
       { l: 'Suma Prorrateo', v: (fin.sumaProrrateoPct || 0) + '%', s: 'Al día: ' + (pm.unidadesAlDia || 0) + ' · En mora: ' + ((pm.unidadesMora1 || 0) + (pm.unidadesMora2 || 0) + (pm.unidadesMora3Plus || 0)) },
     ].map((k) => '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val" style="font-size:1.3rem;">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>').join('');
 
-    $('finanzas-chart-wrap').innerHTML = buildFinChartSvg(fin.meses);
+    if (ctrlWrap) {
+      ctrlWrap.innerHTML =
+        '<button type="button" class="chip-btn' + (state.finChartMode === 'ipc' ? ' active' : '') + '" data-fcm="ipc">Curva IPC</button>' +
+        '<button type="button" class="chip-btn' + (state.finChartMode === 'bars' ? ' active' : '') + '" data-fcm="bars">Barras</button>' +
+        (state.finChartMode === 'ipc'
+          ? '<button type="button" class="chip-btn' + (state.finChartRange === '12m' ? ' active' : '') + '" data-fcr="12m">12m</button>' +
+            '<button type="button" class="chip-btn' + (state.finChartRange === 'all' ? ' active' : '') + '" data-fcr="all">Todo</button>'
+          : '') +
+        '<button type="button" id="btn-open-super8" class="btn-ghost btn-sm">🍫 Explicar IPC</button>';
+      ctrlWrap.querySelectorAll('[data-fcm]').forEach((b) => {
+        b.addEventListener('click', () => { state.finChartMode = b.getAttribute('data-fcm'); renderTabFinanzas(); });
+      });
+      ctrlWrap.querySelectorAll('[data-fcr]').forEach((b) => {
+        b.addEventListener('click', () => { state.finChartRange = b.getAttribute('data-fcr'); renderTabFinanzas(); });
+      });
+      const s8Btn = $('btn-open-super8');
+      if (s8Btn) s8Btn.addEventListener('click', () => openSuper8Modal(g));
+    }
+
+    const chartWrap = $('finanzas-chart-wrap');
+    if (state.finChartMode === 'ipc') {
+      chartWrap.innerHTML = buildIpcChartHtml(fin.meses, {
+        range: state.finChartRange,
+        fechaInicioGco: (g.asamblea && g.asamblea.fechaInicioGco) || '',
+        chartId: 'fin-ipc-chart',
+      });
+      wireIpcChartInteractions(chartWrap);
+    } else {
+      chartWrap.innerHTML = buildFinChartSvg(fin.meses);
+    }
 
     const fondos = fin.fondos || [];
     $('finanzas-fondos-wrap').innerHTML = fondos.length === 0
@@ -1948,6 +2446,12 @@
         ? ('<div class="muted-text" style="font-size:0.73rem;color:#fca5a5;">Candidatas: ' + esc(it.candidatasMultiUnidad.join(' · ')) + '</div>')
         : '';
 
+      const canSearchGmail = it.semaforo !== 'DUPLICADO' && it.semaforo !== 'IGNORAR';
+      const gmailBtn = canSearchGmail
+        ? '<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;padding:3px 7px;font-size:0.72rem;" data-gmail-idx="' + idx + '" title="Buscar comprobante en Gmail por monto y fecha">📧 Gmail</button>'
+        : '';
+      const curatedTag = it.manualCurated ? '<div style="margin-top:3px;"><span class="badge-pill">✓ Curado manual</span></div>' : '';
+
       html +=
         '<tr class="' + rowCls + '">' +
           '<td><input type="checkbox" class="concil-chk" data-cidx="' + idx + '"' + (it.checked ? ' checked' : '') + '></td>' +
@@ -1960,7 +2464,7 @@
             candList +
             '<div class="muted-text" style="font-size:0.73rem;">' + esc(it.motivo) + '</div>' +
           '</td>' +
-          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span></td>' +
+          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + (gmailBtn ? ('<div>' + gmailBtn + '</div>') : '') + '</td>' +
           '<td><select class="concil-select-unit" data-uidx="' + idx + '">' + unitOptsHtml + '</select></td>' +
           '<td><select class="concil-select-unit" style="min-width:110px;" data-tidx="' + idx + '">' +
             '<option value="transference"' + (it.paymentType === 'transference' ? ' selected' : '') + '>Transferencia</option>' +
@@ -1982,8 +2486,15 @@
         items[i].propertyId = pid || null;
         items[i].unidad = foundU ? foundU.unidad : '';
         items[i].deudaUnidad = foundU ? Number(foundU.deuda || 0) : 0;
+        items[i].manualCurated = Boolean(pid);
         items[i].checked = Boolean(pid);
         renderConciliacionBandeja();
+      };
+    });
+    wrap.querySelectorAll('[data-gmail-idx]').forEach((btn) => {
+      btn.onclick = () => {
+        const gCur = getCurrentGemelo();
+        openGmailSearchModal(gCur, Number(btn.getAttribute('data-gmail-idx')));
       };
     });
     wrap.querySelectorAll('[data-tidx]').forEach((sel) => {
@@ -2255,6 +2766,193 @@
     }
 
     renderMaterialesList();
+    renderSiniestrosList();
+  }
+
+  async function openGmailSearchModal(g, idx) {
+    const it = (state.concilItems || [])[idx];
+    if (!it) return;
+    openModal(
+      'Buscar Comprobante en Gmail — ' + fmtClp(it.monto) + ' (' + it.fecha + ')',
+      '<p class="muted-text">Buscando en tu bandeja de Gmail correos con el monto <strong>' + fmtClp(it.monto) + '</strong> o titular <strong>' + esc(it.titularBanco || it.glosa) + '</strong>...</p>'
+    );
+    try {
+      const res = await apiPost({
+        action: 'cfSearchPaymentEmails',
+        token: state.token,
+        monto: it.monto,
+        fecha: it.fecha,
+        glosa: it.glosa,
+        rutDetectado: it.rutDetectado,
+        titularBanco: it.titularBanco,
+        edificioNombre: g ? g.nombre : '',
+      });
+      if (!res || !res.ok) {
+        $('modal-body').innerHTML =
+          '<div class="alert-error">' + esc((res && res.error) || 'No se pudo consultar Gmail.') + '</div>' +
+          (res && res.needsGmailAuth ? '<p class="muted-text" style="margin-top:10px;">Abre el editor de Apps Script, selecciona la función <code>autorizarPermisosGCO</code> y haz clic en Ejecutar una única vez para aprobar lectura de Gmail.</p>' : '');
+        return;
+      }
+      const emails = res.emails || [];
+      if (emails.length === 0) {
+        $('modal-body').innerHTML = '<p class="muted-text">' + esc(res.message || 'Sin coincidencias en Gmail.') + '</p><p class="muted-text" style="font-size:0.78rem;">Consulta ejecutada: <code>' + esc(res.queryUsed || '') + '</code></p>';
+        return;
+      }
+      const matchUnitOption = (code) => {
+        const cNorm = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        return (state.concilUnits || []).find((u) => {
+          const uNorm = String(u.unidad || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          return uNorm === cNorm || uNorm.endsWith(cNorm) || cNorm.endsWith(uNorm);
+        });
+      };
+
+      $('modal-body').innerHTML =
+        '<p class="muted-text" style="font-size:0.78rem;margin-top:0;">Búsqueda: <code>' + esc(res.queryUsed || '') + '</code></p>' +
+        emails.map((em) => {
+          const unitBtns = (em.unidadesDetectadas || []).map((code) => {
+            const match = matchUnitOption(code);
+            if (!match) return '<span class="badge-pill badge-muted">Detectado: ' + esc(code) + '</span>';
+            return '<button type="button" class="btn-emerald btn-sm gmail-assign-btn" data-pid="' + esc(match.propertyId) + '">✓ Asignar ' + esc(match.unidad) + '</button>';
+          }).join(' ');
+          return (
+            '<div class="gmail-mail-card">' +
+              '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+                '<strong>' + esc(em.asunto || '(Sin asunto)') + '</strong>' +
+                '<span class="muted-text" style="font-size:0.76rem;">' + esc(em.fecha) + '</span>' +
+              '</div>' +
+              '<div class="muted-text" style="font-size:0.78rem;margin:3px 0;">De: ' + esc(em.remitente) + '</div>' +
+              '<p style="margin:6px 0;font-size:0.83rem;">' + esc(em.snippet) + '</p>' +
+              (em.adjuntos && em.adjuntos.length ? '<div class="muted-text" style="font-size:0.76rem;margin-bottom:6px;">📎 Adjuntos: ' + esc(em.adjuntos.join(', ')) + '</div>' : '') +
+              '<div class="row-actions" style="flex-wrap:wrap;gap:6px;">' +
+                unitBtns +
+                '<a href="' + esc(em.linkGmail) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir en Gmail ↗</a>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+
+      $('modal-body').querySelectorAll('.gmail-assign-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          const pid = Number(b.getAttribute('data-pid') || 0);
+          const foundU = (state.concilUnits || []).find((u) => Number(u.propertyId) === pid);
+          if (!foundU) return;
+          it.propertyId = pid;
+          it.unidad = foundU.unidad;
+          it.deudaUnidad = Number(foundU.deuda || 0);
+          it.manualCurated = true;
+          it.checked = true;
+          it.motivo = 'Confirmado manualmente vía comprobante Gmail';
+          closeModal();
+          renderConciliacionBandeja();
+        });
+      });
+    } catch (err) {
+      $('modal-body').innerHTML = '<div class="alert-error">Error consultando Gmail: ' + esc(err.message) + '</div>';
+    }
+  }
+
+  function renderSiniestrosList() {
+    const g = getCurrentGemelo();
+    const wrap = $('siniestros-list');
+    if (!g || !wrap) return;
+    if (!g.segurosGarantias) g.segurosGarantias = {};
+    const list = Array.isArray(g.segurosGarantias.siniestros) ? g.segurosGarantias.siniestros : [];
+    if (list.length === 0) {
+      wrap.innerHTML = '<p class="muted-text">No hay siniestros ni reclamos de garantía LGUC registrados todavía.</p>';
+      return;
+    }
+    wrap.innerHTML = list.map((s, idx) => {
+      const stNorm = norm(s.estado);
+      const bCls = stNorm.indexOf('cerrad') !== -1 ? 'badge-pill' : (stNorm.indexOf('reclam') !== -1 || stNorm.indexOf('abiert') !== -1 ? 'badge-warn' : 'badge-blue');
+      return (
+        '<div class="ops-row">' +
+          '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+            '<div><span class="badge-pill ' + bCls + '">' + esc(s.tipo || 'Caso') + '</span> <strong>' + esc(s.titulo) + '</strong></div>' +
+            '<select class="select-quick sin-status-sel" data-sidx="' + idx + '" style="min-width:170px;padding:4px 8px;font-size:0.76rem;">' +
+              ['Abierto', 'En preparación reclamo formal', 'En gestión', 'Liquidación', 'Cerrado'].map((st) => '<option value="' + esc(st) + '"' + (s.estado === st ? ' selected' : '') + '>' + esc(st) + '</option>').join('') +
+            '</select>' +
+          '</div>' +
+          '<p style="margin:6px 0 4px;font-size:0.82rem;">' + esc(s.detalle || '') + '</p>' +
+          '<div class="row-actions" style="justify-content:space-between;font-size:0.75rem;color:var(--text-muted);">' +
+            '<span>Aviso: ' + esc(s.fechaAviso || '--') + ' · Plazo legal: ' + esc(s.plazoLegal || '--') + ' · Contraparte: ' + esc(s.contraparte || '--') + '</span>' +
+            '<button type="button" class="btn-ghost btn-sm sin-del-btn" data-sidx="' + idx + '">🗑️</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+
+    wrap.querySelectorAll('.sin-status-sel').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        list[Number(sel.getAttribute('data-sidx'))].estado = sel.value;
+        persistLocalGemelo(g);
+        renderTabAsamblea();
+        syncCurrentToCloud();
+      });
+    });
+    wrap.querySelectorAll('.sin-del-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!confirm('¿Eliminar este caso del tracker?')) return;
+        list.splice(Number(btn.getAttribute('data-sidx')), 1);
+        persistLocalGemelo(g);
+        renderSiniestrosList();
+        renderTabAsamblea();
+        syncCurrentToCloud();
+      });
+    });
+  }
+
+  function openEquipmentContractModal(g, eq) {
+    if (!g) return;
+    if (!g.fichaLegal) g.fichaLegal = {};
+    if (!g.fichaLegal.contratosEquipos) g.fichaLegal.contratosEquipos = {};
+    const cur = g.fichaLegal.contratosEquipos[eq.equipoId] || {};
+    const sem = eq.semaforo || {};
+    const snap = state.adminSnapshot || {};
+    const docs = (snap.documentos || []).filter((d) => norm(d.edificioId) === norm(g.edificioId));
+
+    openModal(
+      'Ficha Contractual e Instalación — ' + eq.nombre,
+      '<div class="kpi-strip">' +
+        '<div class="kpi-box"><div class="kpi-label">Mantenedor Actual</div><div class="kpi-val" style="font-size:1.05rem;">' + esc(eq.empresa || '--') + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Estado GCO App</div><div class="kpi-val" style="font-size:1.05rem;">' + esc(sem.etiquetaCorta || '--') + '</div><div class="kpi-sub">Próx. visita: ' + esc(sem.proximaVisita || '--') + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Tarifa Mensual</div><div class="kpi-val" style="font-size:1.05rem;">' + esc(cur.tarifaMensual || '--') + '</div></div>' +
+      '</div>' +
+      '<form id="eq-contract-form" class="stack-form">' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>N° Contrato / Referencia</span><input name="numeroContrato" value="' + esc(cur.numeroContrato || '') + '" placeholder="Ej. CT-544-2026"></label>' +
+          '<label class="field"><span>Tarifa Mensual (UF o CLP)</span><input name="tarifaMensual" value="' + esc(cur.tarifaMensual || '') + '" placeholder="Ej. 14,0 UF + IVA / $380.000"></label>' +
+          '<label class="field"><span>Vigencia / Renovación</span><input name="vigencia" value="' + esc(cur.vigencia || '') + '" placeholder="Ej. Indefinido / Hasta 2027-09"></label>' +
+          '<label class="field"><span>Periodicidad Pactada</span><input name="periodicidad" value="' + esc(cur.periodicidad || (eq.periodicidadDias ? (eq.periodicidadDias + ' días') : '')) + '"></label>' +
+        '</div>' +
+        '<label class="field"><span>URL PDF Contrato en Google Drive (opcional)</span><input name="linkContratoDrive" value="' + esc(cur.linkContratoDrive || '') + '" placeholder="https://drive.google.com/file/d/..."></label>' +
+        '<label class="field"><span>Historial de Mantenedores / Alcance / Emergencias</span><textarea name="notas" rows="3">' + esc(cur.notas || '') + '</textarea></label>' +
+        '<div class="row-actions" style="justify-content:space-between;">' +
+          (cur.linkContratoDrive ? ('<a href="' + esc(cur.linkContratoDrive) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">📄 Abrir Contrato PDF ↗</a>') : '<span></span>') +
+          '<button type="submit" class="btn-emerald">💾 Guardar Ficha Contractual</button>' +
+        '</div>' +
+      '</form>' +
+      (docs.length ? '<h3 style="margin:14px 0 6px;font-size:0.9rem;">Documentos Normativos de la Comunidad</h3><div class="ops-list" style="max-height:150px;">' +
+        docs.slice(0, 6).map((d) => '<div class="ops-row"><strong>' + esc(d.titulo) + '</strong> (' + esc(d.fechaVencimiento || '--') + ')' + (d.linkPdf ? (' <a href="' + esc(d.linkPdf) + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">PDF ↗</a>') : '') + '</div>').join('') +
+      '</div>' : '')
+    );
+
+    $('eq-contract-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const fm = ev.target;
+      g.fichaLegal.contratosEquipos[eq.equipoId] = {
+        numeroContrato: fm.numeroContrato.value.trim(),
+        tarifaMensual: fm.tarifaMensual.value.trim(),
+        vigencia: fm.vigencia.value.trim(),
+        periodicidad: fm.periodicidad.value.trim(),
+        linkContratoDrive: fm.linkContratoDrive.value.trim(),
+        notas: fm.notas.value.trim(),
+      };
+      persistLocalGemelo(g);
+      closeModal();
+      renderTabOperacion();
+      renderTabAsamblea();
+      syncCurrentToCloud();
+    });
   }
 
   function renderMaterialesList() {
@@ -2314,13 +3012,26 @@
         '<div class="kpi-box"><div class="kpi-label">Cotiz. / Docs</div><div class="kpi-val">' + cotizaciones.length + ' / ' + docs.length + '</div></div>' +
       '</div>';
 
+    const contratosMap = (g.fichaLegal && g.fichaLegal.contratosEquipos) || {};
     $('ops-equipos-list').innerHTML = equipos.length === 0
       ? '<p class="muted-text">No hay equipos registrados en GCO App para este ID.</p>'
       : equipos.map((eq) => {
           const sem = eq.semaforo || {};
           const cls = sem.color === 'rojo' ? 'badge-crit' : (sem.color === 'amarillo' ? 'badge-warn' : (sem.color === 'verde' ? 'badge-pill' : 'badge-muted'));
-          return '<div class="ops-row"><div class="row-actions" style="justify-content:space-between;"><strong>' + esc(eq.nombre) + '</strong><span class="badge-pill ' + cls + '">' + esc(sem.etiquetaCorta || sem.color || 'Estado') + '</span></div><div class="muted-text" style="font-size:0.78rem;">' + esc(eq.empresa || 'Sin mantenedor') + ' · Próx: ' + esc(sem.proximaVisita || '--') + '</div></div>';
+          const ct = contratosMap[eq.equipoId];
+          return '<div class="ops-row clickable" data-eq-contract="' + esc(eq.equipoId) + '">' +
+            '<div class="row-actions" style="justify-content:space-between;"><strong>' + esc(eq.nombre) + '</strong><span>' + (ct && ct.tarifaMensual ? '<span class="badge-pill badge-blue">' + esc(ct.tarifaMensual) + '</span> ' : '') + '<span class="badge-pill ' + cls + '">' + esc(sem.etiquetaCorta || sem.color || 'Estado') + '</span></span></div>' +
+            '<div class="muted-text" style="font-size:0.78rem;">' + esc(eq.empresa || 'Sin mantenedor') + ' · Próx: ' + esc(sem.proximaVisita || '--') + ' · <em>Clic para ver/editar contrato</em></div>' +
+          '</div>';
         }).join('');
+
+    $('ops-equipos-list').querySelectorAll('[data-eq-contract]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const eqId = row.getAttribute('data-eq-contract');
+        const eqObj = equipos.find((x) => x.equipoId === eqId);
+        if (eqObj) openEquipmentContractModal(g, eqObj);
+      });
+    });
 
     const alerts = []
       .concat(cortes.map((c) => '<div class="ops-row"><span class="badge-pill ' + (norm(c.estado) === 'resuelto' ? 'badge-muted' : 'badge-crit') + '">Corte ' + esc(c.tipo || 'Suministro') + '</span> <strong>' + esc(c.sectorAfectado || 'Edificio') + ':</strong> ' + esc(c.detalle || c.estado) + '</div>'))
@@ -2489,8 +3200,365 @@
   }
 
   /* ======================================================================
-     TAB 6: MODO ASAMBLEA (REEMPLAZO DE POWERPOINT)
+     TAB 6: MODO ASAMBLEA PRO (MODULAR, IPC, EGRESOS, BALANCE Y VOTACIONES)
      ====================================================================== */
+  function getAsambleaSlidesConfig(g) {
+    const saved = (g && g.asamblea && Array.isArray(g.asamblea.slidesConfig)) ? g.asamblea.slidesConfig : [];
+    const byId = {};
+    ASAMBLEA_SLIDE_CATALOG.forEach((c) => { byId[c.id] = c; });
+    const seen = new Set();
+    const out = [];
+    saved.forEach((s) => {
+      if (s && s.id && byId[s.id] && !seen.has(s.id)) {
+        seen.add(s.id);
+        out.push({ id: s.id, label: byId[s.id].label, visible: s.visible !== false });
+      }
+    });
+    ASAMBLEA_SLIDE_CATALOG.forEach((c) => {
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        out.push({ id: c.id, label: c.label, visible: true });
+      }
+    });
+    return out;
+  }
+
+  function buildQuorumContext(g) {
+    const asamb = (g && g.asamblea) || {};
+    const f = (g && g.fichaLegal) || {};
+    const finMap = getFinUnitMap(g);
+    const quorumUnits = [];
+    (g.nivelesUnidades || []).forEach((nv) => {
+      (nv.unidades || []).forEach((u) => {
+        const d = norm(u.destino);
+        if (d.indexOf('habitacional') !== -1 || d.indexOf('oficina') !== -1) {
+          const fu = finMap[extractUnitFinKey(u.codigo)];
+          const prorr = Number(u.prorrateo || (fu && fu.prorrateo) || 0);
+          quorumUnits.push({ codigo: u.codigo, prorrateo: prorr });
+        }
+      });
+    });
+    const sumDefinedProrr = quorumUnits.reduce((acc, q) => acc + q.prorrateo, 0);
+    const totalQuorum = quorumUnits.length || Number(asamb.totalUnidadesQuorum) || Number((f.totales && f.totales.departamentos) || 0) || 1;
+    const useProrrateo = sumDefinedProrr > 0.2;
+    const presentUnits = quorumUnits.filter((q) => state.quorumPresentMap[g.edificioId + ':' + q.codigo]);
+    const presentCount = presentUnits.length;
+    const presentProrrSum = presentUnits.reduce((acc, q) => acc + q.prorrateo, 0);
+    const presentProrrPct = useProrrateo
+      ? Math.round(presentProrrSum * 10000) / 100
+      : Math.round((presentCount / totalQuorum) * 10000) / 100;
+
+    return {
+      quorumUnits,
+      totalQuorum,
+      useProrrateo,
+      presentUnits,
+      presentCount,
+      presentProrrSum,
+      quorumPct: presentProrrPct,
+    };
+  }
+
+  function renderBalanceGcoSlideHtml(g, equipos) {
+    const snap = state.adminSnapshot || {};
+    const sameEd = (x) => x && norm(x.edificioId) === norm(g.edificioId);
+    const allTickets = (snap.tickets || []).filter(sameEd);
+    const ticketsResueltos = allTickets.filter((t) => norm(t.estado) === 'resuelto').length;
+    const ticketsAbiertos = allTickets.length - ticketsResueltos;
+    const resolPct = allTickets.length > 0 ? Math.round((ticketsResueltos / allTickets.length) * 100) : 100;
+
+    const allOrders = (snap.ordenes || []).filter(sameEd);
+    const ordersDone = allOrders.filter((o) => norm(o.estado) === 'completada').length;
+    const ordersPend = allOrders.length - ordersDone;
+
+    const rondas = (snap.rondas || []).filter(sameEd);
+    const rondasConDetalle = rondas.filter((r) => Number(r.totalEspacios || 0) > 0);
+    const avgConformidad = rondasConDetalle.length > 0
+      ? Math.round((rondasConDetalle.reduce((a, r) => a + (Number(r.conformes || 0) / Math.max(1, Number(r.totalEspacios || 1))), 0) / rondasConDetalle.length) * 100)
+      : null;
+
+    const cotiz = (snap.cotizaciones || []).filter(sameEd);
+    const acuerdos = (snap.acuerdos || []).filter(sameEd);
+    const acuerdosCumplidos = acuerdos.filter((a) => norm(a.estado) === 'cumplido').length;
+    const docsNorm = (snap.documentos || []).filter(sameEd);
+    const eqVerdes = equipos.filter((e) => e.semaforo && e.semaforo.color === 'verde').length;
+    const eqPct = equipos.length > 0 ? Math.round((eqVerdes / equipos.length) * 100) : 0;
+
+    return (
+      '<div class="balance-kpi-grid">' +
+        '<div class="kpi-box"><div class="kpi-label">Equipos al Día</div><div class="kpi-val" style="color:var(--emerald);">' + eqVerdes + ' / ' + equipos.length + '</div><div class="kpi-sub">' + eqPct + '% cobertura preventiva</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Rondas en Terreno</div><div class="kpi-val">' + rondas.length + '</div><div class="kpi-sub">' + (avgConformidad !== null ? (avgConformidad + '% conformidad promedio') : 'Registro con respaldo fotográfico') + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Tickets Residentes</div><div class="kpi-val">' + ticketsResueltos + ' / ' + allTickets.length + '</div><div class="kpi-sub">' + resolPct + '% resueltos · ' + ticketsAbiertos + ' abiertos</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Órdenes de Trabajo</div><div class="kpi-val">' + ordersDone + ' / ' + allOrders.length + '</div><div class="kpi-sub">' + ordersPend + ' en curso</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Cotizaciones y Acuerdos</div><div class="kpi-val">' + cotiz.length + ' / ' + acuerdos.length + '</div><div class="kpi-sub">' + acuerdosCumplidos + ' acuerdos cumplidos</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Respaldos Documentales</div><div class="kpi-val">' + docsNorm.length + '</div><div class="kpi-sub">Certificados y actas en Drive</div></div>' +
+      '</div>' +
+      '<div class="two-col-grid">' +
+        '<div><h3>Últimas Rondas en Terreno (GCO App)</h3><div class="ops-list" style="max-height:220px;">' +
+          (rondas.length
+            ? rondas.slice(0, 5).map((r) => (
+                '<div class="ops-row"><strong>' + esc(r.fecha) + '</strong> · ' + esc(r.operador || 'GCO') +
+                ' · Conformes: ' + Number(r.conformes || 0) + '/' + Number(r.totalEspacios || 0) +
+                (Number(r.urgentes || 0) > 0 ? ' <span class="badge-pill badge-crit">' + r.urgentes + ' urg.</span>' : ' <span class="badge-pill">OK</span>') +
+                '</div>'
+              )).join('')
+            : '<p class="muted-text">Aún no hay rondas registradas en GCO App para este período.</p>') +
+        '</div></div>' +
+        '<div><h3>Acuerdos Recientes de Comité</h3><div class="ops-list" style="max-height:220px;">' +
+          (acuerdos.length
+            ? acuerdos.slice(0, 5).map((a) => '<div class="ops-row"><strong>' + esc(a.materia) + ':</strong> ' + esc(a.acuerdo) + ' <span class="badge-pill">' + esc(a.estado) + '</span></div>').join('')
+            : '<p class="muted-text">Sin acuerdos cargados aún.</p>') +
+        '</div></div>' +
+      '</div>'
+    );
+  }
+
+  function renderEgresosFondosSlideHtml(g, ctrl, lastFin) {
+    const fin = (g && g.finanzasGC) || {};
+    const fondos = fin.fondos || [];
+    const asamb = (g && g.asamblea) || {};
+    const eventos = Array.isArray(asamb.eventosFinancieros) ? asamb.eventosFinancieros : [];
+
+    return (
+      '<div class="two-col-grid">' +
+        '<div>' +
+          '<h3 style="margin-top:0;">Estructura de Egresos y Servicios Básicos</h3>' +
+          renderEgresosPanelHtml(g, ctrl, true) +
+          (lastFin && lastFin.totalEgresos > 0
+            ? '<p class="muted-text" style="margin-top:8px;font-size:0.8rem;">Egreso total último cierre (' + esc(lastFin.periodo) + '): <strong>' + fmtClp(lastFin.totalEgresos) + '</strong></p>'
+            : '') +
+        '</div>' +
+        '<div>' +
+          '<h3 style="margin-top:0;">Estado de Fondos de la Comunidad</h3>' +
+          '<div class="ops-list" style="max-height:270px;">' +
+            (fondos.length
+              ? fondos.map((fd) => (
+                  '<div class="ops-row"><div class="row-actions" style="justify-content:space-between;"><strong>' + esc(fd.nombre) + '</strong><span class="badge-pill ' + (fd.saldoMes < 0 ? 'badge-crit' : '') + '">Saldo: ' + fmtClp(fd.saldoMes) + '</span></div><div class="muted-text" style="font-size:0.78rem;">Ref ' + esc(fd.periodoRef) + ' · Cobrado: ' + fmtClp(fd.cobradoMes) + ' · Recaudado: ' + fmtClp(fd.recaudadoMes) + '</div></div>'
+                )).join('')
+              : '<p class="muted-text">Sin cartola de fondos cargada todavía.</p>') +
+          '</div>' +
+          (eventos.length
+            ? '<h3 style="margin:12px 0 6px;">Eventos / Provisiones Relevantes</h3><div class="ops-list">' +
+                eventos.map((ev) => '<div class="ops-row"><strong>' + esc(ev.titulo || 'Evento') + ':</strong> ' + esc(ev.detalle || '') + (ev.monto ? (' · <strong>' + fmtClp(ev.monto) + '</strong>') : '') + '</div>').join('') +
+              '</div>'
+            : '') +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function evaluateVoteStats(motion, qCtx) {
+    const votos = (motion && motion.votos) || {};
+    const present = qCtx.presentUnits || [];
+    const totalPresWeight = present.reduce((a, q) => a + (qCtx.useProrrateo ? q.prorrateo : (1 / qCtx.totalQuorum)), 0);
+    let wFavor = 0, wContra = 0, wAbst = 0;
+    let cFavor = 0, cContra = 0, cAbst = 0;
+
+    present.forEach((q) => {
+      const w = qCtx.useProrrateo ? q.prorrateo : (1 / qCtx.totalQuorum);
+      const v = votos[q.codigo] || '';
+      if (v === 'favor') { wFavor += w; cFavor++; }
+      else if (v === 'contra') { wContra += w; cContra++; }
+      else if (v === 'abstencion') { wAbst += w; cAbst++; }
+    });
+
+    const favorPresentesPct = totalPresWeight > 0 ? Math.round((wFavor / totalPresWeight) * 10000) / 100 : 0;
+    const contraPresentesPct = totalPresWeight > 0 ? Math.round((wContra / totalPresWeight) * 10000) / 100 : 0;
+    const abstPresentesPct = totalPresWeight > 0 ? Math.round((wAbst / totalPresWeight) * 10000) / 100 : 0;
+
+    const favorTotalPct = Math.round(wFavor * 10000) / 100;
+    const contraTotalPct = Math.round(wContra * 10000) / 100;
+    const abstTotalPct = Math.round(wAbst * 10000) / 100;
+
+    const regla = (motion && motion.regla) || 'mayoria_presentes';
+    let aprobado = false;
+    let reglaLabel = 'Mayoría absoluta presentes (>50% presentes)';
+    if (regla === 'mayoria_total') {
+      reglaLabel = 'Mayoría absoluta edificio (≥50% derechos totales)';
+      aprobado = favorTotalPct >= 50;
+    } else if (regla === 'reforzado_66') {
+      reglaLabel = 'Quórum reforzado Ley 21.442 (≥66% derechos totales)';
+      aprobado = favorTotalPct >= 66;
+    } else {
+      aprobado = present.length > 0 && favorPresentesPct > 50;
+    }
+
+    return {
+      cFavor, cContra, cAbst,
+      cSinVoto: Math.max(0, present.length - cFavor - cContra - cAbst),
+      favorPresentesPct, contraPresentesPct, abstPresentesPct,
+      favorTotalPct, contraTotalPct, abstTotalPct,
+      aprobado,
+      reglaLabel,
+    };
+  }
+
+  function renderVotacionesSlideHtml(g, qCtx) {
+    if (!g.asamblea) g.asamblea = {};
+    if (!Array.isArray(g.asamblea.votaciones)) g.asamblea.votaciones = [];
+    const motions = g.asamblea.votaciones;
+    let activeMotion = motions.find((m) => m.id === state.activeVoteId) || motions[0] || null;
+    if (activeMotion) state.activeVoteId = activeMotion.id;
+
+    let bodyHtml =
+      '<div class="vote-motion-card no-print">' +
+        '<form id="vote-new-form" class="row-actions" style="flex-wrap:wrap;gap:8px;">' +
+          '<input type="text" id="vote-new-title" placeholder="Nueva moción a votar (ej. Ratificación Administración GCO 2027)..." style="flex:2;min-width:240px;" required>' +
+          '<select id="vote-new-rule" class="select-quick" style="min-width:210px;">' +
+            '<option value="mayoria_presentes">Mayoría presentes (&gt;50% presentes)</option>' +
+            '<option value="mayoria_total">Mayoría edificio (≥50% total)</option>' +
+            '<option value="reforzado_66">Quórum reforzado (≥66% total)</option>' +
+          '</select>' +
+          '<button type="submit" class="btn-emerald btn-sm">+ Crear Moción</button>' +
+        '</form>' +
+      '</div>';
+
+    if (motions.length > 0 && activeMotion) {
+      const st = evaluateVoteStats(activeMotion, qCtx);
+      const statusBadge = st.aprobado
+        ? '<span class="badge-pill">✅ APROBADA</span>'
+        : (st.cFavor + st.cContra + st.cAbst === 0 ? '<span class="badge-pill badge-muted">⏳ SIN VOTOS</span>' : '<span class="badge-pill badge-warn">⚠️ NO ALCANZA QUÓRUM</span>');
+
+      bodyHtml +=
+        '<div class="row-actions no-print" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px;">' +
+          '<select id="vote-select-motion" class="select-quick" style="min-width:260px;">' +
+            motions.map((m) => '<option value="' + esc(m.id) + '"' + (m.id === activeMotion.id ? ' selected' : '') + '>' + esc(m.titulo) + '</option>').join('') +
+          '</select>' +
+          '<div class="row-actions">' +
+            '<button type="button" id="btn-vote-all-favor" class="btn-emerald btn-sm">✓ Todos A favor</button>' +
+            '<button type="button" id="btn-vote-clear" class="btn-ghost btn-sm">↺ Limpiar</button>' +
+            '<button type="button" id="btn-vote-copy" class="btn-ghost btn-sm">📋 Copiar para Acta</button>' +
+            '<button type="button" id="btn-vote-save-cloud" class="btn-ghost btn-sm">💾 Guardar</button>' +
+            '<button type="button" id="btn-vote-delete" class="btn-ghost btn-sm">🗑️</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="vote-motion-card">' +
+          '<div class="row-actions" style="justify-content:space-between;">' +
+            '<div><strong style="font-size:1.05rem;">' + esc(activeMotion.titulo) + '</strong><div class="muted-text" style="font-size:0.78rem;">Regla: ' + esc(st.reglaLabel) + ' · Base: ' + qCtx.presentCount + ' unid. presentes (' + qCtx.quorumPct.toFixed(2) + '% derechos)</div></div>' +
+            statusBadge +
+          '</div>' +
+          '<div class="vote-progress-bar">' +
+            '<div class="vote-seg-favor" style="width:' + st.favorPresentesPct + '%"></div>' +
+            '<div class="vote-seg-contra" style="width:' + st.contraPresentesPct + '%"></div>' +
+            '<div class="vote-seg-abst" style="width:' + st.abstPresentesPct + '%"></div>' +
+          '</div>' +
+          '<div class="kpi-strip" style="margin-bottom:0;">' +
+            '<div class="kpi-box"><div class="kpi-label">A Favor</div><div class="kpi-val" style="color:var(--emerald);font-size:1.2rem;">' + st.favorPresentesPct.toFixed(2) + '% pres.</div><div class="kpi-sub">' + st.cFavor + ' unid. · ' + st.favorTotalPct.toFixed(2) + '% edificio</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">En Contra</div><div class="kpi-val" style="color:#FCA5A5;font-size:1.2rem;">' + st.contraPresentesPct.toFixed(2) + '% pres.</div><div class="kpi-sub">' + st.cContra + ' unid. · ' + st.contraTotalPct.toFixed(2) + '% edificio</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Abstención</div><div class="kpi-val" style="color:#CBD5E1;font-size:1.2rem;">' + st.abstPresentesPct.toFixed(2) + '% pres.</div><div class="kpi-sub">' + st.cAbst + ' unid. · ' + st.cSinVoto + ' sin marcar</div></div>' +
+          '</div>' +
+        '</div>';
+
+      if (qCtx.presentUnits.length === 0) {
+        bodyHtml +=
+          '<div class="status-banner" style="margin:8px 0 0;">⚠️ <span>No hay unidades acreditadas en Quórum todavía.</span>' +
+          '<button type="button" id="btn-go-quorum-slide" class="btn-emerald btn-sm">Ir a Calculadora de Quórum</button></div>';
+      } else {
+        bodyHtml +=
+          '<p class="muted-text" style="font-size:0.8rem;margin:6px 0 0;">Toca cada unidad acreditada para ciclar su voto (<strong>A favor → En contra → Abstención → Sin voto</strong>):</p>' +
+          '<div class="vote-unit-grid">' +
+            qCtx.presentUnits.map((q) => {
+              const v = (activeMotion.votos && activeMotion.votos[q.codigo]) || '';
+              const cls = v ? (' vote-' + v) : '';
+              const tag = v === 'favor' ? '✓ Favor' : (v === 'contra' ? '✕ Contra' : (v === 'abstencion' ? '— Abst.' : 'Pendiente'));
+              const pctTxt = q.prorrateo ? ((q.prorrateo * 100).toFixed(2) + '%') : '';
+              return '<button type="button" class="vote-unit-btn' + cls + '" data-vote-unit="' + esc(q.codigo) + '"><strong>' + esc(q.codigo) + '</strong><br><span>' + tag + (pctTxt ? (' · ' + pctTxt) : '') + '</span></button>';
+            }).join('') +
+          '</div>';
+      }
+    } else {
+      bodyHtml += '<p class="muted-text">Crea una moción arriba (ej. aprobación de balance, presupuesto 2027 o elección de comité) para registrar la votación ponderada por derechos en vivo.</p>';
+    }
+
+    return bodyHtml;
+  }
+
+  function openAsambleaConfigModal(g) {
+    const asamb = g.asamblea || {};
+    let cfg = getAsambleaSlidesConfig(g).map((x) => Object.assign({}, x));
+
+    const renderListHtml = () => cfg.map((item, idx) => (
+      '<div class="asamblea-cfg-row" data-cfg-idx="' + idx + '">' +
+        '<label><input type="checkbox" class="cfg-vis" data-idx="' + idx + '"' + (item.visible ? ' checked' : '') + '> <span>' + (idx + 1) + '. ' + esc(item.label) + '</span></label>' +
+        '<div class="row-actions">' +
+          '<button type="button" class="btn-ghost btn-sm cfg-up" data-idx="' + idx + '"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button type="button" class="btn-ghost btn-sm cfg-down" data-idx="' + idx + '"' + (idx === cfg.length - 1 ? ' disabled' : '') + '>↓</button>' +
+        '</div>' +
+      '</div>'
+    )).join('');
+
+    openModal(
+      'Configurar Modo Asamblea — ' + g.nombre,
+      '<form id="asamblea-cfg-form" class="stack-form">' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Título de la Asamblea</span><input type="text" id="cfg-asamb-titulo" value="' + esc(asamb.titulo || ('Asamblea — ' + g.nombre)) + '"></label>' +
+          '<label class="field"><span>Mes Inicio Gestión GCO (línea en gráfico IPC)</span><input type="month" id="cfg-fecha-gco" value="' + esc(asamb.fechaInicioGco || '') + '"></label>' +
+        '</div>' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Orden del Día (1 punto por línea)</span><textarea id="cfg-orden-dia" rows="4">' + esc((asamb.ordenDelDia || []).join('\n')) + '</textarea></label>' +
+          '<label class="field"><span>Próximos Pasos Propuestos (1 por línea)</span><textarea id="cfg-proximos-pasos" rows="4">' + esc((asamb.proximosPasos || []).join('\n')) + '</textarea></label>' +
+        '</div>' +
+        '<div class="row-actions" style="justify-content:space-between;margin-top:6px;">' +
+          '<strong>Láminas activas y orden de proyección</strong>' +
+          '<button type="button" id="btn-cfg-reset" class="btn-ghost btn-sm">↺ Restaurar orden por defecto</button>' +
+        '</div>' +
+        '<div id="cfg-slides-list" class="asamblea-cfg-list">' + renderListHtml() + '</div>' +
+        '<div class="row-actions" style="justify-content:flex-end;margin-top:12px;">' +
+          '<button type="submit" class="btn-emerald">💾 Aplicar y Guardar en Gemelo</button>' +
+        '</div>' +
+      '</form>'
+    );
+
+    const bindListEvents = () => {
+      const listEl = $('cfg-slides-list');
+      listEl.querySelectorAll('.cfg-vis').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          cfg[Number(chk.getAttribute('data-idx'))].visible = chk.checked;
+        });
+      });
+      listEl.querySelectorAll('.cfg-up').forEach((b) => {
+        b.addEventListener('click', () => {
+          const i = Number(b.getAttribute('data-idx'));
+          if (i <= 0) return;
+          const tmp = cfg[i - 1]; cfg[i - 1] = cfg[i]; cfg[i] = tmp;
+          listEl.innerHTML = renderListHtml();
+          bindListEvents();
+        });
+      });
+      listEl.querySelectorAll('.cfg-down').forEach((b) => {
+        b.addEventListener('click', () => {
+          const i = Number(b.getAttribute('data-idx'));
+          if (i >= cfg.length - 1) return;
+          const tmp = cfg[i + 1]; cfg[i + 1] = cfg[i]; cfg[i] = tmp;
+          listEl.innerHTML = renderListHtml();
+          bindListEvents();
+        });
+      });
+    };
+    bindListEvents();
+
+    $('btn-cfg-reset').addEventListener('click', () => {
+      cfg = ASAMBLEA_SLIDE_CATALOG.map((c) => ({ id: c.id, label: c.label, visible: true }));
+      $('cfg-slides-list').innerHTML = renderListHtml();
+      bindListEvents();
+    });
+
+    $('asamblea-cfg-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      if (!g.asamblea) g.asamblea = {};
+      g.asamblea.titulo = $('cfg-asamb-titulo').value.trim() || ('Asamblea — ' + g.nombre);
+      g.asamblea.fechaInicioGco = $('cfg-fecha-gco').value.trim();
+      g.asamblea.ordenDelDia = $('cfg-orden-dia').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      g.asamblea.proximosPasos = $('cfg-proximos-pasos').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      g.asamblea.slidesConfig = cfg.map((c) => ({ id: c.id, visible: Boolean(c.visible) }));
+      persistLocalGemelo(g);
+      closeModal();
+      renderTabFinanzas();
+      renderTabAsamblea();
+      syncCurrentToCloud();
+    });
+  }
+
   function renderTabAsamblea() {
     const g = getCurrentGemelo();
     const asamb = g.asamblea || {};
@@ -2509,37 +3577,22 @@
     const leyItems = (g.emergenciasChecklist && g.emergenciasChecklist.ley21442) || DEFAULT_LEY_ITEMS;
     const leyScore = Math.round((leyItems.filter((x) => x.estado === 'Cumple').length / leyItems.length) * 100);
 
-    // Lista de unidades habitacionales/oficinas para quórum REAL por % de derechos (prorrateo)
-    const finMap = getFinUnitMap(g);
-    const quorumUnits = [];
-    (g.nivelesUnidades || []).forEach((nv) => {
-      (nv.unidades || []).forEach((u) => {
-        const d = norm(u.destino);
-        if (d.indexOf('habitacional') !== -1 || d.indexOf('oficina') !== -1) {
-          const fu = finMap[extractUnitFinKey(u.codigo)];
-          const prorr = Number(u.prorrateo || (fu && fu.prorrateo) || 0);
-          quorumUnits.push({ codigo: u.codigo, prorrateo: prorr });
-        }
-      });
-    });
-    const sumDefinedProrr = quorumUnits.reduce((acc, q) => acc + q.prorrateo, 0);
-    const totalQuorum = quorumUnits.length || Number(asamb.totalUnidadesQuorum) || Number((f.totales && f.totales.departamentos) || 0) || 1;
-    const useProrrateo = sumDefinedProrr > 0.2;
-    const presentUnits = quorumUnits.filter((q) => state.quorumPresentMap[g.edificioId + ':' + q.codigo]);
-    const presentCount = presentUnits.length;
-    const presentProrrPct = useProrrateo
-      ? Math.round(presentUnits.reduce((acc, q) => acc + q.prorrateo, 0) * 10000) / 100
-      : Math.round((presentCount / totalQuorum) * 10000) / 100;
-    const quorumPct = presentProrrPct;
+    const qCtx = buildQuorumContext(g);
+    const quorumUnits = qCtx.quorumUnits;
+    const totalQuorum = qCtx.totalQuorum;
+    const useProrrateo = qCtx.useProrrateo;
+    const presentCount = qCtx.presentCount;
+    const quorumPct = qCtx.quorumPct;
 
     const fin = g.finanzasGC;
     const finMeses = (fin && fin.meses) || [];
     const lastFinPer = pickDefaultFinPeriod(finMeses);
     const lastFin = finMeses.find((m) => m.periodo === lastFinPer) || (finMeses.length ? finMeses[finMeses.length - 1] : null);
 
-    const slides = [
-      {
-        title: '1. Portada y Ficha Ejecutiva del Edificio',
+    const slidesById = {
+      portada: {
+        id: 'portada',
+        baseTitle: 'Portada y Ficha Ejecutiva del Edificio',
         html:
           '<h1 style="font-size:2rem;margin:0 0 8px;color:var(--emerald);">' + esc(g.nombre) + '</h1>' +
           '<p style="font-size:1.1rem;color:var(--text-muted);margin:0 0 18px;">' + esc(asamb.titulo || 'Presentación a la Comunidad') + ' · ' + esc(f.direccion || g.comuna || '') + '</p>' +
@@ -2550,16 +3603,18 @@
             '<div class="kpi-box"><div class="kpi-label">Planos Indexados</div><div class="kpi-val">' + planos.length + '</div></div>' +
           '</div>',
       },
-      {
-        title: '2. Tabla / Orden del Día',
+      orden: {
+        id: 'orden',
+        baseTitle: 'Tabla / Orden del Día',
         html:
           '<p class="muted-text">Temario estructurado para la sesión:</p>' +
           '<div class="ops-list" style="margin-top:12px;">' +
-            ((asamb.ordenDelDia && asamb.ordenDelDia.length) ? asamb.ordenDelDia : ['1. Quórum', '2. Estado Técnico', '3. Gasto Común y Morosidad', '4. Acuerdos']).map((t) => '<div class="ops-row" style="font-size:1.05rem;padding:14px;">' + esc(t) + '</div>').join('') +
+            ((asamb.ordenDelDia && asamb.ordenDelDia.length) ? asamb.ordenDelDia : ['1. Quórum', '2. Balance de Gestión GCO', '3. Gasto Común (IPC), Egresos y Morosidad', '4. Votaciones y Acuerdos']).map((t) => '<div class="ops-row" style="font-size:1.05rem;padding:14px;">' + esc(t) + '</div>').join('') +
           '</div>',
       },
-      {
-        title: '3. Calculadora de Quórum en Vivo por Derechos (Ley 21.442)',
+      quorum: {
+        id: 'quorum',
+        baseTitle: 'Calculadora de Quórum en Vivo por Derechos (Ley 21.442)',
         html:
           '<div class="kpi-strip">' +
             '<div class="kpi-box"><div class="kpi-label">Unidades Presentes / Poder</div><div class="kpi-val">' + presentCount + ' / ' + totalQuorum + '</div></div>' +
@@ -2567,7 +3622,7 @@
             '<div class="kpi-box"><div class="kpi-label">Asamblea Ordinaria (≥33%)</div><div class="kpi-val" style="font-size:1.1rem;">' + (quorumPct >= 33 ? '✓ Constituye' : 'En espera') + '</div></div>' +
             '<div class="kpi-box"><div class="kpi-label">Extraordinaria (≥50% / 66%)</div><div class="kpi-val" style="font-size:1.1rem;">' + (quorumPct >= 66 ? '✓ Quórum Reforzado' : (quorumPct >= 50 ? '✓ Mayoría Absoluta' : 'Bajo 50%')) + '</div></div>' +
           '</div>' +
-          '<div class="row-actions" style="justify-content:space-between;"><p class="muted-text">Toca cada unidad a medida que acreditan asistencia o poder:</p><button type="button" id="btn-clear-quorum" class="btn-ghost btn-sm">Limpiar marcas</button></div>' +
+          '<div class="row-actions no-print" style="justify-content:space-between;"><p class="muted-text">Toca cada unidad a medida que acreditan asistencia o poder:</p><button type="button" id="btn-clear-quorum" class="btn-ghost btn-sm">Limpiar marcas</button></div>' +
           '<div class="quorum-grid">' +
             (quorumUnits.length > 0
               ? quorumUnits.map((q) => {
@@ -2579,21 +3634,35 @@
               : '<p class="muted-text">Carga los pisos y unidades del edificio para marcar asistencia unidad por unidad.</p>') +
           '</div>',
       },
-      {
-        title: '4. Estado Técnico y Trazabilidad GCO App',
-        html:
-          '<div class="kpi-strip">' +
-            '<div class="kpi-box"><div class="kpi-label">Equipos Monitoreados</div><div class="kpi-val">' + equipos.length + '</div></div>' +
-            '<div class="kpi-box"><div class="kpi-label">Al Día (Verde)</div><div class="kpi-val" style="color:var(--emerald);">' + equipos.filter((e) => e.semaforo && e.semaforo.color === 'verde').length + '</div></div>' +
-            '<div class="kpi-box"><div class="kpi-label">Tickets Abiertos</div><div class="kpi-val">' + tickets.length + '</div></div>' +
-            '<div class="kpi-box"><div class="kpi-label">Cotizaciones</div><div class="kpi-val">' + cotiz.length + '</div></div>' +
-          '</div>' +
-          '<div class="ops-list" style="max-height:280px;">' +
-            equipos.map((eq) => '<div class="ops-row"><strong>' + esc(eq.nombre) + '</strong> · ' + esc(eq.empresa || '--') + ' <span class="badge-pill">' + esc(eq.semaforo ? eq.semaforo.etiquetaCorta : '--') + '</span></div>').join('') +
-          '</div>',
+      balance_gco: {
+        id: 'balance_gco',
+        baseTitle: 'Balance de Gestión Operativa GCO',
+        html: renderBalanceGcoSlideHtml(g, equipos),
       },
-      {
-        title: '5. Gasto Común, Recaudación y Morosidad (Anonimizada)',
+      estado_tecnico: {
+        id: 'estado_tecnico',
+        baseTitle: 'Estado Técnico y Trazabilidad GCO App',
+        html: (function () {
+          const ctMap = (f && f.contratosEquipos) || {};
+          return (
+            '<div class="kpi-strip">' +
+              '<div class="kpi-box"><div class="kpi-label">Equipos Monitoreados</div><div class="kpi-val">' + equipos.length + '</div></div>' +
+              '<div class="kpi-box"><div class="kpi-label">Al Día (Verde)</div><div class="kpi-val" style="color:var(--emerald);">' + equipos.filter((e) => e.semaforo && e.semaforo.color === 'verde').length + '</div></div>' +
+              '<div class="kpi-box"><div class="kpi-label">Tickets Abiertos</div><div class="kpi-val">' + tickets.length + '</div></div>' +
+              '<div class="kpi-box"><div class="kpi-label">Cotizaciones</div><div class="kpi-val">' + cotiz.length + '</div></div>' +
+            '</div>' +
+            '<div class="ops-list" style="max-height:280px;">' +
+              equipos.map((eq) => {
+                const ct = ctMap[eq.equipoId];
+                return '<div class="ops-row clickable" data-asamb-eq="' + esc(eq.equipoId) + '"><strong>' + esc(eq.nombre) + '</strong> · ' + esc(eq.empresa || '--') + (ct && ct.tarifaMensual ? (' · <span class="badge-pill badge-blue">' + esc(ct.tarifaMensual) + '</span>') : '') + ' <span class="badge-pill">' + esc(eq.semaforo ? eq.semaforo.etiquetaCorta : '--') + '</span></div>';
+              }).join('') +
+            '</div>'
+          );
+        })(),
+      },
+      finanzas_ipc: {
+        id: 'finanzas_ipc',
+        baseTitle: 'Gasto Común Nominal vs. IPC, Recaudación y Mora (Anonimizada)',
         html: (lastFin || (ctrlRec && ctrlRec.emitido > 0))
           ? '<div class="kpi-strip">' +
               (lastFin
@@ -2604,30 +3673,67 @@
               (ctrlRec && ctrlRec.emitido > 0
                 ? '<div class="kpi-box"><div class="kpi-label">Pulso Vivo GCO Control</div><div class="kpi-val" style="font-size:1.2rem;color:var(--emerald);">' + (ctrlRec.pct || 0) + '%</div><div class="kpi-sub">Recaudado: ' + fmtClp(ctrlRec.recaudado) + ' · Convenios: ' + ((ctrlConv && ctrlConv.vigentes) || 0) + ' · Fact. por rev: ' + ((ctrlAud && ctrlAud.sinRevisar) || 0) + '</div></div>'
                 : '') +
-            '</div>' + (lastFin ? buildFinChartSvg(finMeses) : '')
+            '</div>' +
+            (finMeses.length > 0
+              ? '<div class="row-actions no-print" style="justify-content:space-between;margin-bottom:8px;">' +
+                  '<div class="ipc-controls-row">' +
+                    '<button type="button" class="chip-btn' + (state.finChartMode === 'ipc' ? ' active' : '') + '" data-asamb-fcm="ipc">Curva Nominal vs. IPC</button>' +
+                    '<button type="button" class="chip-btn' + (state.finChartMode === 'bars' ? ' active' : '') + '" data-asamb-fcm="bars">Barras Recaudación</button>' +
+                    (state.finChartMode === 'ipc'
+                      ? '<button type="button" class="chip-btn' + (state.finChartRange === '12m' ? ' active' : '') + '" data-asamb-fcr="12m">Últimos 12m</button>' +
+                        '<button type="button" class="chip-btn' + (state.finChartRange === 'all' ? ' active' : '') + '" data-asamb-fcr="all">Todo histórico</button>'
+                      : '') +
+                  '</div>' +
+                  '<button type="button" id="btn-asamb-super8" class="btn-ghost btn-sm">🍫 Explicador Inflación (Super 8)</button>' +
+                '</div>' +
+                (state.finChartMode === 'ipc'
+                  ? buildIpcChartHtml(finMeses, { range: state.finChartRange, fechaInicioGco: asamb.fechaInicioGco || '', chartId: 'asamb-ipc-chart' })
+                  : buildFinChartSvg(finMeses))
+              : '')
           : '<p class="muted-text">No hay históricos de gasto común cargados para esta comunidad.</p>',
       },
-      {
-        title: '6. Infraestructura por Pisos y Catastro de Planos',
+      egresos_fondos: {
+        id: 'egresos_fondos',
+        baseTitle: 'Estructura de Egresos, Servicios Básicos y Fondos',
+        html: renderEgresosFondosSlideHtml(g, ctrlAsam, lastFin),
+      },
+      planos: {
+        id: 'planos',
+        baseTitle: 'Infraestructura por Pisos y Catastro de Planos',
         html:
           '<div class="kv-list">' +
             (g.nivelesUnidades || []).map((nv) => '<div class="kv-item"><span>' + esc(nv.codigoCorto || ('Piso ' + nv.nivel)) + '</span>' + esc(nv.nombre + ' · ' + (nv.unidades || []).length + ' unid.') + '</div>').join('') +
           '</div>' +
           '<p class="muted-text" style="margin-top:12px;">Especialidades documentadas: ' + ((g.planos && g.planos.categorias) || []).map((c) => esc(c.nombre + ' (' + c.cantidad + ')')).join(', ') + '</p>',
       },
-      {
-        title: '7. Póliza de Seguros y Garantías Constructivas',
-        html:
-          '<div class="kv-list">' +
-            '<div class="kv-item"><span>Aseguradora / Póliza</span>' + esc((pol.aseguradora || '--') + ' N° ' + (pol.numeroPoliza || '--')) + '</div>' +
-            '<div class="kv-item"><span>Cobertura / Vigencia</span>' + esc((pol.montoAseguradoUF || '--') + ' UF hasta ' + (pol.vigenciaFin || '--')) + '</div>' +
-            '<div class="kpi-item" style="display:none"></div>' +
-            '<div class="kv-item"><span>Garantía 5 años LGUC</span>' + esc(calcLgucStage(f.fechaRecepcion, 5).label) + '</div>' +
-            '<div class="kv-item"><span>Garantía 10 años Estructura</span>' + esc(calcLgucStage(f.fechaRecepcion, 10).label) + '</div>' +
-          '</div>',
+      seguros: {
+        id: 'seguros',
+        baseTitle: 'Póliza de Seguros y Garantías Constructivas',
+        html: (function () {
+          const sins = (g.segurosGarantias && Array.isArray(g.segurosGarantias.siniestros)) ? g.segurosGarantias.siniestros.filter((s) => norm(s.estado).indexOf('cerrad') === -1) : [];
+          return (
+            '<div class="kv-list">' +
+              '<div class="kv-item"><span>Aseguradora / Póliza</span>' + esc((pol.aseguradora || '--') + ' N° ' + (pol.numeroPoliza || '--')) + '</div>' +
+              '<div class="kv-item"><span>Cobertura / Vigencia</span>' + esc((pol.montoAseguradoUF || '--') + ' UF hasta ' + (pol.vigenciaFin || '--')) + '</div>' +
+              '<div class="kv-item"><span>Garantía 5 años LGUC</span>' + esc(calcLgucStage(f.fechaRecepcion, 5).label) + '</div>' +
+              '<div class="kv-item"><span>Garantía 10 años Estructura</span>' + esc(calcLgucStage(f.fechaRecepcion, 10).label) + '</div>' +
+            '</div>' +
+            (sins.length
+              ? '<h3 style="margin:14px 0 6px;">Reclamos de Garantía / Siniestros Activos</h3><div class="ops-list">' +
+                  sins.map((s) => '<div class="ops-row"><span class="badge-pill badge-warn">' + esc(s.estado || 'En gestión') + '</span> <strong>' + esc(s.titulo) + '</strong> · ' + esc(s.contraparte || '') + (s.plazoLegal ? (' (Plazo legal: ' + esc(s.plazoLegal) + ')') : '') + '</div>').join('') +
+                '</div>'
+              : '')
+          );
+        })(),
       },
-      {
-        title: '8. Acuerdos y Próximos Pasos',
+      votaciones: {
+        id: 'votaciones',
+        baseTitle: 'Votaciones en Vivo por Prorrateo',
+        html: renderVotacionesSlideHtml(g, qCtx),
+      },
+      acuerdos: {
+        id: 'acuerdos',
+        baseTitle: 'Acuerdos y Próximos Pasos',
         html:
           '<div class="two-col-grid">' +
             '<div><h3>Acuerdos Registrados</h3><div class="ops-list">' +
@@ -2638,13 +3744,23 @@
             '</div></div>' +
           '</div>',
       },
-    ];
+    };
 
-    const idx = Math.max(0, Math.min(state.asambleaSlide, slides.length - 1));
+    const cfgSlides = getAsambleaSlidesConfig(g).filter((c) => c.visible && slidesById[c.id]);
+    const activeSlides = (cfgSlides.length > 0 ? cfgSlides : [ASAMBLEA_SLIDE_CATALOG[0]]).map((c, i) => ({
+      id: c.id,
+      title: (i + 1) + '. ' + slidesById[c.id].baseTitle,
+      html: slidesById[c.id].html,
+    }));
+
+    const idx = Math.max(0, Math.min(state.asambleaSlide, activeSlides.length - 1));
     state.asambleaSlide = idx;
-    $('asamblea-slide-title').textContent = slides[idx].title;
-    $('asamblea-counter').textContent = (idx + 1) + ' / ' + slides.length;
-    $('asamblea-slide-body').innerHTML = slides[idx].html;
+    const currentSlide = activeSlides[idx];
+    $('asamblea-slide-title').textContent = currentSlide.title;
+    $('asamblea-counter').textContent = (idx + 1) + ' / ' + activeSlides.length;
+    const stageBody = $('asamblea-slide-body');
+    stageBody.innerHTML = currentSlide.html;
+    wireIpcChartInteractions(stageBody);
 
     const clearQBtn = $('btn-clear-quorum');
     if (clearQBtn) {
@@ -2656,7 +3772,7 @@
       });
     }
 
-    $('asamblea-slide-body').querySelectorAll('[data-qkey]').forEach((btn) => {
+    stageBody.querySelectorAll('[data-qkey]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const k = btn.getAttribute('data-qkey');
         state.quorumPresentMap[k] = !state.quorumPresentMap[k];
@@ -2664,8 +3780,125 @@
       });
     });
 
-    $('asamblea-dots').innerHTML = slides.map((s, i) => (
-      '<button type="button" class="slide-pill' + (i === idx ? ' active' : '') + '" data-slide="' + i + '">' + (i + 1) + '</button>'
+    stageBody.querySelectorAll('[data-asamb-eq]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const eqObj = equipos.find((x) => x.equipoId === row.getAttribute('data-asamb-eq'));
+        if (eqObj) openEquipmentContractModal(g, eqObj);
+      });
+    });
+
+    // Controles gráfico IPC dentro de Modo Asamblea
+    stageBody.querySelectorAll('[data-asamb-fcm]').forEach((b) => {
+      b.addEventListener('click', () => { state.finChartMode = b.getAttribute('data-asamb-fcm'); renderTabAsamblea(); });
+    });
+    stageBody.querySelectorAll('[data-asamb-fcr]').forEach((b) => {
+      b.addEventListener('click', () => { state.finChartRange = b.getAttribute('data-asamb-fcr'); renderTabAsamblea(); });
+    });
+    const asambS8Btn = $('btn-asamb-super8');
+    if (asambS8Btn) asambS8Btn.addEventListener('click', () => openSuper8Modal(g));
+
+    // Controles de Votaciones en Vivo
+    const voteNewForm = $('vote-new-form');
+    if (voteNewForm) {
+      voteNewForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const tit = $('vote-new-title').value.trim();
+        if (!tit) return;
+        if (!g.asamblea) g.asamblea = {};
+        if (!Array.isArray(g.asamblea.votaciones)) g.asamblea.votaciones = [];
+        const newId = 'VOT-' + Date.now();
+        g.asamblea.votaciones.unshift({
+          id: newId,
+          fecha: new Date().toISOString().slice(0, 10),
+          titulo: tit,
+          regla: $('vote-new-rule').value,
+          votos: {},
+        });
+        state.activeVoteId = newId;
+        persistLocalGemelo(g);
+        renderTabAsamblea();
+      });
+    }
+    const voteSel = $('vote-select-motion');
+    if (voteSel) {
+      voteSel.addEventListener('change', () => { state.activeVoteId = voteSel.value; renderTabAsamblea(); });
+    }
+    const getActiveMotion = () => (g.asamblea && g.asamblea.votaciones || []).find((m) => m.id === state.activeVoteId);
+    const btnAllFavor = $('btn-vote-all-favor');
+    if (btnAllFavor) {
+      btnAllFavor.addEventListener('click', () => {
+        const m = getActiveMotion();
+        if (!m) return;
+        if (!m.votos) m.votos = {};
+        qCtx.presentUnits.forEach((q) => { m.votos[q.codigo] = 'favor'; });
+        persistLocalGemelo(g);
+        renderTabAsamblea();
+      });
+    }
+    const btnVoteClear = $('btn-vote-clear');
+    if (btnVoteClear) {
+      btnVoteClear.addEventListener('click', () => {
+        const m = getActiveMotion();
+        if (!m) return;
+        m.votos = {};
+        persistLocalGemelo(g);
+        renderTabAsamblea();
+      });
+    }
+    const btnVoteSave = $('btn-vote-save-cloud');
+    if (btnVoteSave) btnVoteSave.addEventListener('click', syncCurrentToCloud);
+    const btnVoteDel = $('btn-vote-delete');
+    if (btnVoteDel) {
+      btnVoteDel.addEventListener('click', () => {
+        const m = getActiveMotion();
+        if (!m || !confirm('¿Eliminar la moción "' + m.titulo + '"?')) return;
+        g.asamblea.votaciones = g.asamblea.votaciones.filter((x) => x.id !== m.id);
+        state.activeVoteId = (g.asamblea.votaciones[0] && g.asamblea.votaciones[0].id) || '';
+        persistLocalGemelo(g);
+        renderTabAsamblea();
+      });
+    }
+    const btnVoteCopy = $('btn-vote-copy');
+    if (btnVoteCopy) {
+      btnVoteCopy.addEventListener('click', () => {
+        const m = getActiveMotion();
+        if (!m) return;
+        const st = evaluateVoteStats(m, qCtx);
+        const txt =
+          'MOCIÓN: ' + m.titulo + '\n' +
+          'Regla: ' + st.reglaLabel + '\n' +
+          'Base presente: ' + qCtx.presentCount + ' unidades (' + qCtx.quorumPct.toFixed(2) + '% derechos)\n' +
+          'A favor: ' + st.favorPresentesPct.toFixed(2) + '% presentes (' + st.favorTotalPct.toFixed(2) + '% edificio, ' + st.cFavor + ' unid.)\n' +
+          'En contra: ' + st.contraPresentesPct.toFixed(2) + '% presentes (' + st.contraTotalPct.toFixed(2) + '% edificio, ' + st.cContra + ' unid.)\n' +
+          'Abstención: ' + st.abstPresentesPct.toFixed(2) + '% presentes (' + st.cAbst + ' unid.)\n' +
+          'Resultado: ' + (st.aprobado ? 'APROBADA' : 'NO ALCANZA QUÓRUM');
+        navigator.clipboard.writeText(txt).then(() => alert('Resultado de votación copiado para el Acta.'));
+      });
+    }
+    const btnGoQuorum = $('btn-go-quorum-slide');
+    if (btnGoQuorum) {
+      btnGoQuorum.addEventListener('click', () => {
+        const qIdx = activeSlides.findIndex((s) => s.id === 'quorum');
+        if (qIdx !== -1) { state.asambleaSlide = qIdx; renderTabAsamblea(); }
+      });
+    }
+    stageBody.querySelectorAll('[data-vote-unit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = getActiveMotion();
+        if (!m) return;
+        if (!m.votos) m.votos = {};
+        const u = btn.getAttribute('data-vote-unit');
+        const cur = m.votos[u] || '';
+        const next = cur === '' ? 'favor' : (cur === 'favor' ? 'contra' : (cur === 'contra' ? 'abstencion' : ''));
+        if (next) m.votos[u] = next;
+        else delete m.votos[u];
+        persistLocalGemelo(g);
+        renderTabAsamblea();
+      });
+    });
+
+    $('asamblea-dots').innerHTML = activeSlides.map((s, i) => (
+      '<button type="button" class="slide-pill' + (i === idx ? ' active' : '') + '" data-slide="' + i + '" title="' + esc(s.title) + '">' + (i + 1) + '</button>'
     )).join('');
     $('asamblea-dots').querySelectorAll('[data-slide]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -3062,7 +4295,254 @@
       }
     });
 
+    // Checkpoints Mensuales de Cartera
+    const chkMonth = $('cartera-chk-month');
+    if (chkMonth) {
+      chkMonth.value = state.checkpointMonth;
+      chkMonth.addEventListener('change', () => {
+        state.checkpointMonth = chkMonth.value || new Date().toISOString().slice(0, 7);
+        renderCarteraCheckpoints();
+      });
+    }
+    const btnSaveChk = $('btn-save-checkpoints');
+    if (btnSaveChk) {
+      btnSaveChk.addEventListener('click', async () => {
+        const dirty = Object.keys(state.gemelosById).filter((id) => state.gemelosById[id] && state.gemelosById[id]._dirtyCheckpoints);
+        if (dirty.length === 0) {
+          alert('No hay cambios pendientes en los checkpoints.');
+          return;
+        }
+        btnSaveChk.disabled = true;
+        btnSaveChk.textContent = 'Guardando...';
+        try {
+          for (const id of dirty) {
+            const gObj = JSON.parse(JSON.stringify(state.gemelosById[id]));
+            delete gObj._localOnly;
+            delete gObj._dirtyCheckpoints;
+            const res = await apiPost({ action: 'saveGemeloBuilding', token: state.token, gemelo: gObj });
+            if (res && res.ok) {
+              state.gemelosById[id] = res.gemelo || gObj;
+              persistLocalGemelo(state.gemelosById[id]);
+            }
+          }
+          alert('Checkpoints guardados en Google Sheets (' + dirty.length + ' comunidad(es)).');
+          renderCarteraCheckpoints();
+        } catch (err) {
+          alert('Error guardando checkpoints: ' + err.message);
+        } finally {
+          btnSaveChk.disabled = false;
+          btnSaveChk.textContent = '💾 Guardar Checkpoints';
+        }
+      });
+    }
+
+    // Tracker de Siniestros y Garantías LGUC
+    const btnAddSin = $('btn-add-siniestro');
+    if (btnAddSin) {
+      btnAddSin.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (!g) return;
+        openModal(
+          'Registrar Siniestro o Reclamo de Garantía',
+          '<form id="add-sin-form" class="stack-form">' +
+            '<div class="two-col-grid">' +
+              '<label class="field"><span>Tipo</span><select name="tipo"><option value="Garantía LGUC 5 años">Garantía LGUC 5 años</option><option value="Garantía LGUC 10 años">Garantía LGUC 10 años</option><option value="Póliza Multirriesgo">Póliza Multirriesgo</option><option value="Otro Reclamo">Otro Reclamo</option></select></label>' +
+              '<label class="field"><span>Estado</span><select name="estado"><option value="Abierto">Abierto</option><option value="En preparación reclamo formal">En preparación reclamo formal</option><option value="En gestión">En gestión</option><option value="Liquidación">Liquidación</option></select></label>' +
+              '<label class="field"><span>Fecha Aviso / Informe</span><input type="date" name="fechaAviso" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
+              '<label class="field"><span>Plazo Legal / Respuesta</span><input type="date" name="plazoLegal"></label>' +
+            '</div>' +
+            '<label class="field"><span>Título del Caso</span><input name="titulo" placeholder="Ej. Filtración cubierta TPO (Informe MORHEC)" required></label>' +
+            '<label class="field"><span>Contraparte (Inmobiliaria / Aseguradora / Liquidador)</span><input name="contraparte" placeholder="Ej. Inmobiliaria Integral WW Ltda."></label>' +
+            '<label class="field"><span>Detalle y Respaldos</span><textarea name="detalle" rows="3" required></textarea></label>' +
+            '<button type="submit" class="btn-emerald">💾 Guardar Caso</button>' +
+          '</form>'
+        );
+        $('add-sin-form').onsubmit = (e) => {
+          e.preventDefault();
+          const fm = e.target;
+          if (!g.segurosGarantias) g.segurosGarantias = {};
+          if (!Array.isArray(g.segurosGarantias.siniestros)) g.segurosGarantias.siniestros = [];
+          g.segurosGarantias.siniestros.unshift({
+            id: 'SIN-' + Date.now(),
+            tipo: fm.tipo.value,
+            estado: fm.estado.value,
+            fechaAviso: fm.fechaAviso.value,
+            plazoLegal: fm.plazoLegal.value,
+            titulo: fm.titulo.value.trim(),
+            contraparte: fm.contraparte.value.trim(),
+            detalle: fm.detalle.value.trim(),
+          });
+          persistLocalGemelo(g);
+          closeModal();
+          renderSiniestrosList();
+          renderTabAsamblea();
+          syncCurrentToCloud();
+        };
+      });
+    }
+
+    // Extractor IA: Reunión de Comité -> Acuerdos
+    const mDate = $('meeting-date');
+    if (mDate && !mDate.value) mDate.value = new Date().toISOString().slice(0, 10);
+    const mForm = $('meeting-ai-form');
+    if (mForm) {
+      mForm.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const g = getCurrentGemelo();
+        if (!g) return;
+        const btn = $('btn-extract-meeting');
+        const prev = $('meeting-agreements-preview');
+        btn.disabled = true;
+        btn.textContent = 'Extrayendo con Gemini...';
+        prev.classList.remove('hidden');
+        prev.innerHTML = '<p class="muted-text">Analizando notas de reunión...</p>';
+        try {
+          const res = await apiPost({
+            action: 'extractMeetingAgreements',
+            token: state.token,
+            edificioId: g.edificioId,
+            fechaReunion: $('meeting-date').value,
+            texto: $('meeting-notes').value.trim(),
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudieron extraer acuerdos.');
+          const list = res.acuerdos || [];
+          if (list.length === 0) {
+            prev.innerHTML = '<p class="muted-text">La IA no identificó acuerdos accionables claros en ese texto.</p>';
+            return;
+          }
+          prev.innerHTML =
+            '<p class="muted-text" style="font-size:0.8rem;margin:0 0 8px;">Revisa/edita los acuerdos detectados y guarda los seleccionados en GCO App:</p>' +
+            list.map((a, i) => (
+              '<div class="meeting-draft-row" data-md-idx="' + i + '">' +
+                '<div class="row-actions" style="margin-bottom:6px;">' +
+                  '<input type="checkbox" class="md-chk" checked> ' +
+                  '<input type="text" class="md-materia" value="' + esc(a.materia) + '" placeholder="Materia" style="flex:1;">' +
+                '</div>' +
+                '<textarea class="md-acuerdo" rows="2" style="width:100%;margin-bottom:6px;">' + esc(a.acuerdo) + '</textarea>' +
+                '<div class="two-col-grid">' +
+                  '<input type="text" class="md-resp" value="' + esc(a.responsable) + '" placeholder="Responsable">' +
+                  '<input type="date" class="md-fecha" value="' + esc(a.fechaComprometida) + '">' +
+                '</div>' +
+              '</div>'
+            )).join('') +
+            '<button type="button" id="btn-save-meeting-agreements" class="btn-emerald btn-sm">✅ Guardar Seleccionados en Acuerdos (GCO App)</button>';
+
+          $('btn-save-meeting-agreements').addEventListener('click', async () => {
+            const payload = [];
+            prev.querySelectorAll('.meeting-draft-row').forEach((row) => {
+              if (!row.querySelector('.md-chk').checked) return;
+              const materia = row.querySelector('.md-materia').value.trim();
+              const acuerdo = row.querySelector('.md-acuerdo').value.trim();
+              if (materia && acuerdo) {
+                payload.push({
+                  materia,
+                  acuerdo,
+                  responsable: row.querySelector('.md-resp').value.trim(),
+                  fechaComprometida: row.querySelector('.md-fecha').value.trim(),
+                });
+              }
+            });
+            if (payload.length === 0) return;
+            const sb = $('btn-save-meeting-agreements');
+            sb.disabled = true;
+            sb.textContent = 'Guardando en Sheets...';
+            try {
+              const sRes = await apiPost({
+                action: 'addAgreementsBatch',
+                token: state.token,
+                edificioId: g.edificioId,
+                acuerdos: payload,
+              });
+              if (!sRes || !sRes.ok) throw new Error((sRes && sRes.error) || 'Error guardando acuerdos.');
+              if (!state.adminSnapshot.acuerdos) state.adminSnapshot.acuerdos = [];
+              state.adminSnapshot.acuerdos = (sRes.created || []).concat(state.adminSnapshot.acuerdos);
+              $('meeting-notes').value = '';
+              prev.innerHTML = '<div class="status-banner" style="margin:0;">✓ <span>' + esc(sRes.message) + '</span></div>';
+              renderTabAsamblea();
+            } catch (sErr) {
+              alert('Error: ' + sErr.message);
+            }
+          });
+        } catch (err) {
+          prev.innerHTML = '<div class="alert-error">' + esc(err.message) + '</div>';
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '✨ Extraer Acuerdos y Tareas con IA';
+        }
+      });
+    }
+
+    // Backfill Property_IDs y Sync Diccionario -> GCO Control
+    const btnBackfill = $('btn-cf-backfill-pids');
+    if (btnBackfill) {
+      btnBackfill.addEventListener('click', async () => {
+        const g = getCurrentGemelo();
+        const cfId = $('select-cf-community').value;
+        if (!g || !cfId) {
+          alert('Conecta ComunidadFeliz y selecciona la comunidad correspondiente.');
+          return;
+        }
+        btnBackfill.disabled = true;
+        btnBackfill.textContent = 'Completando IDs...';
+        try {
+          const res = await apiPost({
+            action: 'cfBackfillDictionaryPropertyIds',
+            token: state.token,
+            edificioId: g.edificioId,
+            cfCommunityId: cfId,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error completando Property_IDs.');
+          if (res.quota) state.cfStatus.quota = res.quota;
+          renderTabConciliacion();
+          alert(res.message);
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          btnBackfill.disabled = false;
+          btnBackfill.textContent = '🔑 Completar Property_IDs';
+        }
+      });
+    }
+
+    const btnSyncDictCtrl = $('btn-cf-sync-dict-control');
+    if (btnSyncDictCtrl) {
+      btnSyncDictCtrl.addEventListener('click', async () => {
+        btnSyncDictCtrl.disabled = true;
+        btnSyncDictCtrl.textContent = 'Sincronizando...';
+        try {
+          const res = await apiPost({
+            action: 'controlBridgeSyncCleanDictionary',
+            token: state.token,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error sincronizando diccionario.');
+          if (Array.isArray(res.exportedDictionary)) {
+            try {
+              const rawStr = localStorage.getItem(PANEL_GCO_STORAGE_KEY);
+              if (rawStr) {
+                const rawObj = JSON.parse(rawStr);
+                rawObj.diccionario = res.exportedDictionary;
+                localStorage.setItem(PANEL_GCO_STORAGE_KEY, JSON.stringify(rawObj));
+              }
+            } catch (le) {}
+          }
+          alert(res.message);
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          btnSyncDictCtrl.disabled = false;
+          btnSyncDictCtrl.textContent = '🧹 Sincronizar Dict. → GCO Control';
+        }
+      });
+    }
+
     // Modo Asamblea
+    const cfgAsambBtn = $('btn-asamblea-config');
+    if (cfgAsambBtn) {
+      cfgAsambBtn.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (g) openAsambleaConfigModal(g);
+      });
+    }
     $('btn-asamblea-prev').addEventListener('click', () => { state.asambleaSlide--; renderTabAsamblea(); });
     $('btn-asamblea-next').addEventListener('click', () => { state.asambleaSlide++; renderTabAsamblea(); });
     $('btn-asamblea-print').addEventListener('click', () => window.print());
@@ -3076,6 +4556,9 @@
 
     document.addEventListener('keydown', (ev) => {
       if (state.activeTab !== 'asamblea') return;
+      const modalOpen = $('modal-overlay') && !$('modal-overlay').classList.contains('hidden');
+      const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : '';
+      if (modalOpen || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (ev.key === 'ArrowRight') { state.asambleaSlide++; renderTabAsamblea(); }
       if (ev.key === 'ArrowLeft') { state.asambleaSlide--; renderTabAsamblea(); }
     });

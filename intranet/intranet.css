@@ -774,6 +774,230 @@ input:focus, select:focus, textarea:focus {
   border: 1px solid rgba(124, 224, 137, 0.3);
 }
 
+/* === PAQUETE ASAMBLEA PRO: IPC, SUPER 8, EGRESOS, CONFIGURADOR, VOTACIONES, BALANCE === */
+.ipc-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ipc-chart-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ipc-kpis-mini {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+.ipc-kpi-mini {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(11, 26, 19, 0.72);
+  border: 1px solid var(--border);
+}
+.ipc-kpi-mini .lbl {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.ipc-kpi-mini .val {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.ipc-kpi-mini .sub {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.ipc-tooltip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(22, 58, 43, 0.55);
+  border: 1px solid rgba(124, 224, 137, 0.32);
+  font-size: 0.81rem;
+}
+.ipc-hit { cursor: pointer; }
+.ipc-hit:hover { fill: rgba(124, 224, 137, 0.08); }
+
+/* Explicador Inflación Super 8 */
+.super8-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.super8-card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(11, 26, 19, 0.78);
+  border: 1px solid var(--border);
+}
+.super8-card.highlight {
+  border-color: rgba(124, 224, 137, 0.45);
+  background: rgba(22, 58, 43, 0.45);
+}
+.super8-big {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--emerald);
+  margin: 6px 0 4px;
+}
+.super8-factor-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* Barras de Egresos */
+.egresos-bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.egresos-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(11, 26, 19, 0.52);
+  border: 1px solid var(--border);
+}
+.egresos-bar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+.egresos-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.egresos-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2E7D32, #7CE089);
+}
+
+/* Configurador Modular Asamblea */
+.asamblea-cfg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+}
+.asamblea-cfg-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(11, 26, 19, 0.65);
+  border: 1px solid var(--border);
+}
+.asamblea-cfg-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  flex: 1;
+}
+
+/* Votaciones en Vivo */
+.vote-motion-card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(11, 26, 19, 0.72);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.vote-progress-bar {
+  display: flex;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 10px 0;
+}
+.vote-seg-favor { background: #2E7D32; transition: width 0.2s ease; }
+.vote-seg-contra { background: #EF4444; transition: width 0.2s ease; }
+.vote-seg-abst { background: #64748B; transition: width 0.2s ease; }
+.vote-unit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+.vote-unit-btn {
+  padding: 6px 5px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 0.74rem;
+  text-align: center;
+  cursor: pointer;
+}
+.vote-unit-btn.vote-favor { background: rgba(46, 125, 50, 0.28); border-color: #7CE089; color: #7CE089; }
+.vote-unit-btn.vote-contra { background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FCA5A5; }
+.vote-unit-btn.vote-abstencion { background: rgba(100, 116, 139, 0.25); border-color: #94A3B8; color: #CBD5E1; }
+
+.balance-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+/* === FASE B: CHECKPOINTS, SINIESTROS, CONTRATOS, GMAIL, IA REUNIONES === */
+.chk-pill {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chk-pill.chk-ok { background: rgba(46, 125, 50, 0.25); border-color: #7CE089; color: #7CE089; }
+.chk-pill.chk-curso { background: rgba(245, 158, 11, 0.2); border-color: #F59E0B; color: #FCD34D; }
+.ops-row.clickable { cursor: pointer; transition: border-color 0.14s ease, background 0.14s ease; }
+.ops-row.clickable:hover { border-color: var(--emerald); background: rgba(124, 224, 137, 0.06); }
+.meeting-draft-row {
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(11, 26, 19, 0.65);
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.gmail-mail-card {
+  padding: 12px;
+  border-radius: 11px;
+  background: rgba(11, 26, 19, 0.74);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+
 @media (max-width: 980px) {
   .cartera-grid, .building-split, .two-col-grid, .kv-list, .form-grid-3 {
     grid-template-columns: 1fr;
@@ -785,6 +1009,6 @@ input:focus, select:focus, textarea:focus {
 
 @media print {
   body { background: #fff !important; color: #111 !important; }
-  .topbar, .tabs-bar, .building-hero, #asamblea-dots, .asamblea-top .row-actions, .status-banner { display: none !important; }
+  .topbar, .tabs-bar, .building-hero, #asamblea-dots, .asamblea-top .row-actions, .status-banner, .no-print, #btn-asamblea-config { display: none !important; }
   .asamblea-shell { border: none; background: #fff !important; color: #111 !important; padding: 0; }
 }
