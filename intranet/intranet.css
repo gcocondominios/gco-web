@@ -709,6 +709,34 @@ input[type="checkbox"], input[type="radio"] {
 .concil-row-crit { background: rgba(239, 68, 68, 0.09); }
 .concil-row-skip { opacity: 0.58; }
 
+.cf-excel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 11px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(17, 39, 29, 0.72);
+  border: 1px solid rgba(124, 224, 137, 0.25);
+}
+.cf-api-details summary.cf-api-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.cf-api-details summary.cf-api-summary::-webkit-details-marker { display: none; }
+.concil-banner-ok {
+  background: rgba(22, 101, 52, 0.28) !important;
+  border-color: rgba(124, 224, 137, 0.45) !important;
+  color: #DCFCE7 !important;
+}
+
 /* Barra Ecosistema GCO + Módulos integrados App & Control */
 .eco-bar {
   display: flex;

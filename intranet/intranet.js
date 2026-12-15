@@ -6,6 +6,7 @@
   const LOCAL_GEMELOS_KEY = 'gco_intranet_local_gemelos_v1';
   const LOCAL_BITACORA_KEY = 'gco_intranet_local_bitacora_v1';
   const PANEL_GCO_STORAGE_KEY = 'gco_panel_state_v2';
+  const CF_COMMUNITIES_CACHE_KEY = 'gco_cf_communities_cache_v1';
 
   const DEFAULT_LEY_ITEMS = [
     { id: 'l1', item: 'Inscripción Registro Nacional de Administradores MINVU vigente', estado: 'En proceso', nota: '' },
@@ -80,7 +81,9 @@
     leafletMarkersLayer: null,
     leafletBounds: null,
     cfStatus: { connected: false, email: '', quota: null, writesStatus: 'unknown' },
-    cfCommunities: [],
+    cfCommunities: loadLocalMap(CF_COMMUNITIES_CACHE_KEY, []),
+    cfExcelByEdificio: {},
+    concilSourceLabel: '',
     concilItems: [],
     concilUnits: [],
     concilBanks: [],
@@ -3242,8 +3245,934 @@
   }
 
   /* ======================================================================
-     TAB 7: CONCILIACIÓN BANCARIA DIARIA & API COMUNIDADFELIZ
+     TAB 7: CONCILIACIÓN BANCARIA DIARIA & MODO EXCEL SIN API COMUNIDADFELIZ
      ====================================================================== */
+  function cfNormStrict(txt) {
+    return String(txt || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9\s.-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function cfCleanRutLocal(rut) {
+    const s = String(rut || '').toUpperCase().replace(/[^0-9K]/g, '').replace(/^0+/, '');
+    if (s.length < 7 || s.length > 9) return '';
+    return s;
+  }
+
+  function cfIsValidRutLocal(rut, extraBlacklist) {
+    const clean = cfCleanRutLocal(rut);
+    if (clean.length < 7 || clean.length > 9) return false;
+    if (clean === '764749650' || clean === '766932185') return false;
+    if (extraBlacklist && extraBlacklist[clean]) return false;
+    const body = clean.slice(0, -1);
+    const dv = clean.slice(-1);
+    if (!/^\d{6,8}$/.test(body)) return false;
+    let sum = 0;
+    let mul = 2;
+    for (let i = body.length - 1; i >= 0; i--) {
+      sum += Number(body[i]) * mul;
+      mul = mul === 7 ? 2 : mul + 1;
+    }
+    const rem = 11 - (sum % 11);
+    const expected = rem === 11 ? '0' : (rem === 10 ? 'K' : String(rem));
+    return dv === expected;
+  }
+
+  function cfExtractValidRutsLocal(text, extraBlacklist) {
+    const raw = String(text || '').toUpperCase();
+    const matches = raw.match(/\b0?\d{1,2}\.?\d{3}\.?\d{3}-?[0-9K]\b|\b0\d{7,8}[0-9K]\b|\b\d{7,8}-[0-9K]\b/g) || [];
+    const out = [];
+    for (let i = 0; i < matches.length; i++) {
+      const clean = cfCleanRutLocal(matches[i]);
+      if (clean && cfIsValidRutLocal(clean, extraBlacklist) && out.indexOf(clean) === -1) {
+        out.push(clean);
+      }
+    }
+    return out;
+  }
+
+  const CF_BANK_STOPWORDS_LOCAL = {
+    DE: 1, DEL: 1, LA: 1, LAS: 1, LOS: 1, EL: 1, Y: 1, E: 1, DA: 1, DO: 1, DOS: 1,
+    SAN: 1, SANTA: 1, SPA: 1, LTDA: 1, SA: 1, SRL: 1, EIRL: 1, CIA: 1, LIMITADA: 1,
+    TRASPASO: 1, APP: 1, TEF: 1, TRANSFERENCIA: 1, TRANSF: 1, ABONO: 1, PAGO: 1, INTERNET: 1,
+    SUCURSAL: 1, CAJA: 1, VECINA: 1, BCO: 1, BANCO: 1, CHILE: 1, ESTADO: 1, SCOTIABANK: 1,
+    SANTANDER: 1, BCI: 1, ITAU: 1, BICE: 1, FALABELLA: 1, RIPLEY: 1, CONSORCIO: 1, SECURITY: 1,
+    CTA: 1, CUENTA: 1, RUT: 1, CORRIENTE: 1, VISTA: 1, AHORRO: 1, A: 1, POR: 1, DESDE: 1, EN: 1,
+    GC: 1, GGCC: 1, GASTO: 1, GASTOS: 1, COMUN: 1, COMUNES: 1, MES: 1, DEPTO: 1, DPTO: 1,
+    DEPARTAMENTO: 1, OFICINA: 1, OF: 1, UNIDAD: 1, TORRE: 1, EDIFICIO: 1, CONDOMINIO: 1,
+  };
+
+  function cfTokenizeNameLocal(str) {
+    let s = cfNormStrict(str);
+    s = s.replace(/\b0?\d{1,2}\.?\d{3}\.?\d{3}-?[0-9K]\b/g, ' ');
+    s = s.replace(/\b\d{6,}\b/g, ' ');
+    s = s.replace(/^(?:APP[-\s]*)?(?:TRASPASO|TEF|TRANSFERENCIA|TRANSF\.?|ABONO|PAGO|DEPOSITO)\s*(?:DE|A)?\s*[:.-]?\s*/i, '');
+    s = s.replace(/[-./]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s) return [];
+    return s.split(/\s+/)
+      .map((w) => w.replace(/[^A-Z0-9]/g, ''))
+      .filter((w) => w.length >= 2 && !CF_BANK_STOPWORDS_LOCAL[w] && !/^\d+$/.test(w));
+  }
+
+  function cfMatchNameTokensLocal(glosaTokens, targetTokens) {
+    if (!glosaTokens || !glosaTokens.length || !targetTokens || targetTokens.length < 2) return false;
+    const used = {};
+    let exactHits = 0;
+    let strongExactHits = 0;
+    let prefixHits = 0;
+
+    for (let gi = 0; gi < glosaTokens.length; gi++) {
+      const g = glosaTokens[gi];
+      let matchedIdx = -1;
+      for (let ti = 0; ti < targetTokens.length; ti++) {
+        if (used[ti]) continue;
+        if (g === targetTokens[ti]) {
+          matchedIdx = ti;
+          break;
+        }
+      }
+      if (matchedIdx !== -1) {
+        used[matchedIdx] = true;
+        exactHits++;
+        if (g.length >= 3) strongExactHits++;
+      } else if ((gi === glosaTokens.length - 1 && g.length >= 2) || g.length >= 4) {
+        for (let ti = 0; ti < targetTokens.length; ti++) {
+          if (used[ti]) continue;
+          if (targetTokens[ti].indexOf(g) === 0 && targetTokens[ti].length > g.length) {
+            used[ti] = true;
+            prefixHits++;
+            break;
+          }
+        }
+      }
+    }
+    const totalHits = exactHits + prefixHits;
+    return (strongExactHits >= 2 && totalHits >= 2 && (totalHits >= Math.min(3, glosaTokens.length) || strongExactHits === targetTokens.length))
+      || (strongExactHits >= 3)
+      || (strongExactHits === 2 && targetTokens.length === 2);
+  }
+
+  function cfResolveUnitLocal(rawUnit, unitByNormMap) {
+    const s = cfNormStrict(rawUnit);
+    if (!s) return null;
+    if (unitByNormMap[s]) return unitByNormMap[s];
+    const compact = s.replace(/\s+/g, '');
+    if (unitByNormMap[compact]) return unitByNormMap[compact];
+    const m1 = s.match(/^(?:DEPTO|DPTO|DEPARTAMENTO|OFICINA|OF|UNIDAD)?\s*([AB])\s*[-.]?\s*(\d{3,4})$/);
+    if (m1) {
+      const k1 = m1[1] + ' ' + m1[2];
+      if (unitByNormMap[k1]) return unitByNormMap[k1];
+      if (unitByNormMap[m1[1] + m1[2]]) return unitByNormMap[m1[1] + m1[2]];
+    }
+    const m2 = s.match(/^(\d{3,4})\s*[-.]?\s*([AB])$/);
+    if (m2) {
+      const k2 = m2[2] + ' ' + m2[1];
+      if (unitByNormMap[k2]) return unitByNormMap[k2];
+      if (unitByNormMap[m2[2] + m2[1]]) return unitByNormMap[m2[2] + m2[1]];
+    }
+    const m3 = s.match(/^(?:DEPTO|DPTO|DEPARTAMENTO|OFICINA|OF|UNIDAD)\s*[-.]?\s*(\d{3,4})$/);
+    if (m3 && unitByNormMap[m3[1]]) return unitByNormMap[m3[1]];
+    return null;
+  }
+
+  function getConcilUnitKey(u) {
+    if (!u) return '';
+    if (Number(u.propertyId) > 0) return String(Number(u.propertyId));
+    const uname = String(u.unidad || '').trim();
+    return uname ? ('UNIT:' + uname) : '';
+  }
+
+  function getItemConcilUnitKey(it) {
+    if (!it) return '';
+    if (Number(it.propertyId) > 0) return String(Number(it.propertyId));
+    const uname = String(it.unidad || '').trim();
+    return uname ? ('UNIT:' + uname) : '';
+  }
+
+  function hasConcilUnit(it) {
+    return Boolean(it && (String(it.unidad || '').trim() || Number(it.propertyId || 0) > 0));
+  }
+
+  function findConcilUnitByKey(val) {
+    const raw = String(val || '').trim();
+    if (!raw) return null;
+    const units = state.concilUnits || [];
+    const byKey = units.find((u) => String(u.unitKey || getConcilUnitKey(u)) === raw);
+    if (byKey) return byKey;
+    const cleanU = raw.replace(/^UNIT:/, '');
+    const targetNorm = extractUnitFinKey(cleanU);
+    return units.find((u) => extractUnitFinKey(u.unidad) === targetNorm || norm(u.unidad) === norm(cleanU)) || null;
+  }
+
+  function normalizeCfExcelUnitName(g, rawUnidad, rawTorre) {
+    let u = String(rawUnidad || '').trim().replace(/\s+/g, ' ');
+    if (!u) return '';
+    u = u.replace(/^(?:Depto\.?|Dpto\.?|Departamento|Oficina|Of\.?|Unidad)\s+/i, '').trim();
+    const isAp = norm(g && g.edificioId) === 'ap-8492k' || norm(g && g.nombre).indexOf('anibal pinto') !== -1;
+    let torre = String(rawTorre || '').trim().replace(/^torre\s*/i, '').toUpperCase();
+    if (isAp && /^[AB]$/i.test(torre) && !/^[AB]\b/i.test(u)) {
+      u = torre + ' ' + u;
+    } else if (torre && torre.length === 1 && !/^[A-Z]\b/i.test(u) && /^\d+$/.test(u)) {
+      u = torre + ' ' + u;
+    }
+    if (isAp) {
+      u = u.replace(/^([AB])\s*[-.]?\s*(\d{2,4})$/i, (_, t, num) => t.toUpperCase() + ' ' + num);
+    }
+    return u;
+  }
+
+  function detectCfExcelPeriod(fileName, rows) {
+    const src = [String(fileName || '')]
+      .concat((rows || []).slice(0, 8).map((r) => (r || []).join(' ')))
+      .join(' ');
+    const mIso = src.match(/\b(20\d{2})[-_/](\d{1,2})\b/);
+    if (mIso) return mIso[1] + '-' + String(mIso[2]).padStart(2, '0');
+    const months = {
+      enero: '01', febrero: '02', marzo: '03', abril: '04', mayo: '05', junio: '06',
+      julio: '07', agosto: '08', septiembre: '09', setiembre: '09', octubre: '10', noviembre: '11', diciembre: '12',
+    };
+    const low = cfNormStrict(src).toLowerCase();
+    const mName = low.match(/\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b[\s\w-]*\b(20\d{2})\b/);
+    if (mName) return mName[2] + '-' + months[mName[1]];
+    return new Date().toISOString().slice(0, 7);
+  }
+
+  function parseCfExcelFile(file, g) {
+    return new Promise((resolve, reject) => {
+      if (typeof window.XLSX === 'undefined') {
+        reject(new Error('No se cargó la librería XLSX. Verifica conexión a internet y recarga.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const wb = window.XLSX.read(ev.target.result, { type: 'array', cellDates: true });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+          let hdrIdx = -1;
+          for (let i = 0; i < Math.min(25, rows.length); i++) {
+            const cells = (rows[i] || []).map((c) => cfNormStrict(c));
+            if (cells.some((h) => h === 'UNIDAD' || h.indexOf('UNIDAD') !== -1 || h === 'PROPIEDAD')) {
+              hdrIdx = i;
+              break;
+            }
+          }
+          if (hdrIdx === -1) {
+            throw new Error('No se encontró columna "Unidad" en "' + file.name + '". Si es una cartola del banco, súbela en el botón "2. Subir Cartola Bancaria".');
+          }
+
+          const headers = (rows[hdrIdx] || []).map((c) => cfNormStrict(c));
+          const findCol = (preds) => headers.findIndex((h) => preds.some((p) => h === p || h.indexOf(p) !== -1));
+
+          const cUnidad = findCol(['UNIDAD', 'PROPIEDAD']);
+          const cTorre = findCol(['TORRE']);
+          const cRes = findCol(['RESIDENTE', 'COPROPIETARIO', 'PROPIETARIO', 'NOMBRE']);
+          const cCobro = findCol(['TOTAL COBRADO', 'COBRO MES', 'COBRO']);
+          const cDeudaAnt = findCol(['DEUDA ANTERIOR', 'SALDO ANTERIOR', 'CAPITAL ATRASADO']);
+          const cPagado = findCol(['PAGADO', 'TOTAL PAGADO']);
+          const cSaldo = findCol(['SALDO PENDIENTE', 'SALDO']);
+          const cFechaUlt = findCol(['FECHA ULTIMO PAGO', 'FECHA ULT PAGO', 'FECHA PAGO']);
+          const cMontoUlt = findCol(['MONTO ULTIMO PAGO', 'MONTO ULT PAGO', 'MONTO PAGO']);
+          const cFolioUlt = findCol(['FOLIO ULTIMO PAGO', 'FOLIO ULT PAGO', 'FOLIO']);
+          const cForma = findCol(['FORMA DE PAGO', 'MEDIO DE PAGO']);
+          const cDeudaVenc = findCol(['DEUDA VENCIDA', 'TOTAL DEUDA']);
+          const cMeses = findCol(['MESES MORA', 'MESES']);
+          const cCorte = findCol(['CORTE DE SUMINISTRO', 'CORTE']);
+
+          const isMorosidad = cDeudaVenc >= 0 || (cMeses >= 0 && cPagado < 0);
+          const period = detectCfExcelPeriod(file.name, rows);
+
+          const parsedRows = [];
+          for (let r = hdrIdx + 1; r < rows.length; r++) {
+            const row = rows[r] || [];
+            const rawU = String(row[cUnidad] || '').trim();
+            if (!rawU || /^total/i.test(rawU) || /^subtotal/i.test(rawU)) continue;
+            const rawT = cTorre >= 0 ? String(row[cTorre] || '').trim() : '';
+            const unidad = normalizeCfExcelUnitName(g, rawU, rawT);
+            if (!unidad) continue;
+
+            const rec = {
+              unidad: unidad,
+              unitNorm: extractUnitFinKey(unidad),
+              residente: cRes >= 0 ? String(row[cRes] || '').trim() : '',
+              cobroMes: cCobro >= 0 ? Math.max(0, cfParseClpAmount(row[cCobro])) : null,
+              deudaAnterior: cDeudaAnt >= 0 ? Math.max(0, cfParseClpAmount(row[cDeudaAnt])) : null,
+              pagadoMes: cPagado >= 0 ? Math.max(0, cfParseClpAmount(row[cPagado])) : null,
+              saldoPendiente: cSaldo >= 0 ? Math.max(0, cfParseClpAmount(row[cSaldo])) : null,
+              deudaVencida: cDeudaVenc >= 0 ? Math.max(0, cfParseClpAmount(row[cDeudaVenc])) : null,
+              mesesMora: cMeses >= 0 ? Math.max(0, Math.round(Number(row[cMeses] || 0))) : null,
+              corteSuministro: cCorte >= 0 ? /si|sí|activo|corte|1/i.test(String(row[cCorte] || '')) : null,
+              fechaUltimoPago: cFechaUlt >= 0 ? cfParseBankDate(row[cFechaUlt]) : '',
+              montoUltimoPago: cMontoUlt >= 0 ? Math.max(0, cfParseClpAmount(row[cMontoUlt])) : 0,
+              folioUltimoPago: cFolioUlt >= 0 ? String(row[cFolioUlt] || '').replace(/\.0$/, '').trim() : '',
+              formaPago: cForma >= 0 ? String(row[cForma] || '').trim() : '',
+            };
+            parsedRows.push(rec);
+          }
+
+          if (parsedRows.length === 0) {
+            throw new Error('El archivo "' + file.name + '" no contiene filas de unidades válidas.');
+          }
+          resolve({
+            fileName: file.name,
+            fileType: isMorosidad ? 'MOROSIDAD' : 'RECAUDACION',
+            period: period,
+            rows: parsedRows,
+          });
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = () => reject(new Error('Error leyendo archivo "' + file.name + '".'));
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function renderCfExcelStatusBar(g) {
+    const badge = $('cf-excel-status-badge');
+    const saveBtn = $('btn-cf-excel-save-finanzas');
+    const clearBtn = $('btn-cf-excel-clear');
+    const batchGmailBtn = $('btn-concil-batch-gmail');
+    if (batchGmailBtn) {
+      const pendingGmail = (state.concilItems || []).some((it) => it && (it.semaforo === 'REVISAR' || it.semaforo === 'CONFLICTO') && !it.gmailHint);
+      batchGmailBtn.disabled = !pendingGmail;
+    }
+    if (!badge || !g) return;
+    const snap = state.cfExcelByEdificio[g.edificioId];
+    if (!snap || !snap.units || snap.units.length === 0) {
+      badge.textContent = 'Sin Excel CF cargado (usando Finanzas guardadas + Diccionario)';
+      badge.className = 'badge-pill badge-muted';
+      if (saveBtn) saveBtn.classList.add('hidden');
+      if (clearBtn) clearBtn.classList.add('hidden');
+      return;
+    }
+    const paidCnt = snap.units.filter((u) => (u.pagadoMes || 0) > 0 || (u.montoUltimoPago || 0) > 0).length;
+    const debtCnt = snap.units.filter((u) => Math.max(Number(u.saldoPendiente || 0), Number(u.deudaVencida || 0)) > 500).length;
+    badge.textContent = '✓ ' + (snap.tags || ['Excel CF']).join(' + ') + ' (' + (snap.period || '') + '): ' + snap.units.length + ' u. · ' + paidCnt + ' c/pago · ' + debtCnt + ' c/saldo';
+    badge.className = 'badge-pill';
+    if (saveBtn) saveBtn.classList.remove('hidden');
+    if (clearBtn) clearBtn.classList.remove('hidden');
+  }
+
+  async function applyCfExcelToGemeloFinanzas(g, snap) {
+    if (!g || !snap || !Array.isArray(snap.units) || snap.units.length === 0) return;
+    const prevFin = g.finanzasGC || {};
+    const prevUnits = Array.isArray(prevFin.unidades) ? prevFin.unidades : [];
+    const prevByKey = {};
+    prevUnits.forEach((u) => { prevByKey[extractUnitFinKey(u.unidad)] = u; });
+
+    const period = snap.period || new Date().toISOString().slice(0, 7);
+    let totalEm = 0, totalCob = 0, totalPag = 0, totalSaldo = 0;
+    let cntAlDia = 0, cntM1 = 0, cntM2 = 0, cntM3 = 0;
+
+    const mergedByKey = {};
+    prevUnits.forEach((u) => { mergedByKey[extractUnitFinKey(u.unidad)] = JSON.parse(JSON.stringify(u)); });
+
+    snap.units.forEach((ex) => {
+      const k = extractUnitFinKey(ex.unidad);
+      const prevU = mergedByKey[k] || prevByKey[k] || {
+        unidad: ex.unidad,
+        cfPropertyId: null,
+        prorrateo: 0,
+        prorrateoPct: 0,
+        subunidades: [],
+        historial: {},
+      };
+      if (!prevU.historial) prevU.historial = {};
+      const prevH = prevU.historial[period] || {};
+
+      const tm = ex.cobroMes !== null ? ex.cobroMes : hVal(prevH, 'totalMes', 'tm');
+      const ca = ex.deudaAnterior !== null ? ex.deudaAnterior : hVal(prevH, 'capitalAtrasado', 'ca');
+      const tc = tm + ca > 0 ? (tm + ca) : hVal(prevH, 'totalCobrado', 'tc');
+      const pg = ex.pagadoMes !== null ? ex.pagadoMes : hVal(prevH, 'pagado', 'pg');
+      const spRaw = ex.saldoPendiente !== null ? ex.saldoPendiente : (ex.deudaVencida !== null ? ex.deudaVencida : hVal(prevH, 'saldoPendiente', 'sp'));
+      const sp = Math.max(0, Number(spRaw || 0));
+      const mm = ex.mesesMora !== null ? ex.mesesMora : (sp <= 500 ? 0 : Math.max(1, hVal(prevH, 'mesesMora', 'mm') || (tm > 0 ? Math.min(12, Math.floor(sp / Math.max(1000, tm))) : 1)));
+      const fm = ex.formaPago || hStr(prevH, 'formaPago', 'fm') || '';
+
+      prevU.historial[period] = Object.assign({}, prevH, {
+        tm: Math.round(tm),
+        ca: Math.round(ca),
+        tc: Math.round(tc),
+        pg: Math.round(pg),
+        sp: Math.round(sp),
+        mm: mm,
+        fm: fm,
+        es: sp > 500 ? 'Pendiente' : 'Pagado',
+      });
+      prevU.balanceActual = -Math.round(sp);
+      mergedByKey[k] = prevU;
+    });
+
+    const nextUnits = Object.values(mergedByKey).sort((a, b) => String(a.unidad || '').localeCompare(String(b.unidad || ''), 'es', { numeric: true }));
+    nextUnits.forEach((u) => {
+      const h = (u.historial && u.historial[period]) || {};
+      const sp = Math.max(0, Number(hVal(h, 'saldoPendiente', 'sp') || 0));
+      const mm = Number(hVal(h, 'mesesMora', 'mm') || 0);
+      totalEm += Number(hVal(h, 'totalMes', 'tm') || 0);
+      totalCob += Number(hVal(h, 'totalCobrado', 'tc') || 0);
+      totalPag += Number(hVal(h, 'pagado', 'pg') || 0);
+      totalSaldo += sp;
+      if (mm <= 0 && sp <= 500) cntAlDia++;
+      else if (mm === 1) cntM1++;
+      else if (mm === 2) cntM2++;
+      else cntM3++;
+    });
+
+    const mesesMap = {};
+    (prevFin.meses || []).forEach((m) => { if (m && m.periodo) mesesMap[m.periodo] = m; });
+    const prevM = mesesMap[period] || {};
+    const pctRec = totalCob > 0 ? Math.round((totalPag / totalCob) * 1000) / 10 : (totalEm > 0 ? Math.round((totalPag / totalEm) * 1000) / 10 : (prevM.tasaRecaudacionPct || 0));
+    mesesMap[period] = Object.assign({}, prevM, {
+      periodo: period,
+      etiqueta: prevM.etiqueta || period,
+      totalEmitidoMes: totalEm > 0 ? totalEm : (prevM.totalEmitidoMes || 0),
+      totalCobrado: totalCob > 0 ? totalCob : (prevM.totalCobrado || 0),
+      totalPagado: totalPag > 0 ? totalPag : (prevM.totalPagado || 0),
+      totalSaldoPendiente: totalSaldo,
+      totalEgresos: prevM.totalEgresos || 0,
+      tasaRecaudacionPct: pctRec,
+      unidadesAlDia: cntAlDia,
+      unidadesMora1: cntM1,
+      unidadesMora2: cntM2,
+      unidadesMora3Plus: cntM3,
+    });
+
+    g.finanzasGC = Object.assign({}, prevFin, {
+      fuente: 'Excel Recaudación/Morosidad CF (anonimizado · 0 API)',
+      actualizadoEn: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      totalUnidadesFinancieras: nextUnits.length,
+      meses: Object.keys(mesesMap).sort().map((k) => mesesMap[k]),
+      unidades: nextUnits,
+    });
+
+    persistLocalGemelo(g);
+    renderTabFinanzas();
+    renderTabEdificio();
+    renderTabAsamblea();
+    await syncCurrentToCloud();
+  }
+
+  function reconcileStatementLocal(g, movimientos) {
+    if (!g) throw new Error('Selecciona una comunidad primero.');
+    const edId = g.edificioId;
+    const excelSnap = state.cfExcelByEdificio[edId] || null;
+    const finUnits = (g.finanzasGC && Array.isArray(g.finanzasGC.unidades)) ? g.finanzasGC.unidades : [];
+    const finMeses = (g.finanzasGC && Array.isArray(g.finanzasGC.meses)) ? g.finanzasGC.meses : [];
+    const lastPer = (excelSnap && excelSnap.period) || (finMeses.length ? finMeses[finMeses.length - 1].periodo : '');
+
+    // Blacklist de RUTs propios de comunidades
+    const ownRutsBlacklist = {};
+    Object.values(state.gemelosById || {}).forEach((gr) => {
+      const rt = cfCleanRutLocal((gr && gr.fichaLegal && gr.fichaLegal.rutComunidad) || '');
+      if (rt) ownRutsBlacklist[rt] = true;
+    });
+
+    // Construir catálogo unificado de unidades desde: Excel CF > finanzasGC > CF_Diccionario > GCO Control
+    const unitByKey = {};
+    const unitByNorm = {};
+
+    const ensureUnit = (rawUnidad, optPropId) => {
+      const uName = String(rawUnidad || '').trim();
+      if (!uName) return null;
+      const uk = extractUnitFinKey(uName);
+      if (!uk) return null;
+      const existing = unitByKey[uk];
+      if (existing) {
+        if (!existing.propertyId && Number(optPropId) > 0) existing.propertyId = Number(optPropId);
+        return existing;
+      }
+      const pidNum = Number(optPropId || 0) || null;
+      const rec = {
+        unitKey: pidNum ? String(pidNum) : ('UNIT:' + uName),
+        finKey: uk,
+        propertyId: pidNum,
+        unidad: uName,
+        unorm: cfNormStrict(uName),
+        residentePrincipal: '',
+        names: [],
+        ruts: [],
+        overdue: 0,
+        cobroMes: 0,
+        totalCobrado: 0,
+        pagadoMes: 0,
+        fechaUltimoPago: '',
+        montoUltimoPago: 0,
+        folioUltimoPago: '',
+        exactDebtAmounts: [],
+      };
+      unitByKey[uk] = rec;
+      unitByNorm[rec.unorm] = rec;
+      unitByNorm[rec.unorm.replace(/\s+/g, '')] = rec;
+      return rec;
+    };
+
+    finUnits.forEach((u) => {
+      const rec = ensureUnit(u.unidad, u.cfPropertyId);
+      if (!rec) return;
+      const h = (u.historial && lastPer && u.historial[lastPer])
+        || (u.historial && Object.values(u.historial).slice(-1)[0])
+        || {};
+      const sp = Math.max(0, Number(hVal(h, 'saldoPendiente', 'sp') || 0));
+      const tm = Math.max(0, Number(hVal(h, 'totalMes', 'tm') || 0));
+      const tc = Math.max(0, Number(hVal(h, 'totalCobrado', 'tc') || 0));
+      const pg = Math.max(0, Number(hVal(h, 'pagado', 'pg') || 0));
+      const bal = Number(u.balanceActual || 0) < 0 ? Math.abs(Math.round(Number(u.balanceActual))) : 0;
+      rec.overdue = sp || bal;
+      rec.cobroMes = tm;
+      rec.totalCobrado = tc;
+      rec.pagadoMes = pg;
+      [rec.overdue, tm, tc].forEach((amt) => {
+        const a = Math.round(amt);
+        if (a > 0 && rec.exactDebtAmounts.indexOf(a) === -1) rec.exactDebtAmounts.push(a);
+      });
+    });
+
+    if (excelSnap && Array.isArray(excelSnap.units)) {
+      excelSnap.units.forEach((ex) => {
+        const rec = ensureUnit(ex.unidad, null);
+        if (!rec) return;
+        if (ex.residente && !/inmobiliaria/i.test(ex.residente)) {
+          rec.residentePrincipal = ex.residente;
+          const rNorm = cfNormStrict(ex.residente);
+          if (rNorm && rec.names.indexOf(rNorm) === -1) rec.names.push(rNorm);
+        }
+        if (ex.saldoPendiente !== null || ex.deudaVencida !== null) {
+          rec.overdue = Math.max(Number(ex.saldoPendiente || 0), Number(ex.deudaVencida || 0));
+        }
+        if (ex.cobroMes !== null) rec.cobroMes = ex.cobroMes;
+        if (ex.totalCobrado !== null) rec.totalCobrado = ex.totalCobrado;
+        if (ex.pagadoMes !== null) rec.pagadoMes = ex.pagadoMes;
+        if (ex.fechaUltimoPago) rec.fechaUltimoPago = ex.fechaUltimoPago;
+        if (ex.montoUltimoPago) rec.montoUltimoPago = ex.montoUltimoPago;
+        if (ex.folioUltimoPago) rec.folioUltimoPago = ex.folioUltimoPago;
+
+        rec.exactDebtAmounts = [];
+        [rec.overdue, rec.cobroMes, rec.totalCobrado, (ex.cobroMes || 0) + (ex.deudaAnterior || 0)].forEach((amt) => {
+          const a = Math.round(Number(amt || 0));
+          if (a > 0 && rec.exactDebtAmounts.indexOf(a) === -1) rec.exactDebtAmounts.push(a);
+        });
+      });
+    }
+
+    // Completar unidades faltantes desde CF_Diccionario y GCO Control
+    const comDict = (state.cfDiccionario || []).filter((d) => norm(d.edificioId) === norm(edId));
+    comDict.forEach((d) => {
+      const parts = String(d.unidad || '').split('|').map((s) => s.trim()).filter(Boolean);
+      parts.forEach((up, pIdx) => {
+        const found = cfResolveUnitLocal(up, unitByNorm);
+        if (!found) {
+          ensureUnit(up, parts.length === 1 && pIdx === 0 ? d.propertyId : null);
+        } else if (!found.propertyId && parts.length === 1 && Number(d.propertyId) > 0) {
+          found.propertyId = Number(d.propertyId);
+          found.unitKey = String(Number(d.propertyId));
+        }
+      });
+    });
+
+    const unitList = Object.values(unitByKey);
+    const unitByUnitKey = {};
+    const debtAmountToUnitKeys = {};
+    unitList.forEach((rec) => {
+      rec.unitKey = rec.propertyId ? String(rec.propertyId) : ('UNIT:' + rec.unidad);
+      unitByUnitKey[rec.unitKey] = rec;
+      rec.exactDebtAmounts.forEach((amt) => {
+        if (!debtAmountToUnitKeys[amt]) debtAmountToUnitKeys[amt] = [];
+        if (debtAmountToUnitKeys[amt].indexOf(rec.unitKey) === -1) debtAmountToUnitKeys[amt].push(rec.unitKey);
+      });
+    });
+
+    // Índices del Diccionario Maestro (RUT + Titulares) y GCO Control
+    const rutDict = {};
+    const nameDictByKey = {};
+    const registerDictKey = (claveRaw, tipo, rawUnitsList, optPid, sourceLabel) => {
+      const parts = String(rawUnitsList || '').split('|').map((s) => s.trim()).filter(Boolean);
+      const resolved = [];
+      if (parts.length <= 1 && optPid) {
+        const byP = unitList.find((u) => Number(u.propertyId) === Number(optPid));
+        if (byP) resolved.push(byP);
+      }
+      if (resolved.length === 0) {
+        parts.forEach((uPart) => {
+          const found = cfResolveUnitLocal(uPart, unitByNorm);
+          if (found && !resolved.some((x) => x.unitKey === found.unitKey)) resolved.push(found);
+        });
+      }
+      if (resolved.length === 0) return;
+
+      if (tipo === 'RUT') {
+        const rt = cfCleanRutLocal(claveRaw);
+        if (!rt || !cfIsValidRutLocal(rt, ownRutsBlacklist)) return;
+        if (!rutDict[rt]) rutDict[rt] = { unitKeys: [], source: sourceLabel };
+        resolved.forEach((rec) => {
+          if (rutDict[rt].unitKeys.indexOf(rec.unitKey) === -1) rutDict[rt].unitKeys.push(rec.unitKey);
+        });
+        return;
+      }
+
+      const toks = cfTokenizeNameLocal(claveRaw);
+      if (toks.length < 2) return;
+      const normClave = toks.join(' ');
+      if (/^(NO REGISTRADO|INMOBILIARIA|ARRENDATARIO|PROPIETARIO|COMUNIDAD FELIZ|OTROSPAGOS|SIN NOMBRE)$/.test(normClave)) return;
+      if (!nameDictByKey[normClave]) {
+        nameDictByKey[normClave] = { clave: normClave, tokens: toks, unitKeys: [], source: sourceLabel };
+      }
+      resolved.forEach((rec) => {
+        if (nameDictByKey[normClave].unitKeys.indexOf(rec.unitKey) === -1) nameDictByKey[normClave].unitKeys.push(rec.unitKey);
+      });
+    };
+
+    comDict.forEach((r) => {
+      const tipo = String(r.tipoClave || '').toUpperCase() === 'RUT' ? 'RUT' : 'NAME';
+      registerDictKey(r.clave, tipo, r.unidad, r.propertyId, 'Diccionario GCO');
+    });
+
+    const ctrlMatch = findControlDataForGemelo(g);
+    const ctrlUnits = (ctrlMatch && Array.isArray(ctrlMatch.units)) ? ctrlMatch.units : [];
+    ctrlUnits.forEach((cu) => {
+      const rec = cfResolveUnitLocal(cu.unidad, unitByNorm);
+      if (!rec) return;
+      if (cu.residente && !/inmobiliaria/i.test(cu.residente) && !rec.residentePrincipal) {
+        rec.residentePrincipal = cu.residente;
+        const rn = cfNormStrict(cu.residente);
+        if (rn && rec.names.indexOf(rn) === -1) rec.names.push(rn);
+      }
+      if (cu.rut) registerDictKey(cu.rut, 'RUT', cu.unidad, rec.propertyId, 'GCO Control');
+    });
+    if (ctrlMatch && Array.isArray(ctrlMatch.diccionario)) {
+      ctrlMatch.diccionario.forEach((entry) => {
+        if (!entry || !entry.unidad) return;
+        if (entry.rut) registerDictKey(entry.rut, 'RUT', entry.unidad, null, 'Diccionario GCO Control');
+        if (entry.cuentaRut) registerDictKey(entry.cuentaRut, 'RUT', entry.unidad, null, 'Diccionario GCO Control');
+        if (entry.pagadorCartola) {
+          String(entry.pagadorCartola).split('/').forEach((p) => registerDictKey(p, 'NAME', entry.unidad, null, 'Diccionario GCO Control'));
+        }
+        if (entry.residenteCF) registerDictKey(entry.residenteCF, 'NAME', entry.unidad, null, 'Diccionario GCO Control');
+      });
+    }
+    const nameDictList = Object.values(nameDictByKey);
+
+    // Log de pagos ya cargados (CF_Log_Pagos)
+    const loadedHashes = {};
+    const loadedByOp = {};
+    let lastLoadedDate = '';
+    (state.cfLogPagos || []).forEach((lg) => {
+      if (norm(lg.edificioId) !== norm(edId)) return;
+      const rawHash = String(lg.hash || '').trim();
+      if (rawHash) {
+        loadedHashes[rawHash] = true;
+        const spIdx = rawHash.indexOf('|SPLIT|');
+        if (spIdx !== -1) loadedHashes[rawHash.slice(0, spIdx)] = true;
+      }
+      const opKey = cfNormStrict(lg.operacion || '');
+      if (opKey) loadedByOp[opKey + '|' + Math.round(Number(lg.monto || 0))] = lg;
+      const fp = String(lg.fecha || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(fp) && fp > lastLoadedDate) lastLoadedDate = fp;
+    });
+
+    const rules = (g.fichaLegal && g.fichaLegal.reglasConciliacion) || {};
+    const isAp = norm(edId) === 'ap-8492k' || cfNormStrict(g.nombre).indexOf('ANIBAL PINTO') !== -1;
+    const isMm = norm(edId) === 'sc-3910m' || cfNormStrict(g.nombre).indexOf('MONTEMARE') !== -1;
+    const qTarifa = Number(rules.quinchoTarifaHora !== undefined ? rules.quinchoTarifaHora : (isAp ? 5000 : (isMm ? 7000 : 0)));
+    const qMaxHrs = Math.max(1, Math.min(24, Number(rules.quinchoMaxHoras || (isMm ? 1 : 6))));
+    const mudMonto = Number(rules.mudanzaMonto || 0);
+
+    const evaluated = (movimientos || []).map((mov) => {
+      const hash = String(mov.hash || '');
+      const fecha = String(mov.fecha || '').slice(0, 10);
+      const monto = Math.round(Number(mov.monto || 0));
+      const glosa = String(mov.glosa || '').trim();
+      const glosaNorm = cfNormStrict(glosa);
+      const operacion = String(mov.operacion || '').trim();
+      const glosaTokens = cfTokenizeNameLocal(glosa);
+      const rutsCombined = cfExtractValidRutsLocal(glosa + ' ' + (Array.isArray(mov.ruts) ? mov.ruts.join(' ') : ''), ownRutsBlacklist);
+
+      let titularClave = '';
+      const mTit = glosaNorm.match(/(?:TRASPASO DE:|APP[-\s]*TRASPASO DE:|TEF DE|TRANSFERENCIA DE|TRANSF\.? DE|ABONO DE)\s*([A-Z0-9\s.-]{5,45})/);
+      if (mTit && mTit[1]) {
+        const tksTit = cfTokenizeNameLocal(mTit[1]);
+        if (tksTit.length >= 2) titularClave = tksTit.join(' ');
+      }
+      if (!titularClave && glosaTokens.length >= 2 && glosaTokens.length <= 6) {
+        titularClave = glosaTokens.join(' ');
+      }
+      const clavePrincipal = rutsCombined.length ? rutsCombined[0] : titularClave;
+      const tipoClave = rutsCombined.length ? 'RUT' : (titularClave ? 'TITULAR' : '');
+      const payType = (glosaNorm.indexOf('DEPOSITO') !== -1 || glosaNorm.indexOf('CAJA') !== -1) ? 'deposit' : 'transference';
+
+      const baseItem = {
+        hash, fecha, monto, glosa, operacion,
+        rutDetectado: rutsCombined[0] || '',
+        titularBanco: titularClave,
+        paymentType: payType,
+        clavePagador: clavePrincipal,
+        tipoClave: tipoClave,
+      };
+
+      if (loadedHashes[hash]) {
+        return Object.assign({}, baseItem, {
+          semaforo: 'DUPLICADO', reglaAplicada: 'LOG_GCO',
+          motivo: 'Ya cargado anteriormente en CF_Log_Pagos',
+          propertyId: null, unitKey: '', unidad: '', residenteCF: '', deudaUnidad: 0, diferenciaDeuda: null,
+          candidatasMultiUnidad: [], checked: false,
+        });
+      }
+      if (operacion && loadedByOp[cfNormStrict(operacion) + '|' + monto]) {
+        const dupLog = loadedByOp[cfNormStrict(operacion) + '|' + monto];
+        return Object.assign({}, baseItem, {
+          semaforo: 'DUPLICADO', reglaAplicada: 'LOG_GCO_OP',
+          motivo: 'N° operación ya registrado en CF_Log_Pagos (' + (dupLog.unidad || 'Unidad') + ')',
+          propertyId: null, unitKey: '', unidad: dupLog.unidad || '', residenteCF: '', deudaUnidad: 0, diferenciaDeuda: null,
+          candidatasMultiUnidad: [], checked: false,
+        });
+      }
+      if (
+        glosaNorm.indexOf('76474965') !== -1 || glosaNorm.indexOf('76693218') !== -1 ||
+        glosaNorm.indexOf('COMUNIDAD FELIZ') !== -1 || glosaNorm.indexOf('COMUNIDADFELIZ') !== -1 ||
+        glosaNorm.indexOf('OTROSPAGOS') !== -1 || glosaNorm.indexOf('KUSHKI') !== -1 ||
+        glosaNorm.indexOf('WEBPAY') !== -1 || glosaNorm.indexOf('TRANSBANK') !== -1
+      ) {
+        return Object.assign({}, baseItem, {
+          semaforo: 'IGNORAR', reglaAplicada: 'PASARELA_CF',
+          motivo: 'Recaudación en línea ComunidadFeliz (entra automática en CF)',
+          propertyId: null, unitKey: '', unidad: '', residenteCF: '', deudaUnidad: 0, diferenciaDeuda: null,
+          candidatasMultiUnidad: [], checked: false,
+        });
+      }
+
+      let categoriaEspecial = '';
+      let etiquetaEspecial = '';
+      const isQuinchoAmount = qTarifa > 0 && monto >= qTarifa && monto <= qTarifa * qMaxHrs && monto % qTarifa === 0;
+      if (/\b(QUINCHO|SALA MULTIUSO|ESPACIO COMUN|RESERVA QUINCHO)\b/.test(glosaNorm) || isQuinchoAmount) {
+        categoriaEspecial = 'QUINCHO';
+        const hrs = isQuinchoAmount ? (monto / qTarifa) : 0;
+        if (isQuinchoAmount && qMaxHrs === 1) {
+          etiquetaEspecial = '🍖 Quincho (' + fmtClp(qTarifa) + ')';
+        } else {
+          etiquetaEspecial = hrs ? ('🍖 Quincho (' + hrs + (hrs === 1 ? ' hr)' : ' hrs)')) : '🍖 Quincho / Espacio Común';
+        }
+      } else if (/\bMUDANZA\b/.test(glosaNorm) || (mudMonto > 0 && monto === mudMonto)) {
+        categoriaEspecial = 'MUDANZA';
+        etiquetaEspecial = '🚚 Mudanza / Garantía';
+      }
+      const isSpecialNonGgcc = /\b(QUINCHO|MUDANZA|GARANTIA|MULTA|LLAVE|TAG|CONTROL REMOTO|DEVOLUCION)\b/.test(glosaNorm);
+
+      // 5 señales independientes
+      const rutUnitKeys = [];
+      let rutSource = '';
+      rutsCombined.forEach((rt) => {
+        if (rutDict[rt]) {
+          rutSource = rutDict[rt].source;
+          rutDict[rt].unitKeys.forEach((uk) => { if (rutUnitKeys.indexOf(uk) === -1) rutUnitKeys.push(uk); });
+        }
+      });
+
+      const dictUnitKeys = [];
+      if (glosaTokens.length >= 2) {
+        const glosaCleanStr = glosaTokens.join(' ');
+        nameDictList.forEach((ent) => {
+          if (glosaCleanStr === ent.clave || cfMatchNameTokensLocal(glosaTokens, ent.tokens)) {
+            ent.unitKeys.forEach((uk) => { if (dictUnitKeys.indexOf(uk) === -1) dictUnitKeys.push(uk); });
+          }
+        });
+      }
+
+      const cfResUnitKeys = [];
+      if (glosaTokens.length >= 2) {
+        unitList.forEach((uRec) => {
+          for (let nIdx = 0; nIdx < uRec.names.length; nIdx++) {
+            const tks = cfTokenizeNameLocal(uRec.names[nIdx]);
+            if (tks.length >= 2 && cfMatchNameTokensLocal(glosaTokens, tks)) {
+              if (cfResUnitKeys.indexOf(uRec.unitKey) === -1) cfResUnitKeys.push(uRec.unitKey);
+              break;
+            }
+          }
+        });
+      }
+
+      const expUnitKeys = [];
+      const addExpCand = (rawCand) => {
+        const pr = cfResolveUnitLocal(rawCand, unitByNorm);
+        if (pr && expUnitKeys.indexOf(pr.unitKey) === -1) expUnitKeys.push(pr.unitKey);
+      };
+      const mExplicit = glosaNorm.match(/(?:DEPTO|DPTO|DEPARTAMENTO|OFICINA|OF|UNIDAD)\s*[:.#-]?\s*([A-Z]?\s*[-.]?\s*\d{2,4}(?:\s*[-.]?\s*[AB])?)/);
+      if (mExplicit && mExplicit[1]) addExpCand(mExplicit[1]);
+      if (expUnitKeys.length === 0) {
+        const mTorre = glosaNorm.match(/(?:^|\s)([AB])\s*[-.]?\s*(\d{3,4})(?:\s|$)/);
+        if (mTorre) addExpCand(mTorre[1] + ' ' + mTorre[2]);
+      }
+
+      const exactDebtUnitKeys = debtAmountToUnitKeys[monto] ? debtAmountToUnitKeys[monto].slice() : [];
+      const unitNamesFromKeys = (keys) => keys.map((uk) => (unitByUnitKey[uk] ? unitByUnitKey[uk].unidad : uk));
+
+      let matchedRec = null;
+      let semaforo = 'REVISAR';
+      let regla = 'SIN_MATCH';
+      let motivo = 'Sin coincidencia automática — selecciona unidad';
+      let candidatasMulti = [];
+
+      if (rutUnitKeys.length === 1 && expUnitKeys.length === 1 && rutUnitKeys[0] !== expUnitKeys[0]) {
+        semaforo = 'CONFLICTO'; regla = 'CONFLICTO_RUT_GLOSA';
+        candidatasMulti = unitNamesFromKeys([rutUnitKeys[0], expUnitKeys[0]]);
+        motivo = 'Contradicción: RUT apunta a ' + candidatasMulti[0] + ' pero glosa dice ' + candidatasMulti[1];
+      } else if (dictUnitKeys.length === 1 && expUnitKeys.length === 1 && dictUnitKeys[0] !== expUnitKeys[0]) {
+        semaforo = 'CONFLICTO'; regla = 'CONFLICTO_TITULAR_GLOSA';
+        candidatasMulti = unitNamesFromKeys([dictUnitKeys[0], expUnitKeys[0]]);
+        motivo = 'Contradicción: pagador histórico es ' + candidatasMulti[0] + ' pero glosa dice ' + candidatasMulti[1];
+      } else if (rutUnitKeys.length === 1 && dictUnitKeys.length === 1 && rutUnitKeys[0] !== dictUnitKeys[0]) {
+        semaforo = 'CONFLICTO'; regla = 'CONFLICTO_RUT_TITULAR';
+        candidatasMulti = unitNamesFromKeys([rutUnitKeys[0], dictUnitKeys[0]]);
+        motivo = 'Contradicción: RUT (' + candidatasMulti[0] + ') vs Titular (' + candidatasMulti[1] + ')';
+      } else if (rutUnitKeys.length > 1 || dictUnitKeys.length > 1) {
+        const pool = rutUnitKeys.length > 1 ? rutUnitKeys : dictUnitKeys;
+        candidatasMulti = unitNamesFromKeys(pool);
+        if (expUnitKeys.length === 1 && pool.indexOf(expUnitKeys[0]) !== -1 && !isSpecialNonGgcc) {
+          matchedRec = unitByUnitKey[expUnitKeys[0]];
+          semaforo = 'SEGURO'; regla = 'MULTI_DESAMBIGUADO_GLOSA';
+          motivo = 'Pagador Multi-Unidad desambiguado por glosa explícita (' + matchedRec.unidad + ')';
+        } else {
+          const debtInter = pool.filter((uk) => exactDebtUnitKeys.indexOf(uk) !== -1);
+          if (debtInter.length === 1) {
+            matchedRec = unitByUnitKey[debtInter[0]];
+            semaforo = 'REVISAR'; regla = 'MULTI_SUGERIDO_MONTO';
+            motivo = 'Multi-Unidad (' + candidatasMulti.join(', ') + '): deuda exacta calza con ' + matchedRec.unidad + ' (confirmar)';
+          } else {
+            semaforo = 'CONFLICTO'; regla = 'MULTI_UNIDAD';
+            motivo = 'Pagador Multi-Unidad (' + candidatasMulti.join(', ') + ') — elige unidad o usa ✂️ Dividir';
+          }
+        }
+      } else if (isSpecialNonGgcc) {
+        const sugUk = rutUnitKeys[0] || dictUnitKeys[0] || expUnitKeys[0] || '';
+        matchedRec = sugUk ? unitByUnitKey[sugUk] : null;
+        semaforo = 'REVISAR'; regla = 'COBRO_ESPECIAL';
+        motivo = 'Posible pago especial (mudanza/quincho/garantía) — validar antes de cargar como GGCC';
+      } else if (rutUnitKeys.length === 1) {
+        matchedRec = unitByUnitKey[rutUnitKeys[0]];
+        semaforo = 'SEGURO'; regla = 'S1_RUT_MOD11';
+        motivo = 'RUT Mod-11 único (' + (rutSource || 'Diccionario GCO') + ') sin contradicciones';
+      } else if (dictUnitKeys.length === 1) {
+        const uk = dictUnitKeys[0];
+        matchedRec = unitByUnitKey[uk];
+        const exactMatch = exactDebtUnitKeys.indexOf(uk) !== -1;
+        const expMatch = expUnitKeys.length === 1 && expUnitKeys[0] === uk;
+        const otherDebts = exactDebtUnitKeys.filter((d) => d !== uk);
+        if (!exactMatch && otherDebts.length === 1 && !expMatch) {
+          semaforo = 'REVISAR'; regla = 'CRUCE_MONTO_OTRA_UNIDAD';
+          candidatasMulti = unitNamesFromKeys([uk, otherDebts[0]]);
+          motivo = 'Titular sugiere ' + matchedRec.unidad + ', pero monto calza con deuda de ' + candidatasMulti[1] + ' (revisar)';
+        } else if (exactMatch || expMatch) {
+          semaforo = 'SEGURO'; regla = 'S2_DOBLE_CANDADO_TITULAR';
+          motivo = 'Doble Candado: Titular ' + matchedRec.unidad + ' + ' + (expMatch ? 'unidad en glosa' : 'monto exacto de deuda');
+        } else {
+          semaforo = 'REVISAR'; regla = 'S2_TITULAR_EXCEL';
+          motivo = 'Titular histórico ' + matchedRec.unidad + (matchedRec.overdue === 0 ? ' (sin deuda pendiente actual — verifica si ya está pagado)' : ' (monto distinto a deuda — confirmar)');
+        }
+      } else if (expUnitKeys.length === 1) {
+        const uk = expUnitKeys[0];
+        matchedRec = unitByUnitKey[uk];
+        const hasDebt = exactDebtUnitKeys.indexOf(uk) !== -1;
+        const hasRes = cfResUnitKeys.indexOf(uk) !== -1;
+        if (hasDebt || hasRes) {
+          semaforo = 'SEGURO'; regla = 'S3_GLOSA_REFUERZO';
+          motivo = 'Unidad explícita (' + matchedRec.unidad + ') + ' + (hasRes ? 'residente Excel CF' : 'monto exacto');
+        } else {
+          semaforo = 'REVISAR'; regla = 'S3_SOLO_GLOSA';
+          motivo = 'Unidad explícita (' + matchedRec.unidad + ') sin confirmación de titular ni deuda exacta';
+        }
+      } else if (cfResUnitKeys.length === 1) {
+        const uk = cfResUnitKeys[0];
+        matchedRec = unitByUnitKey[uk];
+        if (exactDebtUnitKeys.indexOf(uk) !== -1) {
+          semaforo = 'SEGURO'; regla = 'S4_RESIDENTE_MONTO';
+          motivo = 'Residente Excel CF (' + matchedRec.unidad + ') + monto exacto';
+        } else {
+          semaforo = 'REVISAR'; regla = 'S4_SOLO_RESIDENTE';
+          motivo = 'Nombre coincide con residente de ' + matchedRec.unidad + ' (confirmar monto)';
+        }
+      } else if (cfResUnitKeys.length > 1) {
+        semaforo = 'CONFLICTO'; regla = 'HOMONIMO_CF';
+        candidatasMulti = unitNamesFromKeys(cfResUnitKeys);
+        motivo = 'Nombre coincide con varias unidades (' + candidatasMulti.join(', ') + ')';
+      } else if (exactDebtUnitKeys.length === 1) {
+        matchedRec = unitByUnitKey[exactDebtUnitKeys[0]];
+        semaforo = 'REVISAR'; regla = 'SOLO_MONTO';
+        motivo = 'Solo coincide monto exacto con ' + matchedRec.unidad + ' (confirmar titular)';
+      }
+
+      // Cruce contra pagos ya registrados en Excel de Recaudación CF (para detectar qué YA está en CF vs qué FALTA)
+      if (matchedRec && semaforo !== 'CONFLICTO') {
+        const folioMatch = Boolean(
+          operacion && matchedRec.folioUltimoPago &&
+          cfNormStrict(operacion) === cfNormStrict(matchedRec.folioUltimoPago) &&
+          Math.abs(Number(matchedRec.montoUltimoPago || 0) - monto) <= 50
+        );
+        const fMs = fecha ? Date.parse(fecha + 'T00:00:00') : NaN;
+        const uMs = matchedRec.fechaUltimoPago ? Date.parse(matchedRec.fechaUltimoPago + 'T00:00:00') : NaN;
+        const dateClose = !isNaN(fMs) && !isNaN(uMs) && Math.abs(fMs - uMs) <= 4 * 86400000;
+        const lastPaySameAmt = matchedRec.montoUltimoPago > 0 && Math.abs(matchedRec.montoUltimoPago - monto) <= 50;
+        const alreadySettledSameAmt = matchedRec.overdue <= 50 && matchedRec.pagadoMes > 0 && Math.abs(matchedRec.pagadoMes - monto) <= 50;
+
+        if (folioMatch || (lastPaySameAmt && (dateClose || (matchedRec.overdue <= 50 && matchedRec.pagadoMes >= monto))) || alreadySettledSameAmt) {
+          semaforo = 'DUPLICADO';
+          regla = 'YA_EN_EXCEL_CF';
+          const infoParts = [];
+          if (matchedRec.fechaUltimoPago) infoParts.push(matchedRec.fechaUltimoPago);
+          if (matchedRec.folioUltimoPago) infoParts.push('Folio ' + matchedRec.folioUltimoPago);
+          motivo = '✓ Ya registrado en Recaudación CF (' + matchedRec.unidad + (infoParts.length ? ' · ' + infoParts.join(' · ') : ' · Saldo $0') + ')';
+        }
+      }
+
+      if (categoriaEspecial && semaforo === 'SEGURO') {
+        const exactMatchesDebt = matchedRec && Math.abs(monto - Number(matchedRec.overdue || 0)) <= 50;
+        if (!exactMatchesDebt) {
+          semaforo = 'REVISAR'; regla = 'ESPECIAL_' + categoriaEspecial;
+          motivo = 'Posible ' + etiquetaEspecial + ' (no imputar como GC sin confirmar) · ' + motivo;
+        }
+      }
+
+      const deudaVal = matchedRec ? Number(matchedRec.overdue || 0) : 0;
+      const showMatch = matchedRec && semaforo !== 'CONFLICTO';
+
+      return Object.assign({}, baseItem, {
+        semaforo: semaforo,
+        reglaAplicada: regla,
+        motivo: motivo,
+        categoriaEspecial: categoriaEspecial,
+        etiquetaEspecial: etiquetaEspecial,
+        propertyId: (showMatch && semaforo !== 'DUPLICADO' && matchedRec.propertyId) ? matchedRec.propertyId : null,
+        unitKey: (showMatch && semaforo !== 'DUPLICADO') ? matchedRec.unitKey : '',
+        unidad: matchedRec ? matchedRec.unidad : '',
+        residenteCF: matchedRec ? matchedRec.residentePrincipal : '',
+        deudaUnidad: deudaVal,
+        diferenciaDeuda: matchedRec ? (monto - deudaVal) : null,
+        candidatasMultiUnidad: candidatasMulti,
+        checked: semaforo === 'SEGURO' && Boolean(matchedRec && matchedRec.unidad),
+      });
+    });
+
+    const unitOptions = unitList
+      .slice()
+      .sort((a, b) => a.unidad.localeCompare(b.unidad, 'es', { numeric: true }))
+      .map((u) => ({
+        unitKey: u.unitKey,
+        propertyId: u.propertyId,
+        unidad: u.unidad,
+        deuda: u.overdue,
+      }));
+
+    return {
+      items: evaluated,
+      unitOptions: unitOptions,
+      lastLoadedPaymentDate: lastLoadedDate,
+      hasExcel: Boolean(excelSnap && excelSnap.units && excelSnap.units.length),
+    };
+  }
+
   async function loadCfStatus() {
     if (!state.backendSupportsIntranet) return;
     try {
@@ -3255,10 +4184,12 @@
           quota: res.quota || null,
           writesStatus: res.writesStatus || 'unknown',
         };
-        if (state.cfStatus.connected && state.cfCommunities.length === 0) {
+        const hasQuota = !(state.cfStatus.quota && state.cfStatus.quota.limit !== null && Number(state.cfStatus.quota.remaining) <= 0);
+        if (state.cfStatus.connected && state.cfCommunities.length === 0 && hasQuota) {
           const comRes = await apiPost({ action: 'cfListCommunities', token: state.token });
           if (comRes && comRes.ok && Array.isArray(comRes.communities)) {
             state.cfCommunities = comRes.communities;
+            saveLocalMap(CF_COMMUNITIES_CACHE_KEY, state.cfCommunities);
             if (comRes.quota) state.cfStatus.quota = comRes.quota;
           }
         }
@@ -3341,6 +4272,7 @@
         : '💡 Tip: Si abres GCO Control en este navegador o activas el puente Supabase, el conciliador usará también tu Diccionario de Pagadores histórico.';
     }
 
+    renderCfExcelStatusBar(g);
     renderConciliacionBandeja();
     renderConcilDictionaryManager(g);
   }
@@ -3428,7 +4360,8 @@
         m.grp.rows.forEach((r) => {
           const it = items[r.idx];
           if (!it) return;
-          it.propertyId = m.unit.propertyId;
+          it.propertyId = m.unit.propertyId || null;
+          it.unitKey = m.unit.unitKey || getConcilUnitKey(m.unit);
           it.unidad = m.unit.unidad;
           it.deudaUnidad = Number(m.unit.deuda || 0);
           it.manualCurated = true;
@@ -3599,7 +4532,8 @@
     const items = state.concilItems || [];
     const it = items[idx];
     const cfId = $('select-cf-community') ? $('select-cf-community').value : '';
-    if (!g || !it || !it.propertyId) return;
+    const hasNumericPid = Boolean(it && Number(it.propertyId) > 0);
+    if (!g || !hasConcilUnit(it)) return;
 
     const row = formatConcilRowsForCf(g, [it])[0];
     const fields = [
@@ -3628,7 +4562,7 @@
       '<div id="onecf-status" class="muted-text" style="margin-bottom:10px;font-size:0.82rem;"></div>' +
       '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
         '<button type="button" id="btn-onecf-manual" class="btn-emerald btn-sm">✓ Ya lo digité en CF (Registrar en Log)</button>' +
-        '<button type="button" id="btn-onecf-api" class="btn-accent btn-sm"' + (!cfId ? ' disabled' : '') + '>⚡ Cargar por API CF (1 pago)</button>' +
+        '<button type="button" id="btn-onecf-api" class="btn-accent btn-sm"' + ((!cfId || !hasNumericPid) ? ' disabled title="Requiere Property_ID numérico y API CF"' : '') + '>⚡ Cargar por API CF (1 pago)</button>' +
       '</div>'
     );
 
@@ -3652,6 +4586,17 @@
           items: [it],
         });
         if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo registrar.');
+        if (!Array.isArray(state.cfLogPagos)) state.cfLogPagos = [];
+        state.cfLogPagos.unshift({
+          edificioId: g.edificioId,
+          fecha: String(it.fecha || '').slice(0, 10),
+          monto: Math.round(Number(it.monto || 0)),
+          unidad: it.unidad || '',
+          propertyId: it.propertyId || '',
+          operacion: it.operacion || '',
+          cfPaymentId: 'MANUAL',
+          hash: it.hash || '',
+        });
         it.checked = false;
         it.semaforo = 'DUPLICADO';
         it.motivo = 'Cargado 1 a 1 en CF (registrado en CF_Log_Pagos)';
@@ -3723,7 +4668,8 @@
     let splitRows = seedUnits.map((cand) => {
       const fu = cand ? findUnitByText(cand) : null;
       return {
-        propertyId: fu ? fu.propertyId : null,
+        unitKey: fu ? (fu.unitKey || getConcilUnitKey(fu)) : '',
+        propertyId: fu ? (fu.propertyId || null) : null,
         unidad: fu ? fu.unidad : '',
         deuda: fu ? Number(fu.deuda || 0) : 0,
         monto: 0,
@@ -3732,7 +4678,7 @@
 
     // Auto-sugerencia inicial por deuda exacta si la suma de deudas calza
     const sumCandDebt = splitRows.reduce((a, r) => a + (r.deuda > 0 ? r.deuda : 0), 0);
-    if (splitRows.every((r) => r.propertyId) && sumCandDebt === totalMonto) {
+    if (splitRows.every((r) => Boolean(r.unitKey)) && sumCandDebt === totalMonto) {
       splitRows.forEach((r) => { r.monto = Math.round(r.deuda); });
     }
 
@@ -3740,7 +4686,7 @@
       const assigned = splitRows.reduce((a, r) => a + Math.round(Number(r.monto || 0)), 0);
       const diff = totalMonto - assigned;
       const unitOpts = '<option value="">-- Elegir unidad --</option>' +
-        units.map((u) => '<option value="' + esc(u.propertyId) + '">' + esc(u.unidad) + (u.deuda > 0 ? (' (Deuda ' + fmtClp(u.deuda) + ')') : '') + '</option>').join('');
+        units.map((u) => '<option value="' + esc(getConcilUnitKey(u)) + '">' + esc(u.unidad) + (u.deuda > 0 ? (' (Deuda ' + fmtClp(u.deuda) + ')') : '') + '</option>').join('');
 
       const rowsHtml = splitRows.map((r, rIdx) => (
         '<div class="split-row">' +
@@ -3768,7 +4714,7 @@
         '</div>' +
         '<div class="row-actions" style="margin-top:12px;justify-content:flex-end;">' +
           '<button type="button" id="btn-split-cancel" class="btn-ghost">Cancelar</button>' +
-          '<button type="button" id="btn-split-confirm" class="btn-emerald"' + ((diff !== 0 || splitRows.some((r) => !r.propertyId || Number(r.monto) <= 0)) ? ' disabled' : '') + '>✅ Confirmar División (' + splitRows.length + ' pagos)</button>' +
+          '<button type="button" id="btn-split-confirm" class="btn-emerald"' + ((diff !== 0 || splitRows.some((r) => !r.unidad || Number(r.monto) <= 0)) ? ' disabled' : '') + '>✅ Confirmar División (' + splitRows.length + ' pagos)</button>' +
         '</div>'
       );
 
@@ -3781,16 +4727,16 @@
           bar.innerHTML = 'Total transferencia: <strong>' + fmtClp(totalMonto) + '</strong> · Asignado: <strong>' + fmtClp(curAssigned) + '</strong> · ' + (curDiff === 0 ? '✓ Cuadre exacto ($0 diferencia)' : ('Diferencia pendiente: ' + fmtClp(curDiff)));
         }
         const okBtn = $('btn-split-confirm');
-        if (okBtn) okBtn.disabled = curDiff !== 0 || splitRows.some((r) => !r.propertyId || Number(r.monto) <= 0);
+        if (okBtn) okBtn.disabled = curDiff !== 0 || splitRows.some((r) => !r.unidad || Number(r.monto) <= 0);
       };
 
       $('modal-body').querySelectorAll('.split-unit-sel').forEach((sel) => {
         const rIdx = Number(sel.getAttribute('data-sidx'));
-        if (splitRows[rIdx].propertyId) sel.value = String(splitRows[rIdx].propertyId);
+        if (splitRows[rIdx].unitKey) sel.value = String(splitRows[rIdx].unitKey);
         sel.onchange = () => {
-          const pid = Number(sel.value || 0);
-          const fu = units.find((u) => Number(u.propertyId) === pid);
-          splitRows[rIdx].propertyId = pid || null;
+          const fu = findConcilUnitByKey(sel.value);
+          splitRows[rIdx].unitKey = fu ? (fu.unitKey || getConcilUnitKey(fu)) : '';
+          splitRows[rIdx].propertyId = fu ? (fu.propertyId || null) : null;
           splitRows[rIdx].unidad = fu ? fu.unidad : '';
           splitRows[rIdx].deuda = fu ? Number(fu.deuda || 0) : 0;
           syncButtons();
@@ -3811,7 +4757,7 @@
         };
       });
       $('btn-split-add-row').onclick = () => {
-        splitRows.push({ propertyId: null, unidad: '', deuda: 0, monto: 0 });
+        splitRows.push({ unitKey: '', propertyId: null, unidad: '', deuda: 0, monto: 0 });
         renderSplitModal();
       };
       $('btn-split-auto-debt').onclick = () => {
@@ -3850,7 +4796,8 @@
           semaforo: 'SEGURO',
           reglaAplicada: 'SPLIT_MULTI_UNIDAD',
           motivo: 'Dividido manualmente desde abono multi-unidad (' + fmtClp(totalMonto) + ')',
-          propertyId: r.propertyId,
+          unitKey: r.unitKey || '',
+          propertyId: r.propertyId || null,
           unidad: r.unidad,
           residenteCF: '',
           deudaUnidad: r.deuda,
@@ -3881,6 +4828,7 @@
     const csvBtn = $('btn-cf-export-csv');
     const markBtn = $('btn-cf-mark-loaded');
     const subBtn = $('btn-cf-submit-payments');
+    const batchGmailBtn = $('btn-concil-batch-gmail');
     const gCur = getCurrentGemelo();
 
     if (items.length === 0) {
@@ -3891,8 +4839,9 @@
       expBtn.disabled = true;
       if (csvBtn) csvBtn.disabled = true;
       if (markBtn) markBtn.disabled = true;
+      if (batchGmailBtn) batchGmailBtn.disabled = true;
       subBtn.disabled = true;
-      wrap.innerHTML = '<p class="muted-text">Sube una cartola bancaria (.xlsx, .xls o .csv) para cruzar automáticamente todos los abonos con las unidades y deudas vigentes de ComunidadFeliz.</p>';
+      wrap.innerHTML = '<p class="muted-text">Paso 1 (opcional recomendado): sube tu Excel de Recaudación/Morosidad de ComunidadFeliz. Paso 2: sube tu cartola bancaria (.xlsx, .xls o .csv) para ver al instante qué pagos ya figuran en CF y cuáles faltan por cargar.</p>';
       return;
     }
 
@@ -3902,8 +4851,12 @@
     const cntRev = items.filter((i) => i.semaforo === 'REVISAR').length;
     const cntConf = items.filter((i) => i.semaforo === 'CONFLICTO').length;
     const cntSkip = items.filter((i) => i.semaforo === 'DUPLICADO' || i.semaforo === 'IGNORAR').length;
-    const selected = items.filter((i) => i.checked && i.propertyId);
+    const selected = items.filter((i) => i.checked && hasConcilUnit(i));
+    const apiSelected = selected.filter((i) => Number(i.propertyId) > 0);
     const sumSel = selected.reduce((acc, i) => acc + Number(i.monto || 0), 0);
+    if (batchGmailBtn) {
+      batchGmailBtn.disabled = !items.some((i) => (i.semaforo === 'REVISAR' || i.semaforo === 'CONFLICTO') && !i.gmailHint);
+    }
 
     kpiBox.classList.remove('hidden');
     kpiBox.innerHTML = [
@@ -3956,7 +4909,7 @@
     const btnMarkSeg = $('btn-cf-mark-seguros');
     if (btnMarkSeg) {
       btnMarkSeg.onclick = () => {
-        items.forEach((it) => { it.checked = (it.semaforo === 'SEGURO' && Boolean(it.propertyId)); });
+        items.forEach((it) => { it.checked = (it.semaforo === 'SEGURO' && hasConcilUnit(it)); });
         renderConciliacionBandeja();
       };
     }
@@ -3971,7 +4924,7 @@
     expBtn.disabled = selected.length === 0;
     if (csvBtn) csvBtn.disabled = selected.length === 0;
     if (markBtn) markBtn.disabled = selected.length === 0;
-    subBtn.disabled = selected.length === 0;
+    subBtn.disabled = apiSelected.length === 0 || !($('select-cf-community') && $('select-cf-community').value);
 
     const visible = items.filter((it) => {
       if (state.concilFilter === 'NEW') return isRowNew(it);
@@ -3984,7 +4937,7 @@
     });
 
     const unitOptsHtml = '<option value="">-- Seleccionar unidad --</option>' +
-      (state.concilUnits || []).map((u) => '<option value="' + esc(u.propertyId) + '">' + esc(u.unidad) + (u.deuda > 0 ? (' (Deuda ' + fmtClp(u.deuda) + ')') : '') + '</option>').join('');
+      (state.concilUnits || []).map((u) => '<option value="' + esc(getConcilUnitKey(u)) + '">' + esc(u.unidad) + (u.deuda > 0 ? (' (Deuda ' + fmtClp(u.deuda) + ')') : '') + '</option>').join('');
 
     let html = '<table class="fin-table"><thead><tr><th>Cargar</th><th>Fecha</th><th>Monto</th><th>Cartola Bancaria</th><th>Verificación CF &amp; Deuda</th><th>Estado</th><th>Unidad CF</th><th>Medio</th></tr></thead><tbody>';
     visible.forEach((it) => {
@@ -4001,7 +4954,7 @@
 
       const deudaVal = Number(it.deudaUnidad || 0);
       let diffHtml = '';
-      if (it.propertyId && deudaVal > 0) {
+      if (hasConcilUnit(it) && deudaVal > 0) {
         const diff = Number(it.monto || 0) - deudaVal;
         if (Math.abs(diff) <= 50) {
           diffHtml = '<span class="badge-pill">✓ Calza exacto con deuda</span>';
@@ -4010,7 +4963,7 @@
         } else {
           diffHtml = '<span class="badge-pill badge-blue">Excede deuda (+' + fmtClp(diff) + ')</span>';
         }
-      } else if (it.propertyId) {
+      } else if (hasConcilUnit(it)) {
         diffHtml = '<span class="badge-pill badge-muted">Saldo vencido CF: $0</span>';
       }
 
@@ -4031,15 +4984,16 @@
         : (it.isSplitChild
           ? ('<div style="margin-top:3px;"><span class="badge-pill">✂️ Dividido</span> <button type="button" class="btn-ghost btn-sm" style="padding:2px 6px;font-size:0.69rem;" data-unsplit-idx="' + idx + '">↩️ Deshacer</button></div>')
           : '');
-      const oneCfBtn = (canSearchGmail && it.propertyId)
+      const oneCfBtn = (canSearchGmail && hasConcilUnit(it))
         ? ('<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;margin-left:3px;padding:3px 7px;font-size:0.72rem;" data-one-cf="' + idx + '" title="Digitar o cargar este pago 1 a 1 en ComunidadFeliz">⬆️ 1 a 1 CF</button>')
         : '';
       const curatedTag = it.manualCurated ? '<div style="margin-top:3px;"><span class="badge-pill">✓ Curado manual</span></div>' : '';
       let hintHtml = '';
       if (it.gmailHint) {
         const gh = it.gmailHint;
-        const quickBtn = (gh.suggestedPropertyId && gh.suggestedUnidad)
-          ? ('<button type="button" class="btn-emerald btn-sm" style="margin-top:4px;padding:3px 8px;font-size:0.72rem;" data-gquick-idx="' + idx + '" data-gquick-pid="' + esc(gh.suggestedPropertyId) + '">✓ Usar ' + esc(gh.suggestedUnidad) + ' (Gmail)</button> ')
+        const gQuickKey = gh.suggestedUnitKey || (gh.suggestedPropertyId ? String(gh.suggestedPropertyId) : (gh.suggestedUnidad ? ('UNIT:' + gh.suggestedUnidad) : ''));
+        const quickBtn = (gQuickKey && gh.suggestedUnidad)
+          ? ('<button type="button" class="btn-emerald btn-sm" style="margin-top:4px;padding:3px 8px;font-size:0.72rem;" data-gquick-idx="' + idx + '" data-gquick-key="' + esc(gQuickKey) + '">✓ Usar ' + esc(gh.suggestedUnidad) + ' (Gmail)</button> ')
           : '';
         const remEmailMatch = String(gh.remitente || '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
         const remEmail = remEmailMatch ? remEmailMatch[0] : '';
@@ -4089,15 +5043,16 @@
     // Set selected unit values & bind events
     wrap.querySelectorAll('[data-uidx]').forEach((sel) => {
       const i = Number(sel.getAttribute('data-uidx'));
-      if (items[i].propertyId) sel.value = String(items[i].propertyId);
+      const curKey = getItemConcilUnitKey(items[i]);
+      if (curKey) sel.value = curKey;
       sel.onchange = () => {
-        const pid = Number(sel.value || 0);
-        const foundU = (state.concilUnits || []).find((u) => Number(u.propertyId) === pid);
-        items[i].propertyId = pid || null;
+        const foundU = findConcilUnitByKey(sel.value);
+        items[i].unitKey = foundU ? (foundU.unitKey || getConcilUnitKey(foundU)) : '';
+        items[i].propertyId = foundU ? (foundU.propertyId || null) : null;
         items[i].unidad = foundU ? foundU.unidad : '';
         items[i].deudaUnidad = foundU ? Number(foundU.deuda || 0) : 0;
-        items[i].manualCurated = Boolean(pid);
-        items[i].checked = Boolean(pid);
+        items[i].manualCurated = Boolean(foundU);
+        items[i].checked = Boolean(foundU);
         renderConciliacionBandeja();
       };
     });
@@ -4131,6 +5086,7 @@
         if (!items[idx]) return;
         items[idx].checked = false;
         items[idx].propertyId = null;
+        items[idx].unitKey = '';
         items[idx].semaforo = 'IGNORAR';
         items[idx].motivo = 'Marcado como ingreso especial (Quincho / Mudanza) — excluido de GC';
         renderConciliacionBandeja();
@@ -4139,10 +5095,11 @@
     wrap.querySelectorAll('[data-gquick-idx]').forEach((btn) => {
       btn.onclick = () => {
         const idx = Number(btn.getAttribute('data-gquick-idx'));
-        const pid = Number(btn.getAttribute('data-gquick-pid') || 0);
-        const foundU = (state.concilUnits || []).find((u) => Number(u.propertyId) === pid);
+        const uKey = btn.getAttribute('data-gquick-key') || '';
+        const foundU = findConcilUnitByKey(uKey);
         if (!foundU || !items[idx]) return;
-        items[idx].propertyId = pid;
+        items[idx].unitKey = foundU.unitKey || getConcilUnitKey(foundU);
+        items[idx].propertyId = foundU.propertyId || null;
         items[idx].unidad = foundU.unidad;
         items[idx].deudaUnidad = Number(foundU.deuda || 0);
         items[idx].manualCurated = true;
@@ -4158,7 +5115,7 @@
     wrap.querySelectorAll('[data-cidx]').forEach((chk) => {
       const i = Number(chk.getAttribute('data-cidx'));
       chk.onchange = () => {
-        if (chk.checked && !items[i].propertyId) {
+        if (chk.checked && !hasConcilUnit(items[i])) {
           alert('Selecciona primero una unidad en la fila antes de marcarla para carga.');
           chk.checked = false;
           return;
@@ -4466,7 +5423,7 @@
           const unitBtns = (em.unidadesDetectadas || []).map((code) => {
             const match = matchUnitOption(code);
             if (!match) return '<span class="badge-pill badge-muted">Detectado: ' + esc(code) + '</span>';
-            return '<button type="button" class="btn-emerald btn-sm gmail-assign-btn" data-pid="' + esc(match.propertyId) + '">✓ Asignar ' + esc(match.unidad) + '</button>';
+            return '<button type="button" class="btn-emerald btn-sm gmail-assign-btn" data-ukey="' + esc(getConcilUnitKey(match)) + '">✓ Asignar ' + esc(match.unidad) + '</button>';
           }).join(' ');
           return (
             '<div class="gmail-mail-card">' +
@@ -4487,10 +5444,10 @@
 
       $('modal-body').querySelectorAll('.gmail-assign-btn').forEach((b) => {
         b.addEventListener('click', () => {
-          const pid = Number(b.getAttribute('data-pid') || 0);
-          const foundU = (state.concilUnits || []).find((u) => Number(u.propertyId) === pid);
+          const foundU = findConcilUnitByKey(b.getAttribute('data-ukey'));
           if (!foundU) return;
-          it.propertyId = pid;
+          it.unitKey = foundU.unitKey || getConcilUnitKey(foundU);
+          it.propertyId = foundU.propertyId || null;
           it.unidad = foundU.unidad;
           it.deudaUnidad = Number(foundU.deuda || 0);
           it.manualCurated = true;
@@ -6976,6 +7933,7 @@
             writesStatus: res.writesStatus || 'unknown',
           };
           state.cfCommunities = res.communities || [];
+          saveLocalMap(CF_COMMUNITIES_CACHE_KEY, state.cfCommunities);
           closeModal();
           renderTabConciliacion();
           alert('Conectado con ComunidadFeliz (' + state.cfCommunities.length + ' comunidades encontradas).');
@@ -7030,22 +7988,206 @@
       }
     });
 
+    const applyConcilResultToState = (res, bannerMsg, isOkBanner) => {
+      state.concilUnits = (res.unitOptions || []).map((u) => Object.assign({}, u, { unitKey: u.unitKey || getConcilUnitKey(u) }));
+      if (Array.isArray(res.bankAccounts)) state.concilBanks = res.bankAccounts;
+      state.concilLastLoadedDate = res.lastLoadedPaymentDate || '';
+      if (res.quota) state.cfStatus.quota = res.quota;
+      state.concilItems = (res.items || []).map((it) => Object.assign({}, it, {
+        unitKey: it.unitKey || getItemConcilUnitKey(it),
+        checked: it.semaforo === 'SEGURO' && hasConcilUnit(it),
+      }));
+      state.concilFilter = 'ALL';
+      renderTabConciliacion();
+      const banner = $('concil-result-banner');
+      if (banner && bannerMsg) {
+        banner.textContent = bannerMsg;
+        banner.className = isOkBanner ? 'alert-error concil-banner-ok' : 'alert-error';
+        banner.classList.remove('hidden');
+      }
+    };
+
+    const inpCfExcel = $('input-cf-excel-file');
+    if (inpCfExcel) {
+      inpCfExcel.addEventListener('change', async (ev) => {
+        const files = Array.from(ev.target.files || []);
+        ev.target.value = '';
+        if (!files.length) return;
+        const g = getCurrentGemelo();
+        if (!g) { alert('Selecciona primero una comunidad.'); return; }
+        const banner = $('concil-result-banner');
+        if (banner) banner.classList.add('hidden');
+        try {
+          let prev = state.cfExcelByEdificio[g.edificioId] || { period: '', tags: [], unitsByKey: {} };
+          const unitsByKey = Object.assign({}, prev.unitsByKey || {});
+          const tagsSet = new Set(prev.tags || []);
+          let period = prev.period || '';
+          for (const f of files) {
+            const parsed = await parseCfExcelFile(f, g);
+            tagsSet.add(parsed.fileType === 'MOROSIDAD' ? 'Morosidad CF' : 'Recaudación CF');
+            if (parsed.period) period = parsed.period;
+            parsed.rows.forEach((r) => {
+              const ex = unitsByKey[r.unitNorm] || {};
+              unitsByKey[r.unitNorm] = Object.assign({}, ex, {
+                unidad: r.unidad || ex.unidad,
+                unitNorm: r.unitNorm,
+                residente: r.residente || ex.residente || '',
+                cobroMes: r.cobroMes !== null ? r.cobroMes : (ex.cobroMes !== undefined ? ex.cobroMes : null),
+                deudaAnterior: r.deudaAnterior !== null ? r.deudaAnterior : (ex.deudaAnterior !== undefined ? ex.deudaAnterior : null),
+                pagadoMes: r.pagadoMes !== null ? r.pagadoMes : (ex.pagadoMes !== undefined ? ex.pagadoMes : null),
+                saldoPendiente: r.saldoPendiente !== null ? r.saldoPendiente : (ex.saldoPendiente !== undefined ? ex.saldoPendiente : null),
+                deudaVencida: r.deudaVencida !== null ? r.deudaVencida : (ex.deudaVencida !== undefined ? ex.deudaVencida : null),
+                mesesMora: r.mesesMora !== null ? r.mesesMora : (ex.mesesMora !== undefined ? ex.mesesMora : null),
+                corteSuministro: r.corteSuministro !== null ? r.corteSuministro : (ex.corteSuministro !== undefined ? ex.corteSuministro : null),
+                fechaUltimoPago: r.fechaUltimoPago || ex.fechaUltimoPago || '',
+                montoUltimoPago: r.montoUltimoPago > 0 ? r.montoUltimoPago : (ex.montoUltimoPago || 0),
+                folioUltimoPago: r.folioUltimoPago || ex.folioUltimoPago || '',
+                formaPago: r.formaPago || ex.formaPago || '',
+              });
+            });
+          }
+          const unitsArr = Object.values(unitsByKey).sort((a, b) => a.unidad.localeCompare(b.unidad, 'es', { numeric: true }));
+          state.cfExcelByEdificio[g.edificioId] = {
+            period: period || new Date().toISOString().slice(0, 7),
+            tags: Array.from(tagsSet),
+            unitsByKey: unitsByKey,
+            units: unitsArr,
+          };
+          renderCfExcelStatusBar(g);
+          if (banner) {
+            banner.textContent = '✓ ' + state.cfExcelByEdificio[g.edificioId].tags.join(' + ') + ' cargado en memoria (' + unitsArr.length + ' unidades · 0 cuota API · 0 PII guardado). Ahora sube la Cartola Bancaria para detectar qué pagos faltan.';
+            banner.className = 'alert-error concil-banner-ok';
+            banner.classList.remove('hidden');
+          }
+        } catch (err) {
+          if (banner) {
+            banner.textContent = err.message;
+            banner.className = 'alert-error';
+            banner.classList.remove('hidden');
+          } else {
+            alert(err.message);
+          }
+        }
+      });
+    }
+
+    const btnSaveFinExcel = $('btn-cf-excel-save-finanzas');
+    if (btnSaveFinExcel) {
+      btnSaveFinExcel.addEventListener('click', async () => {
+        const g = getCurrentGemelo();
+        const snap = g && state.cfExcelByEdificio[g.edificioId];
+        if (!g || !snap || !snap.units || snap.units.length === 0) return;
+        btnSaveFinExcel.disabled = true;
+        btnSaveFinExcel.textContent = 'Actualizando Finanzas...';
+        try {
+          await applyCfExcelToGemeloFinanzas(g, snap);
+          const banner = $('concil-result-banner');
+          if (banner) {
+            banner.textContent = '✓ Tab Finanzas, Morosidad, Asamblea y Diario Mural actualizados desde Excel CF (' + snap.units.length + ' unidades anonimizadas · 0 cuota API).';
+            banner.className = 'alert-error concil-banner-ok';
+            banner.classList.remove('hidden');
+          }
+        } catch (err) {
+          alert('Error actualizando Finanzas: ' + err.message);
+        } finally {
+          btnSaveFinExcel.disabled = false;
+          btnSaveFinExcel.textContent = '💾 Actualizar Tab Finanzas (Anonimizado)';
+        }
+      });
+    }
+
+    const btnClearExcel = $('btn-cf-excel-clear');
+    if (btnClearExcel) {
+      btnClearExcel.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (g && state.cfExcelByEdificio[g.edificioId]) {
+          delete state.cfExcelByEdificio[g.edificioId];
+          renderCfExcelStatusBar(g);
+        }
+      });
+    }
+
+    const btnBatchGmail = $('btn-concil-batch-gmail');
+    if (btnBatchGmail) {
+      btnBatchGmail.addEventListener('click', async () => {
+        const g = getCurrentGemelo();
+        const items = state.concilItems || [];
+        if (!g || items.length === 0) return;
+        const targets = items
+          .map((it, idx) => ({ idx, it }))
+          .filter((x) => (x.it.semaforo === 'REVISAR' || x.it.semaforo === 'CONFLICTO') && !x.it.gmailHint)
+          .map((x) => ({
+            idx: x.idx,
+            fecha: x.it.fecha,
+            monto: x.it.monto,
+            glosa: x.it.glosa,
+            rutDetectado: x.it.rutDetectado,
+            titularBanco: x.it.titularBanco,
+          }));
+        if (targets.length === 0) return;
+        btnBatchGmail.disabled = true;
+        btnBatchGmail.textContent = 'Buscando en Gmail...';
+        try {
+          const res = await apiPost({
+            action: 'cfBatchGmailHints',
+            token: state.token,
+            edificioId: g.edificioId,
+            items: targets,
+            unitOptions: state.concilUnits || [],
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo consultar Gmail.');
+          const hints = res.hints || {};
+          Object.keys(hints).forEach((k) => {
+            const idx = Number(k);
+            if (items[idx]) items[idx].gmailHint = hints[k];
+          });
+          renderTabConciliacion();
+          const banner = $('concil-result-banner');
+          if (banner) {
+            banner.textContent = res.message || 'Búsqueda en Gmail completada.';
+            banner.className = 'alert-error concil-banner-ok';
+            banner.classList.remove('hidden');
+          }
+        } catch (err) {
+          alert('Error Gmail lote: ' + err.message);
+        } finally {
+          btnBatchGmail.disabled = false;
+          btnBatchGmail.textContent = '📧 Pistas Gmail (Lote)';
+        }
+      });
+    }
+
     $('input-cartola-file').addEventListener('change', async (ev) => {
       const file = ev.target.files[0];
       ev.target.value = '';
       if (!file) return;
       const g = getCurrentGemelo();
-      const cfId = $('select-cf-community').value;
-      if (!g || !cfId) {
-        alert('Primero conecta ComunidadFeliz y selecciona la comunidad en el desplegable.');
-        return;
-      }
+      if (!g) { alert('Selecciona una comunidad primero.'); return; }
+      const modeSel = $('select-concil-mode');
+      const mode = modeSel ? modeSel.value : 'local';
+      const cfId = $('select-cf-community') ? $('select-cf-community').value : '';
       const banner = $('concil-result-banner');
       banner.classList.add('hidden');
-      $('concil-table-wrap').innerHTML = '<p class="muted-text">Leyendo cartola y cruzando abonos contra deudas vigentes e historial de ComunidadFeliz...</p>';
+      $('concil-table-wrap').innerHTML = '<p class="muted-text">Leyendo cartola y ejecutando Doble Candado...</p>';
       try {
         const movimientos = await parseBankStatementFile(file);
         if (movimientos.length === 0) throw new Error('No se encontraron abonos mayores a $0 en la cartola.');
+
+        if (mode === 'local' || !cfId) {
+          const localRes = reconcileStatementLocal(g, movimientos);
+          const dupCount = localRes.items.filter((i) => i.semaforo === 'DUPLICADO').length;
+          const missingCount = localRes.items.filter((i) => i.semaforo !== 'DUPLICADO' && i.semaforo !== 'IGNORAR').length;
+          const modeInfo = localRes.hasExcel
+            ? '⚡ Modo Excel CF + Doble Candado (0 cuota API): '
+            : '⚡ Modo Local (Finanzas guardadas + Diccionario · 0 cuota API): ';
+          applyConcilResultToState(
+            localRes,
+            modeInfo + missingCount + ' abono(s) por revisar/cargar en CF · ' + dupCount + ' ya registrados/cargados' + (!localRes.hasExcel ? ' (Tip: sube el Excel Recaudación CF arriba para detectar también los pagos digitados directo en CF).' : '.'),
+            true
+          );
+          return;
+        }
+
         const ctrlMatch = findControlDataForGemelo(g);
         const extraDict = (ctrlMatch && Array.isArray(ctrlMatch.diccionario)) ? ctrlMatch.diccionario : [];
         const res = await apiPost({
@@ -7058,17 +8200,24 @@
           extraDictionary: extraDict,
           reglasConciliacion: (g.fichaLegal && g.fichaLegal.reglasConciliacion) || {},
         });
-        if (!res || !res.ok) throw new Error((res && res.error) || 'Error ejecutando cruce en servidor.');
-        state.concilUnits = res.unitOptions || [];
-        state.concilBanks = res.bankAccounts || [];
-        state.concilLastLoadedDate = res.lastLoadedPaymentDate || '';
-        if (res.quota) state.cfStatus.quota = res.quota;
-        state.concilItems = (res.items || []).map((it) => Object.assign({}, it, {
-          checked: it.semaforo === 'SEGURO' && Boolean(it.propertyId),
-        }));
-        state.concilFilter = 'ALL';
-        renderTabConciliacion();
+        if (!res || !res.ok) {
+          const errStr = String((res && res.error) || 'Error ejecutando cruce en servidor.');
+          if (/402|cuota|agotada/i.test(errStr)) {
+            if (modeSel) modeSel.value = 'local';
+            const localRes = reconcileStatementLocal(g, movimientos);
+            const missingCount = localRes.items.filter((i) => i.semaforo !== 'DUPLICADO' && i.semaforo !== 'IGNORAR').length;
+            applyConcilResultToState(
+              localRes,
+              '⚠️ API CF sin cuota mensual (HTTP 402): cambiado automáticamente a Modo Excel/Local ilimitado. ' + missingCount + ' abono(s) pendientes detectados sin consumir API.',
+              true
+            );
+            return;
+          }
+          throw new Error(errStr);
+        }
+        applyConcilResultToState(res, '', true);
       } catch (err) {
+        banner.className = 'alert-error';
         banner.textContent = err.message;
         banner.classList.remove('hidden');
         renderConciliacionBandeja();
@@ -7081,7 +8230,7 @@
         return;
       }
       const g = getCurrentGemelo();
-      const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
+      const selected = (state.concilItems || []).filter((i) => i.checked && hasConcilUnit(i));
       if (selected.length === 0) return;
       const rows = formatConcilRowsForCf(g, selected);
       const ws = window.XLSX.utils.json_to_sheet(rows);
@@ -7095,7 +8244,7 @@
     if (btnCsv) {
       btnCsv.addEventListener('click', () => {
         const g = getCurrentGemelo();
-        const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
+        const selected = (state.concilItems || []).filter((i) => i.checked && hasConcilUnit(i));
         if (selected.length === 0) return;
         const rows = formatConcilRowsForCf(g, selected);
         const headers = ['Folio', 'Propiedad', 'Monto a pagar', 'Fecha de pago', 'Medio de pago', 'Número documento de pago', 'Comentarios del pago'];
@@ -7117,7 +8266,7 @@
       btnMarkLoaded.addEventListener('click', async () => {
         const g = getCurrentGemelo();
         const cfId = $('select-cf-community').value;
-        const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
+        const selected = (state.concilItems || []).filter((i) => i.checked && hasConcilUnit(i));
         if (!g || selected.length === 0) return;
         const total = selected.reduce((acc, i) => acc + Number(i.monto || 0), 0);
         if (!confirm('¿Marcar estos ' + selected.length + ' pagos (' + fmtClp(total) + ') como ya cargados en ComunidadFeliz y guardar sus titulares en el Diccionario Maestro?')) return;
@@ -7135,8 +8284,19 @@
           });
           if (!res || !res.ok) throw new Error((res && res.error) || 'Error registrando carga.');
           const okSet = new Set(res.hashes || []);
+          if (!Array.isArray(state.cfLogPagos)) state.cfLogPagos = [];
           state.concilItems.forEach((it) => {
-            if (okSet.has(it.hash) || (it.checked && it.propertyId)) {
+            if (okSet.has(it.hash) || (it.checked && hasConcilUnit(it))) {
+              state.cfLogPagos.unshift({
+                edificioId: g.edificioId,
+                fecha: String(it.fecha || '').slice(0, 10),
+                monto: Math.round(Number(it.monto || 0)),
+                unidad: it.unidad || '',
+                propertyId: it.propertyId || '',
+                operacion: it.operacion || '',
+                cfPaymentId: 'MANUAL',
+                hash: it.hash || '',
+              });
               it.checked = false;
               it.semaforo = 'DUPLICADO';
               it.motivo = 'Registrado en CF_Log_Pagos (Excel / Manual CF)';
@@ -7144,7 +8304,11 @@
           });
           renderTabConciliacion();
           const banner = $('concil-result-banner');
-          if (banner) { banner.textContent = res.message; banner.classList.remove('hidden'); }
+          if (banner) {
+            banner.textContent = res.message;
+            banner.className = 'alert-error concil-banner-ok';
+            banner.classList.remove('hidden');
+          }
         } catch (err) {
           alert('Error: ' + err.message);
         } finally {
@@ -7157,7 +8321,7 @@
     $('btn-cf-submit-payments').addEventListener('click', async () => {
       const g = getCurrentGemelo();
       const cfId = $('select-cf-community').value;
-      const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
+      const selected = (state.concilItems || []).filter((i) => i.checked && Number(i.propertyId) > 0);
       if (!g || !cfId || selected.length === 0) return;
       const total = selected.reduce((acc, i) => acc + Number(i.monto || 0), 0);
       const notify = $('chk-cf-notify').checked;

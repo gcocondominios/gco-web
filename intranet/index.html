@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261215a">
+  <link rel="stylesheet" href="intranet.css?v=20261215b">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -633,53 +633,42 @@
 
       <!-- TAB 7: CONCILIACIÓN BANCARIA DIARIA & API COMUNIDADFELIZ -->
       <section id="tab-conciliacion" class="tab-pane hidden">
-        <div class="panel-card" style="margin-bottom:16px;">
-          <div class="card-head">
-            <div>
-              <h2>Conexión Oficial API v2 ComunidadFeliz</h2>
-              <p>Lectura en vivo de deudas, fondos y conciliación bancaria (sin descargar Excels mensuales)</p>
-            </div>
-            <div class="row-actions">
-              <span id="cf-conn-badge" class="badge-pill badge-muted">Sin verificar</span>
-              <span id="cf-quota-badge" class="badge-pill badge-muted">Cuota: --</span>
-              <span id="cf-writes-badge" class="badge-pill badge-muted">Escrituras: --</span>
-            </div>
-          </div>
-
-          <div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
-            <div class="row-actions" style="flex:1;min-width:260px;">
-              <select id="select-cf-community" class="select-quick" style="min-width:260px;" aria-label="Comunidad en ComunidadFeliz">
-                <option value="">Selecciona comunidad CF vinculada...</option>
-              </select>
-              <button type="button" id="btn-cf-sync-finanzas" class="btn-emerald btn-sm">🔄 Sincronizar Finanzas en Vivo</button>
-            </div>
-            <div class="row-actions">
-              <button type="button" id="btn-cf-backfill-pids" class="btn-ghost btn-sm" title="Completa Property_ID en CF_Diccionario_Pagadores usando la API de CF">🔑 Completar Property_IDs</button>
-              <button type="button" id="btn-cf-sync-dict-control" class="btn-ghost btn-sm" title="Envía el diccionario depurado de vuelta a GCO Control">🧹 Sincronizar Dict. → GCO Control</button>
-              <button type="button" id="btn-cf-connect" class="btn-accent btn-sm">🔌 Conectar ComunidadFeliz</button>
-              <button type="button" id="btn-cf-disconnect" class="btn-ghost btn-sm hidden">Desconectar</button>
-            </div>
-          </div>
-          <p id="cf-conn-note" class="muted-text" style="font-size:0.78rem;margin-top:8px;"></p>
-          <p id="cf-dict-control-note" class="muted-text" style="font-size:0.78rem;margin-top:4px;"></p>
-        </div>
-
         <div class="panel-card">
           <div class="card-head">
             <div>
-              <h2>Bandeja de Conciliación Diaria de Cartolas</h2>
-              <p>Sube la cartola del banco (.xlsx, .xls o .csv), revisa los matches con deudas vigentes de CF y carga los aprobados</p>
+              <h2>Bandeja de Conciliación Diaria (Modo Excel Sin API · Ilimitado)</h2>
+              <p>Flujo sin cuota API ($0): sube el Excel de Recaudación/Morosidad de CF (opcional pero recomendado para detectar ya pagados) y cruza tu Cartola Bancaria con Doble Candado + Diccionario Maestro</p>
             </div>
             <div class="row-actions">
               <label class="btn-emerald btn-sm" style="cursor:pointer;">
-                📂 Subir Cartola Bancaria
+                📂 2. Subir Cartola Bancaria y Cruzar
                 <input type="file" id="input-cartola-file" accept=".xlsx,.xls,.csv" class="hidden">
               </label>
+              <button type="button" id="btn-concil-batch-gmail" class="btn-ghost btn-sm" disabled title="Busca en Gmail comprobantes de las filas en amarillo o rojo (0 cuota CF)">📧 Pistas Gmail (Lote)</button>
               <button type="button" id="btn-cf-export-xlsx" class="btn-ghost btn-sm" disabled>📥 Excel Masivo CF (.xlsx)</button>
               <button type="button" id="btn-cf-export-csv" class="btn-ghost btn-sm" disabled>📄 CSV CF (.csv)</button>
               <button type="button" id="btn-cf-mark-loaded" class="btn-ghost btn-sm" disabled title="Registra los pagos seleccionados como ya cargados en CF_Log_Pagos tras subir el Excel/CSV masivo o digitar 1 a 1">✓ Marcar Cargados</button>
               <button type="button" id="btn-cf-submit-payments" class="btn-accent btn-sm" disabled>✅ Cargar en CF (API)</button>
             </div>
+          </div>
+
+          <div class="cf-excel-bar">
+            <div class="row-actions" style="flex-wrap:wrap;gap:8px;flex:1;">
+              <label class="btn-ghost btn-sm" style="cursor:pointer;">
+                📊 1. Subir Recaudación / Morosidad CF (.xlsx)
+                <input type="file" id="input-cf-excel-file" accept=".xlsx,.xls,.csv" multiple class="hidden">
+              </label>
+              <span id="cf-excel-status-badge" class="badge-pill badge-muted">Sin Excel CF cargado (usando Finanzas guardadas + Diccionario)</span>
+              <button type="button" id="btn-cf-excel-save-finanzas" class="btn-ghost btn-sm hidden" title="Actualiza Tab Finanzas, Morosidad, Asamblea y Diario Mural desde este Excel sin usar API CF ni guardar nombres">💾 Actualizar Tab Finanzas (Anonimizado)</button>
+              <button type="button" id="btn-cf-excel-clear" class="btn-ghost btn-sm hidden">✕ Limpiar Excel CF</button>
+            </div>
+            <label class="field-inline">
+              <span>Motor:</span>
+              <select id="select-concil-mode" class="select-quick" style="min-width:240px;">
+                <option value="local" selected>⚡ Motor Excel / Local (Ilimitado · 0 API)</option>
+                <option value="api">🔌 Motor API CF v2 (consume cuota)</option>
+              </select>
+            </label>
           </div>
 
           <section id="concil-kpis" class="kpi-strip hidden"></section>
@@ -713,9 +702,40 @@
           <div id="concil-result-banner" class="alert-error hidden" style="margin-bottom:12px;"></div>
           <div id="concil-fractional-banner" class="hidden" style="margin-bottom:12px;"></div>
           <div id="concil-table-wrap" class="fin-table-wrap">
-            <p class="muted-text">Sube una cartola bancaria (.xlsx, .xls o .csv) para cruzar automáticamente todos los abonos con las unidades y deudas vigentes de ComunidadFeliz.</p>
+            <p class="muted-text">Paso 1 (opcional recomendado): sube tu Excel de Recaudación/Morosidad descargado de ComunidadFeliz (el archivo nunca sale ni guarda nombres en la nube). Paso 2: sube tu cartola bancaria para cruzar automáticamente y ver exactamente qué pagos faltan por cargar.</p>
           </div>
         </div>
+
+        <details id="cf-api-details" class="panel-card cf-api-details" style="margin-top:16px;">
+          <summary class="cf-api-summary">
+            <div>
+              <strong>🔌 Conexión Opcional API v2 ComunidadFeliz (Cuota limitada 100 req/mes)</strong>
+              <span class="muted-text" style="font-size:0.78rem;display:block;">Herramienta secundaria: el flujo principal de Conciliación arriba funciona 100% sin API usando Excels de CF</span>
+            </div>
+            <div class="row-actions">
+              <span id="cf-conn-badge" class="badge-pill badge-muted">Sin verificar</span>
+              <span id="cf-quota-badge" class="badge-pill badge-muted">Cuota: --</span>
+              <span id="cf-writes-badge" class="badge-pill badge-muted">Escrituras: --</span>
+            </div>
+          </summary>
+
+          <div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;">
+            <div class="row-actions" style="flex:1;min-width:260px;">
+              <select id="select-cf-community" class="select-quick" style="min-width:260px;" aria-label="Comunidad en ComunidadFeliz">
+                <option value="">Selecciona comunidad CF vinculada...</option>
+              </select>
+              <button type="button" id="btn-cf-sync-finanzas" class="btn-emerald btn-sm">🔄 Sincronizar Finanzas en Vivo</button>
+            </div>
+            <div class="row-actions">
+              <button type="button" id="btn-cf-backfill-pids" class="btn-ghost btn-sm" title="Completa Property_ID en CF_Diccionario_Pagadores usando la API de CF">🔑 Completar Property_IDs</button>
+              <button type="button" id="btn-cf-sync-dict-control" class="btn-ghost btn-sm" title="Envía el diccionario depurado de vuelta a GCO Control">🧹 Sincronizar Dict. → GCO Control</button>
+              <button type="button" id="btn-cf-connect" class="btn-accent btn-sm">🔌 Conectar ComunidadFeliz</button>
+              <button type="button" id="btn-cf-disconnect" class="btn-ghost btn-sm hidden">Desconectar</button>
+            </div>
+          </div>
+          <p id="cf-conn-note" class="muted-text" style="font-size:0.78rem;margin-top:8px;"></p>
+          <p id="cf-dict-control-note" class="muted-text" style="font-size:0.78rem;margin-top:4px;"></p>
+        </details>
 
         <div class="panel-card" style="margin-top:16px;">
           <div class="card-head">
@@ -771,7 +791,7 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261215a"></script>
-  <script src="intranet.js?v=20261215a"></script>
+  <script src="../app/qrcode.min.js?v=20261215b"></script>
+  <script src="intranet.js?v=20261215b"></script>
 </body>
 </html>
