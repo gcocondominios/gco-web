@@ -1339,14 +1339,92 @@ input[type="checkbox"], input[type="radio"] {
 }
 
 @media (max-width: 980px) {
-  .cartera-grid, .building-split, .two-col-grid, .kv-list, .form-grid-3 {
+  .cartera-grid, .building-split, .two-col-grid, .kv-list, .form-grid-3, .cal-split {
     grid-template-columns: 1fr;
   }
   .leaflet-map-box { height: 360px; }
   .building-3d-stage { height: 400px; min-height: 360px; }
+  .cal-cell { min-height: 68px; }
   .topbar { padding: 10px 12px; }
   .main-container { padding: 12px; }
 }
+
+/* Calendarios Cartera y Comunidad */
+.cal-split {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.cal-dow-head {
+  text-align: center;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 5px 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cal-cell {
+  min-height: 92px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(11, 26, 19, 0.7);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+}
+.cal-cell.is-other {
+  opacity: 0.35;
+}
+.cal-cell.is-today {
+  border-color: var(--emerald);
+  box-shadow: inset 0 0 0 1px rgba(124, 224, 137, 0.45);
+}
+.cal-day-num {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.cal-cell.is-today .cal-day-num {
+  color: var(--emerald);
+}
+.cal-pill {
+  font-size: 0.69rem;
+  line-height: 1.2;
+  padding: 2px 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.cal-pill-crit { background: rgba(239, 68, 68, 0.22); color: #fecaca; border-color: rgba(239, 68, 68, 0.48); }
+.cal-pill-gas { background: rgba(249, 115, 22, 0.24); color: #fed7aa; border-color: rgba(249, 115, 22, 0.55); font-weight: 700; }
+.cal-pill-warn { background: rgba(245, 158, 11, 0.2); color: #fde68a; border-color: rgba(245, 158, 11, 0.45); }
+.cal-pill-monthly { background: rgba(56, 189, 248, 0.16); color: #bae6fd; border-color: rgba(56, 189, 248, 0.38); }
+.cal-pill-ok { background: rgba(34, 197, 94, 0.18); color: #bbf7d0; border-color: rgba(34, 197, 94, 0.42); }
+.cal-event-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+}
+.cal-event-row.sev-crit { border-left: 3px solid #ef4444; }
+.cal-event-row.sev-gas { border-left: 3px solid #f97316; background: rgba(249, 115, 22, 0.07); }
+.cal-event-row.sev-warn { border-left: 3px solid #f59e0b; }
 
 /* Visor 3D WebGL Interactivo */
 .view-mode-bar {

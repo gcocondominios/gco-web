@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261215i">
+  <link rel="stylesheet" href="intranet.css?v=20261215j">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -183,6 +183,39 @@
         </div>
       </section>
 
+      <section id="cartera-calendar-panel" class="panel-card" style="margin-top:16px;">
+        <div class="card-head">
+          <div>
+            <h2>🗓️ Calendario Consolidado de Vencimientos — Toda la Cartera</h2>
+            <p>Anticipación automática: 🔥 Sello Verde Gas avisa con <strong>≥ 5 meses (155 días)</strong> para concluir a tiempo y conservar vigencia de 4 años (en vez de 2)</p>
+          </div>
+          <div class="row-actions" style="flex-wrap:wrap;gap:6px;">
+            <div class="segmented" id="cartera-cal-view">
+              <button type="button" class="seg-btn active" data-ccal-view="upcoming">⏳ Próximos</button>
+              <button type="button" class="seg-btn" data-ccal-view="month">🗓️ Grilla Mensual</button>
+            </div>
+            <select id="cartera-cal-edif" class="select-quick" style="min-width:155px;" aria-label="Filtrar comunidad calendario">
+              <option value="ALL">Todas las comunidades</option>
+            </select>
+            <select id="cartera-cal-cat" class="select-quick" style="min-width:150px;" aria-label="Filtrar categoría calendario">
+              <option value="ALL">Todas las categorías</option>
+              <option value="gas">🔥 Gas &amp; Normativa</option>
+              <option value="equipos">⚙️ Equipos GCO App</option>
+              <option value="mensual">🔄 Ciclo Mensual</option>
+              <option value="legal">🛡️ Seguros / Asamblea / Convenios</option>
+            </select>
+            <button type="button" id="btn-ccal-prev" class="btn-ghost btn-sm" title="Mes anterior">◀</button>
+            <span id="ccal-month-label" class="badge-pill badge-blue">--</span>
+            <button type="button" id="btn-ccal-next" class="btn-ghost btn-sm" title="Mes siguiente">▶</button>
+            <button type="button" id="btn-ccal-today" class="btn-ghost btn-sm">Hoy</button>
+            <button type="button" id="btn-ccal-ics" class="btn-emerald btn-sm" title="Exportar agenda con recordatorios (incluye alarma 5 meses antes en Gas)">📥 Exportar .ics</button>
+          </div>
+        </div>
+        <div id="cartera-cal-kpis" class="kpi-strip" style="margin-bottom:12px;"></div>
+        <div id="cartera-cal-list" class="ops-list" style="max-height:380px;"></div>
+        <div id="cartera-cal-grid" class="hidden"></div>
+      </section>
+
       <section class="panel-card" style="margin-top:16px;">
         <div class="card-head">
           <div>
@@ -233,6 +266,7 @@
         <button type="button" class="tab-btn" data-tab="conciliacion">🏦 Conciliación &amp; API CF</button>
         <button type="button" class="tab-btn" data-tab="ficha">🛡️ Ficha, Garantías &amp; Seguros</button>
         <button type="button" class="tab-btn" data-tab="operacion">⚙️ Operación &amp; Ley 21.442</button>
+        <button type="button" class="tab-btn" data-tab="calendario">📅 Calendario</button>
         <button type="button" class="tab-btn" data-tab="directorio">📇 Directorio</button>
         <button type="button" class="tab-btn" data-tab="bitacora">🧠 Bitácora Admin &amp; IA</button>
         <button type="button" class="tab-btn" data-tab="asamblea">🎤 Modo Asamblea</button>
@@ -588,6 +622,43 @@
         </div>
       </section>
 
+      <!-- TAB 4A: CALENDARIO DE PROCESOS ANUALES Y MENSUALES DE LA COMUNIDAD -->
+      <section id="tab-calendario" class="tab-pane hidden">
+        <div class="panel-card" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h2>📅 Calendario Operativo &amp; Normativo de la Comunidad</h2>
+              <p>Procesos mensuales recurrentes, mantenciones, seguros, asambleas y preaviso <strong>≥ 5 meses para Sello Verde Gas (4 años)</strong></p>
+            </div>
+            <div class="row-actions" style="flex-wrap:wrap;gap:6px;">
+              <button type="button" id="btn-bcal-prev" class="btn-ghost btn-sm" title="Mes anterior">◀</button>
+              <span id="bcal-month-label" class="badge-pill badge-blue">--</span>
+              <button type="button" id="btn-bcal-next" class="btn-ghost btn-sm" title="Mes siguiente">▶</button>
+              <button type="button" id="btn-bcal-today" class="btn-ghost btn-sm">Hoy</button>
+              <button type="button" id="btn-bcal-seed" class="btn-ghost btn-sm" title="Cargar hitos estándar mensuales y anuales para editarlos">⚡ Sembrar Ciclo Estándar</button>
+              <button type="button" id="btn-bcal-add" class="btn-emerald btn-sm">+ Agregar Hito</button>
+              <button type="button" id="btn-bcal-ics" class="btn-ghost btn-sm" title="Descargar calendario .ics con alarmas">📥 Exportar .ics</button>
+            </div>
+          </div>
+
+          <div class="cal-split">
+            <div>
+              <div id="bld-cal-grid"></div>
+            </div>
+            <div class="stack-col">
+              <div class="panel-card" style="padding:14px;">
+                <h3 style="margin:0 0 8px;font-size:0.95rem;">🔄 Procesos Mensuales Recurrentes</h3>
+                <div id="bld-cal-monthly" class="ops-list" style="max-height:240px;"></div>
+              </div>
+              <div class="panel-card" style="padding:14px;">
+                <h3 style="margin:0 0 8px;font-size:0.95rem;">📆 Procesos Anuales y Vencimientos Próximos</h3>
+                <div id="bld-cal-annual" class="ops-list" style="max-height:300px;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 4B: DIRECTORIO UNIFICADO (PROVEEDORES, COMITÉ Y RESIDENTES) -->
       <section id="tab-directorio" class="tab-pane hidden">
         <div class="panel-card">
@@ -862,8 +933,8 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261215i"></script>
-  <script src="building3d.js?v=20261215i"></script>
-  <script src="intranet.js?v=20261215i"></script>
+  <script src="../app/qrcode.min.js?v=20261215j"></script>
+  <script src="building3d.js?v=20261215j"></script>
+  <script src="intranet.js?v=20261215j"></script>
 </body>
 </html>

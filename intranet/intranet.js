@@ -79,6 +79,11 @@
     autoRotate3d: false,
     showSite3d: true,
     showMep3d: true,
+    carteraCalView: 'upcoming',
+    carteraCalMonth: new Date().toISOString().slice(0, 7),
+    carteraCalEdif: 'ALL',
+    carteraCalCat: 'ALL',
+    bldCalMonth: new Date().toISOString().slice(0, 7),
     activeTab: 'edificio',
     planoSpecFilter: 'ALL',
     finPeriod: '',
@@ -1139,6 +1144,7 @@
 
     renderEcosystemBar();
     renderCarteraPriorityQueue();
+    renderCarteraCalendar();
     initOrUpdateMap(items);
     renderCommunitiesList();
     renderCarteraCheckpoints();
@@ -1185,15 +1191,19 @@
         });
       }
 
-      const docsCrit = (snap.documentos || []).filter((d) => norm(d.edificioId) === norm(edId) && d.diasRestantes !== null && d.diasRestantes <= 20);
+      const docsCrit = (snap.documentos || []).filter((d) => {
+        const lead = Number(d.leadDays || getEventLeadDays(d.categoria, d.titulo));
+        return norm(d.edificioId) === norm(edId) && d.diasRestantes !== null && d.diasRestantes <= lead;
+      });
       if (docsCrit.length > 0) {
+        const gasNotice = docsCrit.find((d) => d.esGas || isGasItem(d.categoria, d.titulo));
         rows.push({
           sev: docsCrit.some((d) => d.diasRestantes < 0) ? 'crit' : 'warn',
           edId,
-          tab: 'operacion',
-          badge: '📄 ' + docsCrit.length + ' Doc(s) ≤20d',
-          txt: edName + ': ' + docsCrit[0].titulo + ' (' + (docsCrit[0].fechaVencimiento || '--') + ')',
-          cta: 'Revisar Docs →',
+          tab: 'calendario',
+          badge: gasNotice ? ('🔥 Gas ≥5m (' + docsCrit.length + ')') : ('📄 ' + docsCrit.length + ' Doc(s) Próx.'),
+          txt: edName + ': ' + (gasNotice ? (gasNotice.titulo + ' (vence ' + (gasNotice.fechaVencimiento || '--') + ' · iniciar >=5m para 4 años)') : (docsCrit[0].titulo + ' (' + (docsCrit[0].fechaVencimiento || '--') + ')')),
+          cta: 'Ver Calendario →',
         });
       }
 
@@ -1283,6 +1293,719 @@
         if (tb) tb.click();
       };
     });
+  }
+
+  /* ======================================================================
+     MOTOR DE CALENDARIOS (CARTERA + COMUNIDAD + REGLA GAS >= 5 MESES / 4 ANOS)
+     ====================================================================== */
+  function isGasItem(categoria, titulo) {
+    const txt = norm(String(categoria || '') + ' ' + String(titulo || ''));
+    return txt.indexOf('sello verde') !== -1 || txt.indexOf('gas') !== -1 || txt.indexOf('ds 66') !== -1 || txt.indexOf('sec') !== -1;
+  }
+
+  function getEventLeadDays(categoria, titulo, customLead) {
+    const cNum = Number(customLead || 0);
+    if (cNum > 0) return cNum;
+    if (isGasItem(categoria, titulo)) return 155; // >= 5 meses para mantener vigencia de 4 años en vez de 2
+    const txt = norm(String(categoria || '') + ' ' + String(titulo || ''));
+    if (
+      txt.indexOf('ascensor') !== -1 ||
+      txt.indexOf('poliz') !== -1 ||
+      txt.indexOf('seguro') !== -1 ||
+      txt.indexOf('certific') !== -1 ||
+      txt.indexOf('estanque') !== -1 ||
+      txt.indexOf('extintor') !== -1 ||
+      txt.indexOf('emergencia') !== -1 ||
+      txt.indexOf('contrat') !== -1 ||
+      txt.indexOf('asamblea') !== -1
+    ) {
+      return 60;
+    }
+    return 30;
+  }
+
+  function parseAnyDateIso(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0');
+    m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (m) return m[3] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
+    m = s.match(/^(\d{1,2})[\/\-](\d{4})$/);
+    if (m) return m[2] + '-' + String(m[1]).padStart(2, '0') + '-01';
+    const monthsMap = { ene: '01', feb: '02', mar: '03', abr: '04', may: '05', jun: '06', jul: '07', ago: '08', sep: '09', oct: '10', nov: '11', dic: '12' };
+    m = norm(s).match(/^(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*[\s\-\/]+(\d{4})$/);
+    if (m && monthsMap[m[1]]) return m[2] + '-' + monthsMap[m[1]] + '-01';
+    return '';
+  }
+
+  function addDaysToIso(isoDate, deltaDays) {
+    if (!isoDate) return '';
+    const d = new Date(isoDate + 'T12:00:00');
+    if (isNaN(d.getTime())) return '';
+    d.setDate(d.getDate() + Number(deltaDays || 0));
+    return d.toISOString().slice(0, 10);
+  }
+
+  function diffDaysFromToday(isoDate) {
+    if (!isoDate) return null;
+    const now = new Date();
+    const hoyMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const tgt = new Date(isoDate + 'T00:00:00').getTime();
+    if (isNaN(tgt)) return null;
+    return Math.ceil((tgt - hoyMs) / 86400000);
+  }
+
+  function shiftMonthYm(ym, delta) {
+    const base = String(ym || new Date().toISOString().slice(0, 7));
+    const parts = base.split('-').map(Number);
+    const d = new Date(parts[0], (parts[1] || 1) - 1 + Number(delta || 0), 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  function formatMonthLabelEs(ym) {
+    const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+    const parts = String(ym || '').split('-').map(Number);
+    if (parts.length < 2) return ym;
+    return (meses[(parts[1] - 1 + 12) % 12] || '') + ' ' + parts[0];
+  }
+
+  function clampDayToMonth(ym, dayNum) {
+    const [yr, mo] = ym.split('-').map(Number);
+    const maxDay = new Date(yr, mo, 0).getDate();
+    const d = Math.max(1, Math.min(maxDay, Number(dayNum || 1)));
+    return ym + '-' + String(d).padStart(2, '0');
+  }
+
+  function buildDefaultMonthlyEventsForBuilding(g, targetYm) {
+    const edId = g.edificioId;
+    const edName = g.nombre || edId;
+    const meta = (g.finanzasGC && g.finanzasGC.controlMeta) || {};
+    const diaVen = Number(meta.diaVencimiento || 10);
+    const baseItems = [
+      { key: 'emision', day: 2, titulo: 'Emisión y despacho Gasto Común', categoria: 'Ciclo Mensual', nota: 'Cierre de cargos, multas, quinchos y envío colillas' },
+      { key: 'ven_gc', day: diaVen, titulo: 'Vencimiento pago Gasto Común', categoria: 'Ciclo Mensual', nota: 'Fecha límite ordinaria sin interés' },
+      { key: 'previred', day: 10, titulo: 'Declaración y pago Previred', categoria: 'Ciclo Mensual', nota: 'Imposiciones personal conserjería / aseo (plazo legal día 10/13)' },
+      { key: 'basicos', day: 15, titulo: 'Revisión y pago cuentas básicas', categoria: 'Ciclo Mensual', nota: 'Agua potable, electricidad áreas comunes, gas y telefonía' },
+      { key: 'concil', day: 20, titulo: 'Conciliación cartolas y aviso morosidad', categoria: 'Ciclo Mensual', nota: 'Cruce banco vs CF + envío avisos de mora' },
+      { key: 'remun', day: 28, titulo: 'Pago remuneraciones y cierre mensual', categoria: 'Ciclo Mensual', nota: 'Sueldos, anticipos y archivo de comprobantes' },
+    ];
+    return baseItems.map((b) => {
+      const iso = clampDayToMonth(targetYm, b.day);
+      const dias = diffDaysFromToday(iso);
+      return {
+        id: 'DEF-M-' + edId + '-' + b.key + '-' + targetYm,
+        edificioId: edId,
+        edificioNombre: edName,
+        titulo: b.titulo,
+        categoria: b.categoria,
+        catGroup: 'mensual',
+        frecuencia: 'mensual',
+        fechaIso: iso,
+        dayOfMonth: b.day,
+        diasRestantes: dias,
+        leadDays: 5,
+        startManageIso: '',
+        esGas: false,
+        sev: (dias !== null && dias < 0) ? 'ok' : (dias !== null && dias <= 3 ? 'warn' : 'monthly'),
+        origen: 'estandar',
+        nota: b.nota,
+      };
+    });
+  }
+
+  function collectBuildingCalendarEvents(g, targetYm) {
+    if (!g) return [];
+    const edId = g.edificioId;
+    const edName = g.nombre || edId;
+    const snap = state.adminSnapshot || {};
+    const events = [];
+
+    // 1. Documentos Normativos & Certificados (Sheets Documentos)
+    (snap.documentos || []).filter((d) => norm(d.edificioId) === norm(edId)).forEach((d) => {
+      const iso = parseAnyDateIso(d.fechaVencimiento);
+      if (!iso) return;
+      const esGas = Boolean(d.esGas || isGasItem(d.categoria, d.titulo));
+      const lead = Number(d.leadDays || getEventLeadDays(d.categoria, d.titulo));
+      const dias = diffDaysFromToday(iso);
+      const startManageIso = esGas ? addDaysToIso(iso, -155) : '';
+      const startManageDays = startManageIso ? diffDaysFromToday(startManageIso) : null;
+      const inWindow = dias !== null && dias <= lead;
+      const sev = (dias !== null && dias < 0) ? 'crit' : (esGas && inWindow ? 'gas' : (inWindow ? 'warn' : 'ok'));
+
+      events.push({
+        id: 'DOC-' + (d.id || d.titulo),
+        edificioId: edId,
+        edificioNombre: edName,
+        titulo: d.titulo,
+        categoria: d.categoria || 'Documento',
+        catGroup: esGas ? 'gas' : (/segur|poliz|asamblea|reglam|lguc/i.test(String(d.categoria + ' ' + d.titulo)) ? 'legal' : 'gas'),
+        frecuencia: esGas ? 'anual_sec' : 'anual',
+        fechaIso: iso,
+        diasRestantes: dias,
+        leadDays: lead,
+        startManageIso,
+        esGas,
+        sev,
+        origen: 'documento',
+        linkPdf: d.linkPdf || '',
+        nota: esGas
+          ? 'Iniciar renovación >=5 meses antes (' + (startManageIso || '--') + ') para conservar vigencia de 4 años (en vez de 2).'
+          : (d.notas || ''),
+      });
+
+      // Hito automático en el día de inicio de gestión Sello Verde Gas (-155 días)
+      if (esGas && startManageIso) {
+        events.push({
+          id: 'GAS-START-' + (d.id || d.titulo),
+          edificioId: edId,
+          edificioNombre: edName,
+          titulo: '🔥 Iniciar renovación Gas: ' + d.titulo,
+          categoria: 'Gas / SEC (Ventana 5 meses)',
+          catGroup: 'gas',
+          frecuencia: 'anual_sec',
+          fechaIso: startManageIso,
+          diasRestantes: startManageDays,
+          leadDays: 30,
+          startManageIso: iso,
+          esGas: true,
+          isGasStartTrigger: true,
+          sev: (startManageDays !== null && startManageDays <= 14) ? 'gas' : 'warn',
+          origen: 'auto_gas',
+          linkPdf: d.linkPdf || '',
+          nota: 'Vence el ' + iso + '. Empezar hoy asegura certificar antes del vencimiento y mantener 4 años.',
+        });
+      }
+    });
+
+    // 2. Equipos GCO App (mantenciones programadas >= 15 días o atrasadas)
+    getEquiposForBuilding(edId).forEach((eq) => {
+      const sem = eq.semaforo || {};
+      const iso = parseAnyDateIso(sem.proximaVisita);
+      if (!iso) return;
+      const dias = diffDaysFromToday(iso);
+      const per = Number(eq.periodicidadDias || 30);
+      if (per < 15 && sem.color !== 'rojo') return;
+      const esGasEq = isGasItem('Equipo', eq.nombre);
+      const lead = esGasEq ? 155 : (per >= 180 ? 60 : 15);
+      const sev = sem.color === 'rojo' || (dias !== null && dias < 0) ? 'crit' : (esGasEq && dias <= lead ? 'gas' : (dias <= lead ? 'warn' : 'ok'));
+      events.push({
+        id: 'EQ-' + eq.equipoId,
+        edificioId: edId,
+        edificioNombre: edName,
+        titulo: eq.nombre + (eq.empresa ? (' · ' + eq.empresa) : ''),
+        categoria: 'Equipo GCO App',
+        catGroup: esGasEq ? 'gas' : 'equipos',
+        frecuencia: per >= 330 ? 'anual' : (per >= 150 ? 'semestral' : 'mensual'),
+        fechaIso: iso,
+        diasRestantes: dias,
+        leadDays: lead,
+        startManageIso: esGasEq ? addDaysToIso(iso, -155) : '',
+        esGas: esGasEq,
+        sev,
+        origen: 'equipo',
+        nota: sem.estadoTexto || ('Periodicidad cada ' + per + ' días'),
+      });
+    });
+
+    // 3. Póliza de Seguro y Garantías LGUC
+    const sg = g.segurosGarantias || {};
+    const pol = sg.poliza || {};
+    const polIso = parseAnyDateIso(pol.vigenciaHasta);
+    if (polIso) {
+      const dias = diffDaysFromToday(polIso);
+      events.push({
+        id: 'POL-' + edId,
+        edificioId: edId,
+        edificioNombre: edName,
+        titulo: 'Renovación Póliza Seguro (' + (pol.compania || 'Edificio') + ')',
+        categoria: 'Seguro Ley 21.442',
+        catGroup: 'legal',
+        frecuencia: 'anual',
+        fechaIso: polIso,
+        diasRestantes: dias,
+        leadDays: 60,
+        startManageIso: addDaysToIso(polIso, -60),
+        esGas: false,
+        sev: dias < 0 ? 'crit' : (dias <= 60 ? 'warn' : 'ok'),
+        origen: 'seguro',
+        nota: pol.numero ? ('Póliza N° ' + pol.numero) : 'Cotizar 60 días antes de vencimiento',
+      });
+    }
+    const lguc = sg.lgucArt18 || {};
+    const garIso = parseAnyDateIso(lguc.garantias5AniosHasta || lguc.finGarantia5);
+    if (garIso) {
+      const dias = diffDaysFromToday(garIso);
+      events.push({
+        id: 'LGUC-' + edId,
+        edificioId: edId,
+        edificioNombre: edName,
+        titulo: 'Fin Garantía 5 Años Constructora (LGUC Art. 18)',
+        categoria: 'Garantía Legal',
+        catGroup: 'legal',
+        frecuencia: 'unico',
+        fechaIso: garIso,
+        diasRestantes: dias,
+        leadDays: 90,
+        startManageIso: addDaysToIso(garIso, -90),
+        esGas: false,
+        sev: dias < 0 ? 'crit' : (dias <= 90 ? 'warn' : 'ok'),
+        origen: 'garantia',
+        nota: 'Ingresar reclamos formales antes de esta fecha límite',
+      });
+    }
+
+    // 4. Convenios de Pago vigentes
+    ((g.emergenciasChecklist && g.emergenciasChecklist.convenios) || []).forEach((c) => {
+      if (norm(c.estado) !== 'vigente') return;
+      const iso = parseAnyDateIso(c.proximoVencimiento);
+      if (!iso) return;
+      const dias = diffDaysFromToday(iso);
+      events.push({
+        id: 'CONV-' + edId + '-' + c.unidad,
+        edificioId: edId,
+        edificioNombre: edName,
+        titulo: 'Cuota Convenio Unidad ' + c.unidad,
+        categoria: 'Convenio Finanzas',
+        catGroup: 'legal',
+        frecuencia: 'mensual',
+        fechaIso: iso,
+        diasRestantes: dias,
+        leadDays: 7,
+        esGas: false,
+        sev: dias < 0 ? 'crit' : (dias <= 7 ? 'warn' : 'ok'),
+        origen: 'convenio',
+        nota: 'Cuotas ' + (c.cuotasPagadas || 0) + '/' + (c.cuotasTotales || 1),
+      });
+    });
+
+    // 5. Hitos personalizados guardados en Gemelo_Digital (emergenciasChecklist.calendarioHitos)
+    const customList = (g.emergenciasChecklist && g.emergenciasChecklist.calendarioHitos) || [];
+    const customMonthlyKeys = new Set();
+    customList.forEach((hito, cIdx) => {
+      const freq = norm(hito.frecuencia || 'anual');
+      const esGas = Boolean(hito.esGas || isGasItem(hito.categoria, hito.titulo));
+      const lead = Number(hito.leadDays || getEventLeadDays(hito.categoria, hito.titulo));
+      let iso = '';
+      if (freq === 'mensual') {
+        const day = Number(hito.diaMes || String(hito.fecha || '').slice(8, 10) || 1);
+        iso = clampDayToMonth(targetYm, day);
+        customMonthlyKeys.add(norm(hito.titulo));
+      } else {
+        iso = parseAnyDateIso(hito.fecha);
+        if (freq === 'anual' && iso) {
+          const mmdd = iso.slice(5);
+          const targetYear = Number(targetYm.slice(0, 4));
+          const candidateThisYear = targetYear + '-' + mmdd;
+          const dThis = diffDaysFromToday(candidateThisYear);
+          iso = (dThis !== null && dThis < -30) ? ((targetYear + 1) + '-' + mmdd) : candidateThisYear;
+        }
+      }
+      if (!iso) return;
+      const dias = diffDaysFromToday(iso);
+      const startManageIso = esGas ? addDaysToIso(iso, -155) : '';
+      const inWindow = dias !== null && dias <= lead;
+      events.push({
+        id: 'CUST-' + edId + '-' + cIdx,
+        edificioId: edId,
+        edificioNombre: edName,
+        titulo: hito.titulo,
+        categoria: hito.categoria || 'Hito Comunidad',
+        catGroup: freq === 'mensual' ? 'mensual' : (esGas ? 'gas' : 'legal'),
+        frecuencia: freq,
+        fechaIso: iso,
+        dayOfMonth: Number(iso.slice(8, 10)),
+        diasRestantes: dias,
+        leadDays: lead,
+        startManageIso,
+        esGas,
+        sev: (dias !== null && dias < 0 && freq !== 'mensual') ? 'crit' : (esGas && inWindow ? 'gas' : (inWindow ? 'warn' : (freq === 'mensual' ? 'monthly' : 'ok'))),
+        origen: 'custom',
+        customIdx: cIdx,
+        nota: hito.nota || (esGas ? 'Preaviso >= 5 meses (155 días) para conservar 4 años de Sello Verde' : ''),
+      });
+    });
+
+    // 6. Ciclo mensual estándar (si no fue reemplazado por uno personalizado de igual nombre)
+    buildDefaultMonthlyEventsForBuilding(g, targetYm).forEach((mEv) => {
+      if (!customMonthlyKeys.has(norm(mEv.titulo))) {
+        events.push(mEv);
+      }
+    });
+
+    return events;
+  }
+
+  function collectPortfolioCalendarEvents(targetYm) {
+    const all = [];
+    getCommunityList().forEach((it) => {
+      collectBuildingCalendarEvents(it.gemelo, targetYm).forEach((ev) => all.push(ev));
+    });
+    all.sort((a, b) => {
+      const da = a.diasRestantes === null ? 9999 : a.diasRestantes;
+      const db = b.diasRestantes === null ? 9999 : b.diasRestantes;
+      return da - db;
+    });
+    return all;
+  }
+
+  function formatDaysCountdownBadge(ev) {
+    const d = ev.diasRestantes;
+    if (d === null || d === undefined) return '<span class="badge-pill badge-muted">--</span>';
+    if (d < 0) return '<span class="badge-pill badge-crit">Vencido hace ' + Math.abs(d) + 'd</span>';
+    if (d === 0) return '<span class="badge-pill badge-crit">Hoy</span>';
+    if (ev.esGas && d <= 155) return '<span class="badge-pill badge-warn">🔥 En ' + d + 'd (Ventana 5m Gas)</span>';
+    if (d <= ev.leadDays) return '<span class="badge-pill badge-warn">En ' + d + ' días</span>';
+    return '<span class="badge-pill badge-muted">En ' + d + ' días</span>';
+  }
+
+  function renderCalMonthGridHtml(targetYm, events, isPortfolio) {
+    const parts = targetYm.split('-').map(Number);
+    const yr = parts[0];
+    const mo = parts[1] - 1;
+    const firstDate = new Date(yr, mo, 1);
+    const firstDowMon = (firstDate.getDay() + 6) % 7; // 0 = Lunes
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    const byDate = {};
+    (events || []).forEach((ev) => {
+      if (!ev.fechaIso || ev.fechaIso.slice(0, 7) !== targetYm) return;
+      if (!byDate[ev.fechaIso]) byDate[ev.fechaIso] = [];
+      byDate[ev.fechaIso].push(ev);
+    });
+
+    const dows = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    let html = '<div class="cal-month-grid">' + dows.map((d) => '<div class="cal-dow-head">' + d + '</div>').join('');
+    const totalCells = Math.ceil((firstDowMon + daysInMonth) / 7) * 7;
+
+    for (let i = 0; i < totalCells; i++) {
+      const dayNum = i - firstDowMon + 1;
+      if (dayNum < 1 || dayNum > daysInMonth) {
+        html += '<div class="cal-cell is-other"></div>';
+        continue;
+      }
+      const iso = targetYm + '-' + String(dayNum).padStart(2, '0');
+      const dayEvents = byDate[iso] || [];
+      const isToday = iso === todayIso ? ' is-today' : '';
+      const pillsHtml = dayEvents.slice(0, 4).map((ev) => {
+        const cls = ev.sev === 'crit' ? 'cal-pill-crit' : (ev.sev === 'gas' ? 'cal-pill-gas' : (ev.sev === 'warn' ? 'cal-pill-warn' : (ev.frecuencia === 'mensual' ? 'cal-pill-monthly' : 'cal-pill-ok')));
+        const lbl = isPortfolio ? (ev.edificioId.split('-')[0] + ': ' + ev.titulo) : ev.titulo;
+        return '<div class="cal-pill ' + cls + '" data-cal-ed="' + esc(ev.edificioId) + '" title="' + esc(ev.edificioNombre + ' · ' + ev.titulo + ' (' + ev.fechaIso + ') ' + (ev.nota || '')) + '">' + esc(lbl) + '</div>';
+      }).join('') + (dayEvents.length > 4 ? ('<div class="muted-text" style="font-size:0.68rem;">+' + (dayEvents.length - 4) + ' más</div>') : '');
+
+      html += '<div class="cal-cell' + isToday + '"><div class="cal-day-num">' + dayNum + '</div>' + pillsHtml + '</div>';
+    }
+
+    html += '</div>';
+    return html;
+  }
+
+  function exportEventsToIcs(events, filename) {
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//GCO Condominios//Intranet Calendario//ES',
+      'CALSCALE:GREGORIAN',
+    ];
+    (events || []).forEach((ev, idx) => {
+      if (!ev.fechaIso || !/^\d{4}-\d{2}-\d{2}$/.test(ev.fechaIso)) return;
+      const dtCompact = ev.fechaIso.replace(/-/g, '');
+      const uid = 'gco-' + idx + '-' + dtCompact + '@gcoadmin.cl';
+      const summary = (ev.edificioNombre ? (ev.edificioNombre + ': ') : '') + ev.titulo;
+      const desc = (ev.categoria || '') + (ev.nota ? (' - ' + ev.nota) : '');
+      const triggerDays = ev.esGas && !ev.isGasStartTrigger ? 155 : (ev.frecuencia === 'mensual' ? 2 : 30);
+
+      lines.push('BEGIN:VEVENT');
+      lines.push('UID:' + uid);
+      lines.push('DTSTART;VALUE=DATE:' + dtCompact);
+      lines.push('DTEND;VALUE=DATE:' + dtCompact);
+      lines.push('SUMMARY:' + String(summary).replace(/[\r\n,;]/g, ' '));
+      lines.push('DESCRIPTION:' + String(desc).replace(/[\r\n]/g, ' '));
+      lines.push('BEGIN:VALARM');
+      lines.push('TRIGGER:-P' + triggerDays + 'D');
+      lines.push('ACTION:DISPLAY');
+      lines.push('DESCRIPTION:Recordatorio GCO: ' + String(summary).replace(/[\r\n]/g, ' '));
+      lines.push('END:VALARM');
+      lines.push('END:VEVENT');
+    });
+    lines.push('END:VCALENDAR');
+
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename || 'GCO_Calendario.ics';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  function renderCarteraCalendar() {
+    const listWrap = $('cartera-cal-list');
+    const gridWrap = $('cartera-cal-grid');
+    const kpiWrap = $('cartera-cal-kpis');
+    const edSel = $('cartera-cal-edif');
+    const catSel = $('cartera-cal-cat');
+    const lbl = $('ccal-month-label');
+    if (!listWrap || !gridWrap) return;
+
+    const ym = state.carteraCalMonth || new Date().toISOString().slice(0, 7);
+    if (lbl) lbl.textContent = formatMonthLabelEs(ym);
+
+    const comms = getCommunityList();
+    if (edSel) {
+      const curVal = state.carteraCalEdif || 'ALL';
+      edSel.innerHTML = '<option value="ALL">Todas las comunidades (' + comms.length + ')</option>' +
+        comms.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.gemelo.nombre || c.id) + '</option>').join('');
+      edSel.value = comms.some((c) => c.id === curVal) ? curVal : 'ALL';
+    }
+    if (catSel) catSel.value = state.carteraCalCat || 'ALL';
+
+    const allEvents = collectPortfolioCalendarEvents(ym).filter((ev) => {
+      if (state.carteraCalEdif !== 'ALL' && norm(ev.edificioId) !== norm(state.carteraCalEdif)) return false;
+      if (state.carteraCalCat !== 'ALL' && ev.catGroup !== state.carteraCalCat) return false;
+      return true;
+    });
+
+    const overdueCnt = allEvents.filter((e) => e.diasRestantes !== null && e.diasRestantes < 0 && e.frecuencia !== 'mensual').length;
+    const gasAlertCnt = allEvents.filter((e) => e.esGas && e.diasRestantes !== null && e.diasRestantes <= 155).length;
+    const upcoming60Cnt = allEvents.filter((e) => e.diasRestantes !== null && e.diasRestantes >= 0 && e.diasRestantes <= 60).length;
+    const monthCnt = allEvents.filter((e) => e.fechaIso && e.fechaIso.slice(0, 7) === ym).length;
+
+    if (kpiWrap) {
+      kpiWrap.innerHTML = [
+        { l: 'Vencidos en Cartera', v: overdueCnt, s: 'Requiere gestión inmediata' },
+        { l: 'Ventana Gas ≥5m (4 años)', v: gasAlertCnt, s: 'Aviso con 155d de anticipación' },
+        { l: 'Próximos 60 Días', v: upcoming60Cnt, s: 'Equipos, seguros y normas' },
+        { l: 'Hitos en ' + formatMonthLabelEs(ym), v: monthCnt, s: 'Incluye ciclo mensual' },
+      ].map((k) => (
+        '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>'
+      )).join('');
+    }
+
+    const isMonthView = state.carteraCalView === 'month';
+    listWrap.classList.toggle('hidden', isMonthView);
+    gridWrap.classList.toggle('hidden', !isMonthView);
+    if ($('cartera-cal-view')) {
+      $('cartera-cal-view').querySelectorAll('[data-ccal-view]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-ccal-view') === (isMonthView ? 'month' : 'upcoming'));
+      });
+    }
+
+    if (isMonthView) {
+      gridWrap.innerHTML = renderCalMonthGridHtml(ym, allEvents, true);
+      gridWrap.querySelectorAll('[data-cal-ed]').forEach((p) => {
+        p.addEventListener('click', () => {
+          openBuilding(p.getAttribute('data-cal-ed'));
+          const tb = document.querySelector('.tab-btn[data-tab="calendario"]');
+          if (tb) tb.click();
+        });
+      });
+    } else {
+      const relevant = allEvents.filter((ev) => {
+        if (ev.frecuencia === 'mensual' && ev.fechaIso.slice(0, 7) !== ym) return false;
+        return ev.diasRestantes === null || ev.diasRestantes <= Math.max(ev.leadDays, 180);
+      });
+      listWrap.innerHTML = relevant.length === 0
+        ? '<p class="muted-text">No hay vencimientos ni hitos próximos bajo este filtro.</p>'
+        : relevant.slice(0, 40).map((ev) => {
+            const sevCls = ev.sev === 'crit' ? 'sev-crit' : (ev.sev === 'gas' ? 'sev-gas' : (ev.sev === 'warn' ? 'sev-warn' : ''));
+            return (
+              '<div class="cal-event-row ' + sevCls + '">' +
+                '<div style="min-width:0;">' +
+                  '<div><strong>' + esc(ev.fechaIso) + '</strong> · <span class="badge-pill badge-blue">' + esc(ev.edificioNombre) + '</span> ' + formatDaysCountdownBadge(ev) + '</div>' +
+                  '<div style="margin-top:4px;font-weight:600;">' + esc(ev.titulo) + ' <span class="muted-text" style="font-weight:400;">(' + esc(ev.categoria) + ')</span></div>' +
+                  (ev.nota ? ('<div class="muted-text" style="font-size:0.76rem;margin-top:2px;">' + esc(ev.nota) + '</div>') : '') +
+                '</div>' +
+                '<button type="button" class="btn-ghost btn-sm cal-open-ed" data-ed="' + esc(ev.edificioId) + '">Abrir →</button>' +
+              '</div>'
+            );
+          }).join('');
+      listWrap.querySelectorAll('.cal-open-ed').forEach((b) => {
+        b.addEventListener('click', () => {
+          openBuilding(b.getAttribute('data-ed'));
+          const tb = document.querySelector('.tab-btn[data-tab="calendario"]');
+          if (tb) tb.click();
+        });
+      });
+    }
+  }
+
+  function renderTabCalendario() {
+    const g = getCurrentGemelo();
+    const gridWrap = $('bld-cal-grid');
+    const monthlyWrap = $('bld-cal-monthly');
+    const annualWrap = $('bld-cal-annual');
+    const lbl = $('bcal-month-label');
+    if (!g || !gridWrap || !monthlyWrap || !annualWrap) return;
+
+    const ym = state.bldCalMonth || new Date().toISOString().slice(0, 7);
+    if (lbl) lbl.textContent = formatMonthLabelEs(ym);
+
+    const events = collectBuildingCalendarEvents(g, ym);
+    gridWrap.innerHTML = renderCalMonthGridHtml(ym, events, false);
+
+    const monthly = events.filter((e) => e.frecuencia === 'mensual').sort((a, b) => (a.dayOfMonth || 0) - (b.dayOfMonth || 0));
+    monthlyWrap.innerHTML = monthly.length === 0
+      ? '<p class="muted-text">Sin hitos mensuales.</p>'
+      : monthly.map((ev) => (
+          '<div class="cal-event-row">' +
+            '<div><strong>Día ' + String(ev.dayOfMonth || ev.fechaIso.slice(8, 10)).padStart(2, '0') + '</strong> · ' + esc(ev.titulo) +
+              (ev.nota ? ('<div class="muted-text" style="font-size:0.74rem;">' + esc(ev.nota) + '</div>') : '') +
+            '</div>' +
+            '<div class="row-actions" style="gap:4px;">' +
+              (ev.origen === 'custom'
+                ? '<button type="button" class="btn-ghost btn-sm bcal-edit-btn" data-cidx="' + ev.customIdx + '">✏️</button>' +
+                  '<button type="button" class="btn-ghost btn-sm bcal-del-btn" data-cidx="' + ev.customIdx + '">🗑️</button>'
+                : '<span class="badge-pill badge-muted">Auto</span>') +
+            '</div>' +
+          '</div>'
+        )).join('');
+
+    const annuals = events
+      .filter((e) => e.frecuencia !== 'mensual')
+      .sort((a, b) => (a.diasRestantes === null ? 9999 : a.diasRestantes) - (b.diasRestantes === null ? 9999 : b.diasRestantes));
+    annualWrap.innerHTML = annuals.length === 0
+      ? '<p class="muted-text">Sin vencimientos anuales cargados.</p>'
+      : annuals.map((ev) => {
+          const sevCls = ev.sev === 'crit' ? 'sev-crit' : (ev.sev === 'gas' ? 'sev-gas' : (ev.sev === 'warn' ? 'sev-warn' : ''));
+          return (
+            '<div class="cal-event-row ' + sevCls + '">' +
+              '<div style="min-width:0;">' +
+                '<div><strong>' + esc(ev.fechaIso) + '</strong> ' + formatDaysCountdownBadge(ev) + '</div>' +
+                '<div style="margin-top:3px;font-weight:600;">' + esc(ev.titulo) + '</div>' +
+                (ev.nota ? ('<div class="muted-text" style="font-size:0.74rem;">' + esc(ev.nota) + '</div>') : '') +
+              '</div>' +
+              '<div class="row-actions" style="gap:4px;">' +
+                (ev.linkPdf ? ('<a href="' + esc(ev.linkPdf) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">PDF ↗</a>') : '') +
+                (ev.origen === 'custom'
+                  ? '<button type="button" class="btn-ghost btn-sm bcal-edit-btn" data-cidx="' + ev.customIdx + '">✏️</button>' +
+                    '<button type="button" class="btn-ghost btn-sm bcal-del-btn" data-cidx="' + ev.customIdx + '">🗑️</button>'
+                  : '') +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+
+    [monthlyWrap, annualWrap].forEach((containerEl) => {
+      containerEl.querySelectorAll('.bcal-edit-btn').forEach((b) => {
+        b.addEventListener('click', () => openAddCalendarEventModal(g, Number(b.getAttribute('data-cidx'))));
+      });
+      containerEl.querySelectorAll('.bcal-del-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          if (!confirm('¿Eliminar este hito del calendario de ' + (g.nombre || g.edificioId) + '?')) return;
+          g.emergenciasChecklist.calendarioHitos.splice(Number(b.getAttribute('data-cidx')), 1);
+          persistLocalGemelo(g);
+          renderTabCalendario();
+          renderCarteraCalendar();
+          syncCurrentToCloud();
+        });
+      });
+    });
+  }
+
+  function openAddCalendarEventModal(g, editIdx) {
+    if (!g) return;
+    if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+    if (!Array.isArray(g.emergenciasChecklist.calendarioHitos)) g.emergenciasChecklist.calendarioHitos = [];
+    const cur = (typeof editIdx === 'number' && g.emergenciasChecklist.calendarioHitos[editIdx]) || {};
+
+    openModal(
+      (typeof editIdx === 'number' ? 'Editar Hito — ' : 'Nuevo Hito de Calendario — ') + (g.nombre || g.edificioId),
+      '<form id="cal-hito-form" class="stack-form">' +
+        '<label class="field"><span>Título del Proceso o Vencimiento</span><input name="titulo" required value="' + esc(cur.titulo || '') + '" placeholder="Ej. Sello Verde Gas SEC / Asamblea Ordinaria / Sanitización Estanques"></label>' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Categoría</span><select name="categoria" id="cal-hito-cat">' +
+            '<option value="Gas / SEC"' + (cur.categoria === 'Gas / SEC' ? ' selected' : '') + '>🔥 Gas / Sello Verde SEC (aviso 155d = 5 meses)</option>' +
+            '<option value="Ciclo Mensual"' + (cur.categoria === 'Ciclo Mensual' ? ' selected' : '') + '>🔄 Proceso Mensual</option>' +
+            '<option value="Certificación Anual"' + (cur.categoria === 'Certificación Anual' ? ' selected' : '') + '>📜 Certificación Anual (60d)</option>' +
+            '<option value="Asamblea / Comité"' + (cur.categoria === 'Asamblea / Comité' ? ' selected' : '') + '>🏛️ Asamblea / Comité (60d)</option>' +
+            '<option value="Seguro / Contrato"' + (cur.categoria === 'Seguro / Contrato' ? ' selected' : '') + '>🛡️ Seguro / Contrato (60d)</option>' +
+            '<option value="Otro"' + (cur.categoria === 'Otro' ? ' selected' : '') + '>📌 Otro</option>' +
+          '</select></label>' +
+          '<label class="field"><span>Frecuencia</span><select name="frecuencia" id="cal-hito-freq">' +
+            '<option value="anual"' + (cur.frecuencia === 'anual' ? ' selected' : '') + '>Anual (mismo día cada año)</option>' +
+            '<option value="mensual"' + (cur.frecuencia === 'mensual' ? ' selected' : '') + '>Mensual (todos los meses)</option>' +
+            '<option value="unico"' + (cur.frecuencia === 'unico' ? ' selected' : '') + '>Fecha única / Puntual</option>' +
+          '</select></label>' +
+        '</div>' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Fecha objetivo / Vencimiento</span><input name="fecha" type="date" value="' + esc(parseAnyDateIso(cur.fecha) || new Date().toISOString().slice(0, 10)) + '"></label>' +
+          '<label class="field"><span>Días de aviso anticipado</span><input name="leadDays" id="cal-hito-lead" type="number" min="1" max="365" value="' + esc(cur.leadDays || 60) + '"></label>' +
+        '</div>' +
+        '<p class="muted-text" style="margin:0;font-size:0.78rem;">💡 Para Sello Verde Gas SEC se recomiendan <strong>155 días (5 meses)</strong> para alcanzar a ejecutar antes del vencimiento y mantener la vigencia legal de 4 años.</p>' +
+        '<label class="field"><span>Notas / Proveedor / Respaldo</span><textarea name="nota" rows="2">' + esc(cur.nota || '') + '</textarea></label>' +
+        '<button type="submit" class="btn-emerald">💾 Guardar Hito en Calendario</button>' +
+      '</form>'
+    );
+
+    const catEl = $('cal-hito-cat');
+    const leadEl = $('cal-hito-lead');
+    const freqEl = $('cal-hito-freq');
+    if (catEl && leadEl) {
+      catEl.addEventListener('change', () => {
+        if (catEl.value === 'Gas / SEC') leadEl.value = 155;
+        else if (catEl.value === 'Ciclo Mensual') { leadEl.value = 5; if (freqEl) freqEl.value = 'mensual'; }
+        else leadEl.value = 60;
+      });
+    }
+
+    $('cal-hito-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const fm = ev.target;
+      const obj = {
+        titulo: fm.titulo.value.trim(),
+        categoria: fm.categoria.value,
+        frecuencia: fm.frecuencia.value,
+        fecha: fm.fecha.value,
+        diaMes: Number(String(fm.fecha.value || '').slice(8, 10) || 1),
+        leadDays: Number(fm.leadDays.value || 60),
+        esGas: isGasItem(fm.categoria.value, fm.titulo.value),
+        nota: fm.nota.value.trim(),
+      };
+      if (typeof editIdx === 'number') g.emergenciasChecklist.calendarioHitos[editIdx] = obj;
+      else g.emergenciasChecklist.calendarioHitos.push(obj);
+
+      persistLocalGemelo(g);
+      closeModal();
+      renderTabCalendario();
+      renderCarteraCalendar();
+      syncCurrentToCloud();
+    });
+  }
+
+  function seedStandardCalendarForBuilding(g) {
+    if (!g) return;
+    if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+    const existing = Array.isArray(g.emergenciasChecklist.calendarioHitos) ? g.emergenciasChecklist.calendarioHitos : [];
+    const existingKeys = new Set(existing.map((e) => norm(e.titulo)));
+    const yr = new Date().getFullYear();
+    const meta = (g.finanzasGC && g.finanzasGC.controlMeta) || {};
+    const diaVen = Number(meta.diaVencimiento || 10);
+
+    const defaults = [
+      { titulo: 'Emisión y despacho Gasto Común', categoria: 'Ciclo Mensual', frecuencia: 'mensual', diaMes: 2, fecha: yr + '-01-02', leadDays: 3, nota: 'Cierre y envío de cobros' },
+      { titulo: 'Vencimiento pago Gasto Común', categoria: 'Ciclo Mensual', frecuencia: 'mensual', diaMes: diaVen, fecha: yr + '-01-' + String(diaVen).padStart(2, '0'), leadDays: 4, nota: 'Vencimiento ordinario residentes' },
+      { titulo: 'Declaración y pago Previred', categoria: 'Ciclo Mensual', frecuencia: 'mensual', diaMes: 10, fecha: yr + '-01-10', leadDays: 5, nota: 'Cotizaciones previsionales' },
+      { titulo: 'Revisión y pago cuentas básicas', categoria: 'Ciclo Mensual', frecuencia: 'mensual', diaMes: 15, fecha: yr + '-01-15', leadDays: 4, nota: 'Agua, luz, gas áreas comunes' },
+      { titulo: 'Conciliación cartolas y aviso morosidad', categoria: 'Ciclo Mensual', frecuencia: 'mensual', diaMes: 20, fecha: yr + '-01-20', leadDays: 4, nota: 'Cruce banco vs CF' },
+      { titulo: 'Asamblea Ordinaria Anual (Ley 21.442)', categoria: 'Asamblea / Comité', frecuencia: 'anual', fecha: (yr + 1) + '-03-20', leadDays: 60, nota: 'Citación + Memoria + Rendición de cuentas' },
+      { titulo: 'Actualización Plan de Emergencia y Evacuación', categoria: 'Certificación Anual', frecuencia: 'anual', fecha: (yr + 1) + '-06-30', leadDays: 60, nota: 'Revisión anual Ley 21.442 + entrega a Bomberos/Comité' },
+    ];
+
+    let added = 0;
+    defaults.forEach((d) => {
+      if (!existingKeys.has(norm(d.titulo))) {
+        existing.push(d);
+        added++;
+      }
+    });
+    g.emergenciasChecklist.calendarioHitos = existing;
+    persistLocalGemelo(g);
+    renderTabCalendario();
+    renderCarteraCalendar();
+    if (added > 0) syncCurrentToCloud();
+    else showBanner('El ciclo estándar ya estaba sembrado en este edificio.', false);
   }
 
   function renderCarteraCheckpoints() {
@@ -1516,6 +2239,7 @@
     renderTabConciliacion();
     renderTabFicha();
     renderTabOperacion();
+    renderTabCalendario();
     renderTabDirectorio();
     renderTabBitacora();
     renderTabAsamblea();
@@ -7351,8 +8075,55 @@
           }
         }
         if (tab === 'directorio') renderTabDirectorio();
+        if (tab === 'calendario') renderTabCalendario();
       });
     });
+
+    // Controles Calendario Consolidado de Cartera
+    if ($('cartera-cal-view')) {
+      $('cartera-cal-view').querySelectorAll('[data-ccal-view]').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.carteraCalView = b.getAttribute('data-ccal-view') || 'upcoming';
+          renderCarteraCalendar();
+        });
+      });
+    }
+    if ($('cartera-cal-edif')) {
+      $('cartera-cal-edif').addEventListener('change', (ev) => {
+        state.carteraCalEdif = ev.target.value || 'ALL';
+        renderCarteraCalendar();
+      });
+    }
+    if ($('cartera-cal-cat')) {
+      $('cartera-cal-cat').addEventListener('change', (ev) => {
+        state.carteraCalCat = ev.target.value || 'ALL';
+        renderCarteraCalendar();
+      });
+    }
+    if ($('btn-ccal-prev')) $('btn-ccal-prev').addEventListener('click', () => { state.carteraCalMonth = shiftMonthYm(state.carteraCalMonth, -1); renderCarteraCalendar(); });
+    if ($('btn-ccal-next')) $('btn-ccal-next').addEventListener('click', () => { state.carteraCalMonth = shiftMonthYm(state.carteraCalMonth, 1); renderCarteraCalendar(); });
+    if ($('btn-ccal-today')) $('btn-ccal-today').addEventListener('click', () => { state.carteraCalMonth = new Date().toISOString().slice(0, 7); renderCarteraCalendar(); });
+    if ($('btn-ccal-ics')) {
+      $('btn-ccal-ics').addEventListener('click', () => {
+        const evs = collectPortfolioCalendarEvents(state.carteraCalMonth);
+        exportEventsToIcs(evs, 'GCO_Cartera_Vencimientos.ics');
+      });
+    }
+
+    // Controles Calendario por Comunidad
+    if ($('btn-bcal-prev')) $('btn-bcal-prev').addEventListener('click', () => { state.bldCalMonth = shiftMonthYm(state.bldCalMonth, -1); renderTabCalendario(); });
+    if ($('btn-bcal-next')) $('btn-bcal-next').addEventListener('click', () => { state.bldCalMonth = shiftMonthYm(state.bldCalMonth, 1); renderTabCalendario(); });
+    if ($('btn-bcal-today')) $('btn-bcal-today').addEventListener('click', () => { state.bldCalMonth = new Date().toISOString().slice(0, 7); renderTabCalendario(); });
+    if ($('btn-bcal-add')) $('btn-bcal-add').addEventListener('click', () => openAddCalendarEventModal(getCurrentGemelo()));
+    if ($('btn-bcal-seed')) $('btn-bcal-seed').addEventListener('click', () => seedStandardCalendarForBuilding(getCurrentGemelo()));
+    if ($('btn-bcal-ics')) {
+      $('btn-bcal-ics').addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (!g) return;
+        const evs = collectBuildingCalendarEvents(g, state.bldCalMonth);
+        exportEventsToIcs(evs, 'GCO_Calendario_' + (g.edificioId || 'Comunidad') + '.ics');
+      });
+    }
 
     // Controles Visor 3D
     if ($('building-view-mode')) {
