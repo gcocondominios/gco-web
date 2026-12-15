@@ -1156,7 +1156,30 @@
   function loadSession() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.token) {
+        localStorage.removeItem(STORAGE_KEY);
+        return null;
+      }
+      const parts = String(parsed.token || '').trim().split('.');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        localStorage.removeItem(STORAGE_KEY);
+        return null;
+      }
+      try {
+        const b64 = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64 + '==='.slice((b64.length + 3) % 4);
+        const payload = JSON.parse(atob(pad));
+        if (!payload || !payload.exp || Date.now() >= Number(payload.exp)) {
+          localStorage.removeItem(STORAGE_KEY);
+          return null;
+        }
+      } catch (e2) {
+        localStorage.removeItem(STORAGE_KEY);
+        return null;
+      }
+      return parsed;
     } catch (e) {
       return null;
     }
@@ -4814,7 +4837,11 @@
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload),
       });
-      return await res.json();
+      const json = await res.json();
+      if (json && !json.ok && json.error && /token de sesi|sesi[oó]n no v[aá]lida|tu sesi[oó]n expir/i.test(String(json.error))) {
+        saveSession(null);
+      }
+      return json;
     } catch (err) {
       if (queueable) {
         const q = loadOfflineQueue();

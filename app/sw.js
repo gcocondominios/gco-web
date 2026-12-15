@@ -1,10 +1,10 @@
-const CACHE_NAME = 'gco-app-v37';
+const CACHE_NAME = 'gco-app-v38';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './style.css?v=20261214f',
-  './qrcode.min.js?v=20261214f',
-  './app.js?v=20261214f',
+  './style.css?v=20261215a',
+  './qrcode.min.js?v=20261215a',
+  './app.js?v=20261215a',
   './style.css',
   './qrcode.min.js',
   './app.js',

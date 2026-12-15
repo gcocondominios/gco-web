@@ -168,12 +168,48 @@
     if (btn) btn.addEventListener('click', syncCurrentToCloud);
   }
 
+  function isTokenExpiredClient(token) {
+    try {
+      const parts = String(token || '').trim().split('.');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) return true;
+      const b64 = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64 + '==='.slice((b64.length + 3) % 4);
+      const payload = JSON.parse(atob(pad));
+      return !payload || !payload.exp || Date.now() >= Number(payload.exp);
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function isAuthErrorMsg(msg) {
+    return /token de sesi|sesi[oó]n no v[aá]lida|tu sesi[oó]n expir|usuario inactivo|vuelve a iniciar sesi|inicia sesi[oó]n nuevamente/i.test(String(msg || ''));
+  }
+
+  function forceRelogin(reasonMsg) {
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+    state.token = '';
+    state.user = null;
+    $('app-shell').classList.add('hidden');
+    $('view-login').classList.remove('hidden');
+    const resumeBox = $('login-existing-session');
+    if (resumeBox) resumeBox.classList.add('hidden');
+    const errBox = $('login-error');
+    if (errBox) {
+      errBox.textContent = (reasonMsg ? (reasonMsg + ' — ') : '') + 'Por seguridad, vuelve a ingresar con tu correo y contraseña.';
+      errBox.classList.remove('hidden');
+    }
+  }
+
   function getSavedAdminSession() {
     try {
       const raw = localStorage.getItem(SESSION_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (parsed && parsed.token && parsed.user && norm(parsed.user.rol) === 'admin') {
+        if (isTokenExpiredClient(parsed.token)) {
+          localStorage.removeItem(SESSION_KEY);
+          return null;
+        }
         return parsed;
       }
     } catch (e) {}
@@ -277,9 +313,18 @@
         loadControlStateFromResponse(res.gcoControl);
         showBanner('', false);
       } else {
-        throw new Error((res && res.error) || 'Fallback adminData');
+        const msg1 = (res && res.error) || 'Fallback adminData';
+        if (isAuthErrorMsg(msg1)) {
+          forceRelogin(msg1);
+          return;
+        }
+        throw new Error(msg1);
       }
     } catch (e) {
+      if (isAuthErrorMsg(e && e.message)) {
+        forceRelogin(e.message);
+        return;
+      }
       // Fallback elegante si Code.gs aún no fue actualizado en Apps Script
       state.backendSupportsIntranet = false;
       try {
@@ -306,6 +351,10 @@
           false
         );
       } catch (err2) {
+        if (isAuthErrorMsg(err2 && err2.message)) {
+          forceRelogin(err2.message);
+          return;
+        }
         showBanner('Error cargando sesión: ' + err2.message, false);
         return;
       }
