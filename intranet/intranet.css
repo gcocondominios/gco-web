@@ -178,6 +178,57 @@ input[type="checkbox"], input[type="radio"] {
   font-size: 0.85rem;
 }
 
+.alert-success {
+  background: rgba(34, 197, 94, 0.15);
+  border: 1px solid rgba(34, 197, 94, 0.42);
+  color: #BBF7D0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+}
+
+.login-reset-toggle {
+  margin-top: 12px;
+  text-align: center;
+}
+
+.btn-link-subtle {
+  background: transparent;
+  border: none;
+  color: var(--emerald);
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding: 4px 6px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.btn-link-subtle:hover { color: #A7F3D0; }
+
+.reset-panel {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(11, 26, 19, 0.78);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.reset-intro {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.reset-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
 .login-footer {
   margin-top: 20px;
   padding-top: 14px;
@@ -1292,8 +1343,92 @@ input[type="checkbox"], input[type="radio"] {
     grid-template-columns: 1fr;
   }
   .leaflet-map-box { height: 360px; }
+  .building-3d-stage { height: 400px; min-height: 360px; }
   .topbar { padding: 10px 12px; }
   .main-container { padding: 12px; }
+}
+
+/* Visor 3D WebGL Interactivo */
+.view-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.building-3d-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.building-3d-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(11, 26, 19, 0.72);
+  border: 1px solid var(--border);
+}
+.building-3d-toolbar .btn-ghost.active-3d {
+  border-color: var(--emerald);
+  background: rgba(124, 224, 137, 0.14);
+  color: var(--emerald);
+}
+.explode-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.explode-control input[type="range"] {
+  width: 110px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  accent-color: var(--emerald);
+  cursor: pointer;
+}
+.building-3d-viewport {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid rgba(124, 224, 137, 0.25);
+  background: radial-gradient(circle at 50% 30%, #123324 0%, #091a12 72%, #06110c 100%);
+  overflow: hidden;
+}
+.building-3d-stage {
+  width: 100%;
+  height: 520px;
+  min-height: 420px;
+}
+.building-3d-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 12;
+  min-width: 155px;
+  max-width: 230px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(7, 18, 13, 0.92);
+  border: 1px solid var(--emerald);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.building-3d-tooltip .tt-meta {
+  margin-top: 3px;
+  color: var(--emerald);
+  font-weight: 600;
+}
+.building-3d-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-align: center;
 }
 
 @media print {

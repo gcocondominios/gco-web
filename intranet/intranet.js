@@ -74,6 +74,9 @@
     selectedTower: 'ALL',
     selectedLevel: '',
     activeLayer: 'unidades',
+    buildingViewMode: '3d',
+    explode3d: 0,
+    autoRotate3d: false,
     activeTab: 'edificio',
     planoSpecFilter: 'ALL',
     finPeriod: '',
@@ -280,6 +283,98 @@
         btn.textContent = 'Ingresar a Intranet';
       }
     });
+
+    const btnToggleReset = $('btn-toggle-reset');
+    const resetPanel = $('reset-panel');
+    const resetFeedback = $('reset-feedback');
+    const resetStepConfirm = $('reset-step-confirm');
+    const showResetMsg = (msg, isOk) => {
+      if (!resetFeedback) return;
+      resetFeedback.textContent = msg;
+      resetFeedback.className = isOk ? 'alert-success' : 'alert-error';
+      resetFeedback.classList.remove('hidden');
+    };
+    if (btnToggleReset && resetPanel) {
+      btnToggleReset.addEventListener('click', () => {
+        const opening = resetPanel.classList.contains('hidden');
+        resetPanel.classList.toggle('hidden', !opening);
+        if (opening) {
+          const typed = $('login-email') ? $('login-email').value.trim() : '';
+          if (typed && $('reset-email') && !$('reset-email').value.trim()) $('reset-email').value = typed;
+          if (resetFeedback) resetFeedback.classList.add('hidden');
+        }
+      });
+    }
+    if ($('btn-cancel-reset') && resetPanel) {
+      $('btn-cancel-reset').addEventListener('click', () => {
+        resetPanel.classList.add('hidden');
+      });
+    }
+    if ($('btn-have-reset-code') && resetStepConfirm) {
+      $('btn-have-reset-code').addEventListener('click', () => {
+        resetStepConfirm.classList.remove('hidden');
+      });
+    }
+    if ($('btn-send-reset-code')) {
+      $('btn-send-reset-code').addEventListener('click', async () => {
+        const email = $('reset-email') ? $('reset-email').value.trim() : '';
+        if (!email) {
+          showResetMsg('Ingresa tu correo de administrador primero.', false);
+          return;
+        }
+        const btn = $('btn-send-reset-code');
+        btn.disabled = true;
+        btn.textContent = 'Enviando...';
+        try {
+          const res = await apiPost({ action: 'requestPasswordReset', email: email });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo enviar el código.');
+          if (resetStepConfirm) resetStepConfirm.classList.remove('hidden');
+          showResetMsg(res.message || 'Código enviado. Revisa tu bandeja de correo o Spam.', true);
+        } catch (err) {
+          showResetMsg(err.message || 'Error al solicitar el código.', false);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Enviar código de 6 dígitos';
+        }
+      });
+    }
+    if ($('btn-confirm-reset')) {
+      $('btn-confirm-reset').addEventListener('click', async () => {
+        const email = $('reset-email') ? $('reset-email').value.trim() : '';
+        const code = $('reset-code') ? $('reset-code').value.trim() : '';
+        const newPassword = $('reset-new-password') ? $('reset-new-password').value : '';
+        if (!email || !code || newPassword.length < 6) {
+          showResetMsg('Completa tu correo, el código de 6 dígitos y una clave de al menos 6 caracteres.', false);
+          return;
+        }
+        const btn = $('btn-confirm-reset');
+        btn.disabled = true;
+        btn.textContent = 'Guardando...';
+        try {
+          const res = await apiPost({
+            action: 'confirmPasswordReset',
+            email: email,
+            code: code,
+            newPassword: newPassword,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo actualizar la contraseña.');
+          if ($('login-email')) $('login-email').value = email;
+          if ($('login-password')) $('login-password').value = '';
+          if (resetPanel) resetPanel.classList.add('hidden');
+          const errBox = $('login-error');
+          if (errBox) {
+            errBox.textContent = 'Contraseña guardada. Ya puedes ingresar con tu correo y tu nueva clave.';
+            errBox.className = 'alert-success';
+            errBox.classList.remove('hidden');
+          }
+        } catch (err) {
+          showResetMsg(err.message || 'Error al confirmar el código.', false);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Guardar nueva contraseña';
+        }
+      });
+    }
   }
 
   async function enterShell() {
@@ -1358,6 +1453,7 @@
   }
 
   function showCarteraView() {
+    if (window.GcoBuilding3D) window.GcoBuilding3D.setActive(false);
     state.selectedId = '';
     $('select-building-quick').value = '';
     $('btn-nav-cartera').classList.add('active');
@@ -1831,7 +1927,21 @@
       }
     }
 
+    const wrap3d = $('building-3d-wrap');
+    const stage3d = $('building-3d-stage');
+    const can3d = !!(window.GcoBuilding3D && window.THREE && wrap3d && stage3d && nivelesVisibles.length > 0);
+    const use3d = can3d && state.buildingViewMode === '3d';
+    const modeBar = $('building-view-mode');
+    if (modeBar) {
+      modeBar.querySelectorAll('[data-view-mode]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-view-mode') === (use3d ? '3d' : 'list'));
+      });
+    }
+    if (wrap3d) wrap3d.classList.toggle('hidden', !use3d);
+    stack.classList.toggle('hidden', use3d);
+
     if (nivelesVisibles.length === 0) {
+      if (window.GcoBuilding3D) window.GcoBuilding3D.setActive(false);
       stack.innerHTML = '<div class="lguc-item"><p>Este edificio aún no tiene estructura de pisos cargada.</p><button type="button" class="btn-emerald btn-sm" id="btn-seed-hint">📥 Importar JSON</button></div>';
       const hint = $('btn-seed-hint');
       if (hint) hint.onclick = () => $('hidden-json-input').click();
@@ -1840,6 +1950,58 @@
       const planosAll = (g.planos && g.planos.archivos) || [];
       const equiposAll = getEquiposForBuilding(g.edificioId);
       const activePer = state.timelinePeriod || pickDefaultFinPeriod(finMeses);
+
+      if (use3d) {
+        const initOk = window.GcoBuilding3D.init(stage3d, {
+          onSelectLevel: (nivel) => {
+            state.selectedLevel = nivel;
+            renderTabEdificio();
+          },
+          onSelectUnit: (nivel, unitCode) => {
+            state.selectedLevel = nivel;
+            renderTabEdificio();
+            const curG = getCurrentGemelo();
+            const curFin = curG ? getFinUnitMap(curG) : {};
+            if (curG && curFin[extractUnitFinKey(unitCode)]) {
+              openUnitHistoryModal(curG, unitCode);
+            } else {
+              const tiles = $('level-detail-card').querySelectorAll('.unit-tile');
+              tiles.forEach((tile) => {
+                const st = tile.querySelector('strong');
+                if (st && norm(st.textContent) === norm(unitCode)) {
+                  tile.style.outline = '2px solid var(--emerald)';
+                  tile.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+              });
+            }
+          },
+        });
+        if (initOk) {
+          window.GcoBuilding3D.setActive(state.activeTab === 'edificio');
+          window.GcoBuilding3D.update({
+            edificioId: g.edificioId,
+            nombre: g.nombre || g.edificioId,
+            nivelesVisibles: nivelesVisibles,
+            allNiveles: niveles,
+            selectedLevel: state.selectedLevel,
+            selectedTower: state.selectedTower,
+            activeLayer: state.activeLayer,
+            activePer: activePer,
+            finMap: finMap,
+            planosAll: planosAll,
+            equiposAll: equiposAll,
+            criticalPoints: (g.emergenciasChecklist && g.emergenciasChecklist.puntosCriticos) || {},
+            explodeFactor: (Number(state.explode3d) || 0) / 100,
+            autoRotate: !!state.autoRotate3d,
+          });
+        } else {
+          state.buildingViewMode = 'list';
+          if (wrap3d) wrap3d.classList.add('hidden');
+          stack.classList.remove('hidden');
+        }
+      } else if (window.GcoBuilding3D) {
+        window.GcoBuilding3D.setActive(false);
+      }
 
       stack.innerHTML = nivelesVisibles.map((nv) => {
         const isSub = String(nv.nivel).indexOf('-') === 0;
@@ -7159,9 +7321,46 @@
         state.activeTab = tab;
         document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
         document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + tab));
+        if (window.GcoBuilding3D) {
+          if (tab === 'edificio' && state.buildingViewMode === '3d') {
+            window.GcoBuilding3D.setActive(true);
+            window.GcoBuilding3D.resize();
+          } else {
+            window.GcoBuilding3D.setActive(false);
+          }
+        }
         if (tab === 'directorio') renderTabDirectorio();
       });
     });
+
+    // Controles Visor 3D
+    if ($('building-view-mode')) {
+      $('building-view-mode').querySelectorAll('[data-view-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.buildingViewMode = btn.getAttribute('data-view-mode') || '3d';
+          renderTabEdificio();
+        });
+      });
+    }
+    if ($('slider-explode-3d')) {
+      $('slider-explode-3d').addEventListener('input', (ev) => {
+        state.explode3d = Number(ev.target.value) || 0;
+        if ($('explode-3d-val')) $('explode-3d-val').textContent = state.explode3d + '%';
+        if (window.GcoBuilding3D) window.GcoBuilding3D.setExplode(state.explode3d / 100);
+      });
+    }
+    document.querySelectorAll('[data-cam-3d]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (window.GcoBuilding3D) window.GcoBuilding3D.setCameraPreset(btn.getAttribute('data-cam-3d'));
+      });
+    });
+    if ($('btn-autorotate-3d')) {
+      $('btn-autorotate-3d').addEventListener('click', () => {
+        state.autoRotate3d = !state.autoRotate3d;
+        $('btn-autorotate-3d').classList.toggle('active-3d', state.autoRotate3d);
+        if (window.GcoBuilding3D) window.GcoBuilding3D.setAutoRotate(state.autoRotate3d);
+      });
+    }
 
     const btnGlobalSearch = $('btn-global-search');
     if (btnGlobalSearch) btnGlobalSearch.addEventListener('click', openGlobalSearchModal);

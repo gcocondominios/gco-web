@@ -13,7 +13,8 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261215d">
+  <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
+  <link rel="stylesheet" href="intranet.css?v=20261215e">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -48,6 +49,37 @@
         <div id="login-error" class="alert-error hidden"></div>
         <button type="submit" id="btn-login-submit" class="btn-emerald btn-full">Ingresar a Intranet</button>
       </form>
+
+      <div class="login-reset-toggle">
+        <button type="button" id="btn-toggle-reset" class="btn-link-subtle">¿Olvidaste tu contraseña? Recibe un código en tu correo</button>
+      </div>
+
+      <div id="reset-panel" class="reset-panel hidden">
+        <p class="reset-intro">Ingresa tu correo de administrador para recibir un código de 6 dígitos y crear o cambiar tu clave:</p>
+        <label class="field">
+          <span>Correo Administrador</span>
+          <input type="email" id="reset-email" autocomplete="username" placeholder="gco.condominios@gmail.com">
+        </label>
+        <div class="row-actions" style="flex-wrap:wrap;">
+          <button type="button" id="btn-send-reset-code" class="btn-emerald btn-sm">Enviar código de 6 dígitos</button>
+          <button type="button" id="btn-have-reset-code" class="btn-ghost btn-sm">Ya tengo mi código</button>
+        </div>
+
+        <div id="reset-step-confirm" class="reset-confirm-box hidden">
+          <label class="field">
+            <span>Código de 6 dígitos</span>
+            <input type="text" id="reset-code" inputmode="numeric" maxlength="6" placeholder="123456">
+          </label>
+          <label class="field">
+            <span>Nueva contraseña (mín. 6 caracteres)</span>
+            <input type="password" id="reset-new-password" autocomplete="new-password" minlength="6" placeholder="••••••••">
+          </label>
+          <button type="button" id="btn-confirm-reset" class="btn-emerald btn-full">Guardar nueva contraseña</button>
+        </div>
+
+        <div id="reset-feedback" class="hidden"></div>
+        <button type="button" id="btn-cancel-reset" class="btn-link-subtle">← Volver a iniciar sesión</button>
+      </div>
 
       <div class="login-footer">
         <a href="../index.html">← Volver a gcoadmin.cl</a>
@@ -239,6 +271,35 @@
                 <span><i class="dot dot-crit"></i> 3+ meses</span>
                 <span class="muted-text">(Solo N° unidad)</span>
               </div>
+            </div>
+
+            <div class="view-mode-bar">
+              <div class="segmented" id="building-view-mode">
+                <button type="button" class="seg-btn active" data-view-mode="3d">🧊 Vista 3D</button>
+                <button type="button" class="seg-btn" data-view-mode="list">📋 Vista Lista</button>
+              </div>
+              <span class="muted-text" style="font-size:0.78rem;">Maqueta WebGL en vivo</span>
+            </div>
+
+            <div id="building-3d-wrap" class="building-3d-wrap">
+              <div class="building-3d-toolbar">
+                <div class="row-actions" style="flex-wrap:wrap;gap:6px;">
+                  <button type="button" class="btn-ghost btn-sm" data-cam-3d="iso">Isométrica</button>
+                  <button type="button" class="btn-ghost btn-sm" data-cam-3d="front">Frente</button>
+                  <button type="button" class="btn-ghost btn-sm" data-cam-3d="top">Planta</button>
+                  <button type="button" class="btn-ghost btn-sm" data-cam-3d="reset" title="Centrar vista">Centrar</button>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-autorotate-3d">↻ Auto-giro</button>
+                </div>
+                <label class="explode-control">
+                  <span>Explotar <strong id="explode-3d-val">0%</strong></span>
+                  <input type="range" id="slider-explode-3d" min="0" max="100" value="0">
+                </label>
+              </div>
+              <div class="building-3d-viewport">
+                <div id="building-3d-stage" class="building-3d-stage"></div>
+                <div id="building-3d-tooltip" class="building-3d-tooltip hidden"></div>
+              </div>
+              <div class="building-3d-hint">Arrastra para rotar 360° · Rueda para zoom · Clic derecho/Shift para subir-bajar · Clic en piso o unidad</div>
             </div>
 
             <div id="tower-levels" class="tower-stack"></div>
@@ -798,7 +859,8 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261215d"></script>
-  <script src="intranet.js?v=20261215d"></script>
+  <script src="../app/qrcode.min.js?v=20261215e"></script>
+  <script src="building3d.js?v=20261215e"></script>
+  <script src="intranet.js?v=20261215e"></script>
 </body>
 </html>
