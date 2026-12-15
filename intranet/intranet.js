@@ -77,6 +77,7 @@
     buildingViewMode: '3d',
     explode3d: 0,
     autoRotate3d: false,
+    showSite3d: true,
     activeTab: 'edificio',
     planoSpecFilter: 'ALL',
     finPeriod: '',
@@ -2010,6 +2011,7 @@
             criticalPoints: (g.emergenciasChecklist && g.emergenciasChecklist.puntosCriticos) || {},
             explodeFactor: (Number(state.explode3d) || 0) / 100,
             autoRotate: !!state.autoRotate3d,
+            showSite: !!state.showSite3d,
           });
         } else {
           state.buildingViewMode = 'list';
@@ -7376,6 +7378,13 @@
         state.autoRotate3d = !state.autoRotate3d;
         $('btn-autorotate-3d').classList.toggle('active-3d', state.autoRotate3d);
         if (window.GcoBuilding3D) window.GcoBuilding3D.setAutoRotate(state.autoRotate3d);
+      });
+    }
+    if ($('btn-site-3d')) {
+      $('btn-site-3d').addEventListener('click', () => {
+        state.showSite3d = !state.showSite3d;
+        $('btn-site-3d').classList.toggle('active-3d', state.showSite3d);
+        if (window.GcoBuilding3D) window.GcoBuilding3D.setShowSite(state.showSite3d);
       });
     }
 

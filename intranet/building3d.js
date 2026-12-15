@@ -10,6 +10,7 @@
   var scene = null;
   var camera = null;
   var rootGroup = null;
+  var siteGroup = null;
   var resizeObserver = null;
   var rafId = 0;
   var isActive = false;
@@ -18,12 +19,13 @@
 
   // Camera spherical orbit state
   var camState = {
-    azimuth: 0.62,
-    polar: 1.04,
-    radius: 34,
+    azimuth: 0.64,
+    polar: 1.02,
+    radius: 38,
     targetY: 5,
     targetX: 0,
     autoRotate: false,
+    showSite: true,
     dragging: false,
     panning: false,
     startX: 0,
@@ -46,8 +48,8 @@
   var lastSceneSignature = '';
   var clockStart = Date.now();
 
-  var BASE_GAP = 1.72;
-  var EXPLODE_EXTRA_GAP = 1.95;
+  var BASE_GAP = 1.76;
+  var EXPLODE_EXTRA_GAP = 1.98;
 
   function norm(v) {
     return String(v || '')
@@ -114,14 +116,12 @@
       return 90;
     }
 
-    // Subterranean ONLY when nivel starts with "-" or explicit subterranean keyword
     var leadingNeg = raw.match(/^\s*-\s*(\d+)/);
     if (leadingNeg) return -Math.abs(Number(leadingNeg[1]));
 
     var subKeyword = full.match(/(?:subterr[a-z]*|zocalo|sotano)\s*(\d+)/);
     if (subKeyword) return -Math.abs(Number(subKeyword[1]));
 
-    // Positive floors like "A-10", "B-9", "1", "Piso 4"
     var trailingNum = raw.match(/(?:^[A-Za-z]+[-_\s]*)?(\d+)/);
     if (trailingNum) return Number(trailingNum[1]);
 
@@ -163,7 +163,7 @@
   function getUnitColor(u, fu, h, activeLayer, maxGc) {
     var kind = classifyUnitKind(u);
     if (activeLayer === 'morosidad') {
-      if (kind === 'bodega') return 0x475569;
+      if (kind === 'bodega') return 0x64748b;
       if (kind === 'estac') return 0x334155;
       if (!fu || !h) return 0x526575;
       var mora = hVal(h, 'mesesMora', 'mm');
@@ -182,18 +182,28 @@
       return 0x059669;
     }
     if (activeLayer === 'planos') {
-      if (kind === 'bodega') return 0x3b382a;
-      if (kind === 'estac') return 0x1f2d36;
-      return 0x1e4856;
+      if (kind === 'bodega') return 0x475569;
+      if (kind === 'estac') return 0x1e293b;
+      return 0x38bdf8;
     }
     if (activeLayer === 'equipos') {
-      if (kind === 'estac') return 0x1f2937;
-      return 0x233b31;
+      if (kind === 'estac') return 0x1e293b;
+      return 0x34d399;
     }
     if (kind === 'office') return 0x38bdf8;
-    if (kind === 'bodega') return 0xd97706;
+    if (kind === 'bodega') return 0xf59e0b;
     if (kind === 'estac') return 0x475569;
-    return 0xd6bfa2; // Warm architectural facade tone for residential units
+    return 0x6ee7b7; // Clean BIM architectural glass emerald-mint
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
   }
 
   function createBlueprintTexture(codeTxt, stats, hasPlanos, activeLayer, shaftCount, isSelected) {
@@ -202,13 +212,13 @@
     canvas.height = 512;
     var ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = activeLayer === 'planos' && hasPlanos ? '#0c3034' : '#12281f';
+    ctx.fillStyle = activeLayer === 'planos' && hasPlanos ? '#0c3034' : '#0f231b';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Fine architectural grid
+    // Fine blueprint grid
     ctx.strokeStyle = activeLayer === 'planos' && hasPlanos
-      ? 'rgba(56, 189, 248, 0.22)'
-      : 'rgba(124, 224, 137, 0.10)';
+      ? 'rgba(56, 189, 248, 0.24)'
+      : 'rgba(124, 224, 137, 0.12)';
     ctx.lineWidth = 1;
     var step = 32;
     for (var gx = step; gx < canvas.width; gx += step) {
@@ -224,34 +234,49 @@
       ctx.stroke();
     }
 
-    // Perimeter wall border
-    ctx.strokeStyle = isSelected ? '#7ce089' : (hasPlanos && activeLayer === 'planos' ? '#38bdf8' : 'rgba(226, 232, 240, 0.32)');
+    // Perimeter border
+    ctx.strokeStyle = isSelected ? '#7ce089' : (hasPlanos && activeLayer === 'planos' ? '#38bdf8' : 'rgba(226, 232, 240, 0.36)');
     ctx.lineWidth = 6;
     ctx.strokeRect(18, 18, canvas.width - 36, canvas.height - 36);
 
-    // Central protected corridor line ("PASILLO PROTEGIDO")
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.fillRect(36, canvas.height / 2 - 34, canvas.width - 72, 68);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    // Central protected corridor ("PASILLO PROTEGIDO")
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.fillRect(36, canvas.height / 2 - 30, canvas.width - 72, 60);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
     ctx.setLineDash([12, 8]);
     ctx.lineWidth = 2;
-    ctx.strokeRect(36, canvas.height / 2 - 34, canvas.width - 72, 68);
+    ctx.strokeRect(36, canvas.height / 2 - 30, canvas.width - 72, 60);
     ctx.setLineDash([]);
 
-    // Architectural elevator shaft boxes in central lobby
+    // North central vestíbulo / stairs opening on 2-elevator towers
     var sCount = Math.max(1, shaftCount || 1);
-    var boxW = sCount >= 2 ? 44 : 56;
+    if (sCount >= 2) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.fillRect(canvas.width / 2 - 90, 26, 180, canvas.height / 2 - 26);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.strokeRect(canvas.width / 2 - 90, 26, 180, canvas.height / 2 - 26);
+      // Stair treads motif next to elevators
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+      for (var st = 40; st < 170; st += 12) {
+        ctx.beginPath();
+        ctx.moveTo(canvas.width / 2 + 38, st);
+        ctx.lineTo(canvas.width / 2 + 80, st);
+        ctx.stroke();
+      }
+    }
+
+    // Architectural elevator shaft boxes in central lobby
+    var boxW = sCount >= 2 ? 42 : 56;
     var totalW = sCount * boxW + (sCount - 1) * 14;
     var startBx = canvas.width / 2 - totalW / 2;
     for (var s = 0; s < sCount; s++) {
       var bx = startBx + s * (boxW + 14);
       var by = canvas.height / 2 - 24;
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.20)';
       ctx.fillRect(bx, by, boxW, 48);
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2;
       ctx.strokeRect(bx, by, boxW, 48);
-      // Architectural "X" elevator shaft symbol
       ctx.beginPath();
       ctx.moveTo(bx, by);
       ctx.lineTo(bx + boxW, by + 48);
@@ -261,24 +286,23 @@
     }
 
     // Corner floor badge
-    ctx.fillStyle = 'rgba(7, 17, 13, 0.88)';
-    ctx.fillRect(28, canvas.height - 82, 260, 52);
+    ctx.fillStyle = 'rgba(7, 17, 13, 0.90)';
+    ctx.fillRect(28, canvas.height - 76, 250, 46);
     ctx.strokeStyle = isSelected ? '#7ce089' : (hasPlanos ? '#38bdf8' : '#7ce089');
     ctx.lineWidth = 2.5;
-    ctx.strokeRect(28, canvas.height - 82, 260, 52);
+    ctx.strokeRect(28, canvas.height - 76, 250, 46);
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 26px Plus Jakarta Sans, Inter, sans-serif';
-    ctx.fillText(String(codeTxt || '').slice(0, 16), 44, canvas.height - 47);
+    ctx.font = 'bold 24px Plus Jakarta Sans, Inter, sans-serif';
+    ctx.fillText(String(codeTxt || '').slice(0, 16), 44, canvas.height - 45);
 
-    // Bottom right summary badge
-    ctx.fillStyle = 'rgba(7, 17, 13, 0.84)';
-    ctx.fillRect(canvas.width - 310, canvas.height - 82, 282, 52);
+    ctx.fillStyle = 'rgba(7, 17, 13, 0.86)';
+    ctx.fillRect(canvas.width - 300, canvas.height - 76, 272, 46);
     ctx.strokeStyle = hasPlanos ? 'rgba(56, 189, 248, 0.7)' : 'rgba(148, 163, 184, 0.4)';
-    ctx.strokeRect(canvas.width - 310, canvas.height - 82, 282, 52);
+    ctx.strokeRect(canvas.width - 300, canvas.height - 76, 272, 46);
     ctx.fillStyle = hasPlanos ? '#38bdf8' : '#cbd5e1';
-    ctx.font = 'bold 20px Inter, sans-serif';
-    ctx.fillText(formatBreakdownText(stats).slice(0, 24), canvas.width - 294, canvas.height - 49);
+    ctx.font = 'bold 19px Inter, sans-serif';
+    ctx.fillText(formatBreakdownText(stats).slice(0, 24), canvas.width - 284, canvas.height - 46);
 
     var tex = new THREE.CanvasTexture(canvas);
     tex.anisotropy = 4;
@@ -286,44 +310,228 @@
     return tex;
   }
 
-  function createTextSprite(text, accentHex) {
+  function createParkingStallTexture(isHighlight) {
     var canvas = document.createElement('canvas');
-    canvas.width = 380;
-    canvas.height = 84;
+    canvas.width = 128;
+    canvas.height = 192;
     var ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = 'rgba(8, 22, 16, 0.92)';
-    roundRect(ctx, 8, 10, canvas.width - 16, canvas.height - 20, 18);
+    ctx.fillStyle = isHighlight ? '#1e3a4c' : '#18242e';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Crisp white painted parking U-bay lines
+    ctx.strokeStyle = isHighlight ? '#7ce089' : 'rgba(241, 245, 249, 0.85)';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(10, canvas.height - 10);
+    ctx.lineTo(10, 14);
+    ctx.lineTo(canvas.width - 10, 14);
+    ctx.lineTo(canvas.width - 10, canvas.height - 10);
+    ctx.stroke();
+
+    // Subtle "P" / curb stop bar
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(26, 26, canvas.width - 52, 10);
+
+    var tex = new THREE.CanvasTexture(canvas);
+    tex.anisotropy = 2;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createCrosswalkTexture() {
+    var canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
+    for (var x = 16; x < 240; x += 42) {
+      ctx.fillRect(x, 14, 22, 100);
+    }
+    var tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createTextSprite(text, accentHex, small) {
+    var canvas = document.createElement('canvas');
+    canvas.width = small ? 340 : 400;
+    canvas.height = small ? 64 : 84;
+    var ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = 'rgba(8, 22, 16, 0.88)';
+    roundRect(ctx, 6, 8, canvas.width - 12, canvas.height - 16, small ? 14 : 18);
     ctx.fill();
 
     ctx.strokeStyle = accentHex || '#7ce089';
-    ctx.lineWidth = 3.5;
-    roundRect(ctx, 8, 10, canvas.width - 16, canvas.height - 20, 18);
+    ctx.lineWidth = small ? 2.5 : 3.5;
+    roundRect(ctx, 6, 8, canvas.width - 12, canvas.height - 16, small ? 14 : 18);
     ctx.stroke();
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 28px Plus Jakarta Sans, Inter, sans-serif';
+    ctx.font = (small ? 'bold 21px ' : 'bold 28px ') + 'Plus Jakarta Sans, Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(text || '').slice(0, 24), canvas.width / 2, canvas.height / 2);
+    ctx.fillText(String(text || '').slice(0, 26), canvas.width / 2, canvas.height / 2);
 
     var tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
     var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     var sprite = new THREE.Sprite(mat);
-    sprite.scale.set(6.2, 1.38, 1);
+    sprite.scale.set(small ? 4.1 : 6.2, small ? 0.78 : 1.38, 1);
     sprite.renderOrder = 25;
     return sprite;
   }
 
-  function roundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+  function createMicroLabel(text, x, y, z, accentHex) {
+    var sp = createTextSprite(text, accentHex || '#38bdf8', true);
+    sp.position.set(x, y, z);
+    return sp;
+  }
+
+  function createTreeMesh(x, y, z, scale) {
+    var s = scale || 1;
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09 * s, 0.13 * s, 0.65 * s, 7),
+      new THREE.MeshStandardMaterial({ color: 0x78553a, roughness: 0.9 })
+    );
+    trunk.position.y = 0.32 * s;
+    trunk.castShadow = true;
+    g.add(trunk);
+
+    var crown1 = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.55 * s, 0),
+      new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.8, transparent: true, opacity: 0.92 })
+    );
+    crown1.position.y = 0.95 * s;
+    crown1.castShadow = true;
+    g.add(crown1);
+
+    var crown2 = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.42 * s, 0),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.75, transparent: true, opacity: 0.9 })
+    );
+    crown2.position.set(0.14 * s, 1.32 * s, -0.08 * s);
+    g.add(crown2);
+
+    return g;
+  }
+
+  function createParkingBayMesh(w, d, accentColor, stallTex, rotY) {
+    var bayGroup = new THREE.Group();
+    if (rotY) bayGroup.rotation.y = rotY;
+
+    var padGeo = new THREE.BoxGeometry(w, 0.05, d);
+    var padMat = new THREE.MeshStandardMaterial({
+      map: stallTex,
+      roughness: 0.82,
+      metalness: 0.08,
+    });
+    var padMesh = new THREE.Mesh(padGeo, padMat);
+    padMesh.receiveShadow = true;
+    bayGroup.add(padMesh);
+
+    if (accentColor) {
+      var accentGeo = new THREE.EdgesGeometry(padGeo);
+      var accentEdge = new THREE.LineSegments(
+        accentGeo,
+        new THREE.LineBasicMaterial({ color: accentColor, transparent: true, opacity: 0.75 })
+      );
+      bayGroup.add(accentEdge);
+    }
+
+    return { group: bayGroup, hitMesh: padMesh };
+  }
+
+  function addTranslucentUnitGroup(parentGroup, opts) {
+    var w = opts.w;
+    var d = opts.d;
+    var h = opts.h;
+    var x = opts.x;
+    var yBase = opts.yBase;
+    var z = opts.z;
+    var col = opts.color;
+    var isSub = opts.isSub;
+    var isHab = opts.kind === 'apt' || opts.kind === 'office';
+    var facing = opts.facing || 1;
+
+    // 1. Colored luminous interior floor pad (lets layer color stand out cleanly inside glass)
+    var padGeo = new THREE.BoxGeometry(w * 0.94, 0.06, d * 0.94);
+    var padMat = new THREE.MeshStandardMaterial({
+      color: col,
+      emissive: col,
+      emissiveIntensity: opts.highlightEmissive ? 0.55 : 0.22,
+      roughness: 0.55,
+      transparent: true,
+      opacity: isSub ? 0.65 : 0.78,
+    });
+    var padMesh = new THREE.Mesh(padGeo, padMat);
+    padMesh.position.set(x, yBase + 0.04, z);
+    parentGroup.add(padMesh);
+
+    // 2. Translucent architectural glass shell (BIM crystal volume)
+    var shellGeo = new THREE.BoxGeometry(w, h, d);
+    var shellMat = new THREE.MeshStandardMaterial({
+      color: col,
+      roughness: 0.16,
+      metalness: 0.24,
+      transparent: true,
+      opacity: isHab ? (isSub ? 0.28 : 0.34) : 0.44,
+      depthWrite: false,
+      emissive: opts.highlightEmissive ? 0x7f1d1d : col,
+      emissiveIntensity: opts.highlightEmissive ? 0.45 : 0.08,
+    });
+    var shellMesh = new THREE.Mesh(shellGeo, shellMat);
+    shellMesh.position.set(x, yBase + h / 2 + 0.02, z);
+    shellMesh.renderOrder = isHab ? 4 : 3;
+    parentGroup.add(shellMesh);
+
+    // 3. Crisp glass architectural perimeter wireframe edges
+    var edgeColor = isHab ? (opts.edgeColor || 0xd1fae5) : 0xfbbf24;
+    var shellEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(shellGeo),
+      new THREE.LineBasicMaterial({
+        color: edgeColor,
+        transparent: true,
+        opacity: isHab ? 0.62 : 0.55,
+      })
+    );
+    shellMesh.add(shellEdges);
+
+    // 4. Cantilevered balcony slab + translucent glass railing on exterior face
+    if (isHab) {
+      var balcZ = z + facing * (d / 2 + 0.20);
+      var balcGeo = new THREE.BoxGeometry(w * 0.74, 0.07, 0.36);
+      var balcMat = new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.5,
+        transparent: true,
+        opacity: 0.82,
+      });
+      var balcSlab = new THREE.Mesh(balcGeo, balcMat);
+      balcSlab.position.set(x, yBase + 0.05, balcZ);
+      parentGroup.add(balcSlab);
+
+      var railGeo = new THREE.BoxGeometry(w * 0.74, 0.24, 0.04);
+      var railMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.38,
+        roughness: 0.12,
+        metalness: 0.45,
+        depthWrite: false,
+      });
+      var railMesh = new THREE.Mesh(railGeo, railMat);
+      railMesh.position.set(x, yBase + 0.20, balcZ + facing * 0.16);
+      parentGroup.add(railMesh);
+    }
+
+    return shellMesh;
   }
 
   function disposeGroup(group) {
@@ -369,7 +577,7 @@
     return 1 <= maxRank ? 1 : maxRank;
   }
 
-  function layoutUnitsArchitectural(units, slabW, slabD, isMontemare, rank, isExterior) {
+  function layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, rank) {
     var placements = [];
     var habs = [];
     var bods = [];
@@ -382,40 +590,58 @@
       else habs.push(u);
     });
 
-    if (isExterior) {
-      // Spread parking stalls along front/side lanes and bodegas along rear border on y=0 courtyard
-      var pCount = estacs.length;
-      for (var pe = 0; pe < pCount; pe++) {
-        var col = pe % 6;
-        var row = Math.floor(pe / 6);
+    // Aníbal Pinto real floor plan:
+    // North row splits cleanly around the central glass elevator/stair lobby (-1.5 .. +1.5)!
+    if (isAnibal && habs.length >= 6 && habs.length <= 8) {
+      var northCap = habs.length <= 7 ? 3 : 4;
+      var southCnt = habs.length - northCap;
+      var wingSlotsX = [-5.35, -2.75, 2.75, 5.35];
+      var unitW = 2.25;
+      var unitD = 1.92;
+
+      for (var ni = 0; ni < northCap; ni++) {
+        // On P1 (7 units), slot index 2 (just east of lobby) is reserved for Basura/Eléctrica/Bodegas
+        var slotIdx = (northCap === 3 && ni === 2) ? 3 : ni;
         placements.push({
-          unit: estacs[pe],
-          kind: 'estac',
-          x: -9.5 + col * 2.2,
-          z: 5.4 + row * 2.3,
-          w: 1.65,
-          d: 1.15,
+          unit: habs[ni],
+          kind: classifyUnitKind(habs[ni]),
+          x: wingSlotsX[slotIdx],
+          z: -(slabD * 0.25),
+          w: unitW,
+          d: unitD,
+          facing: -1,
+        });
+      }
+
+      // South row: 4 continuous apartments separated by corridor
+      var southX = [-5.1, -1.7, 1.7, 5.1];
+      for (var si = 0; si < southCnt; si++) {
+        placements.push({
+          unit: habs[northCap + si],
+          kind: classifyUnitKind(habs[northCap + si]),
+          x: southX[si % 4],
+          z: slabD * 0.25,
+          w: 2.75,
+          d: unitD,
           facing: 1,
         });
       }
-      var bCount = bods.length;
-      for (var pb = 0; pb < bCount; pb++) {
-        var bCol = pb % 6;
-        var bRow = Math.floor(pb / 6);
+
+      // Service rooms cue on P1 east of lobby
+      if (northCap === 3) {
         placements.push({
-          unit: bods[pb],
-          kind: 'bodega',
-          x: 3.8 + bCol * 1.35,
-          z: 5.4 + bRow * 1.8,
-          w: 1.1,
-          d: 1.15,
-          facing: 1,
+          isServiceBlock: true,
+          label: 'Sala Basura · Sala Eléctrica · Bodegas',
+          x: wingSlotsX[2],
+          z: -(slabD * 0.23),
+          w: 2.0,
+          d: 1.6,
         });
       }
       return placements;
     }
 
-    // Montemare Piso -1 / -2: 5 north coastal apts + 13 rear bodegas against retaining slope
+    // Montemare Piso -1 / -2: 5 north coastal apts + 13 rear bodegas against retaining wall
     if (isMontemare && (rank === -1 || rank === -2) && habs.length > 0 && bods.length > 0) {
       var nh = habs.length;
       var hw = Math.min(2.35, (slabW - 2.0) / nh - 0.28);
@@ -427,7 +653,7 @@
           x: xh,
           z: -slabD * 0.24,
           w: hw,
-          d: 2.15,
+          d: 2.1,
           facing: -1,
         });
       }
@@ -457,9 +683,9 @@
           unit: habs[k],
           kind: classifyUnitKind(habs[k]),
           x: -((northCnt - 1) * (w1 + 0.28)) / 2 + k * (w1 + 0.28),
-          z: -slabD * 0.25,
+          z: -slabD * 0.26,
           w: w1,
-          d: 1.95,
+          d: 1.9,
           facing: -1,
         });
       }
@@ -469,13 +695,13 @@
           unit: habs[sIdx],
           kind: classifyUnitKind(habs[sIdx]),
           x: isLeft ? (-slabW / 2 + 1.4) : (slabW / 2 - 1.4),
-          z: slabD * 0.22,
-          w: 2.1,
+          z: slabD * 0.21,
+          w: 2.05,
           d: 1.75,
           facing: 1,
         });
       }
-      // Interior parking bays inside P1 courtyard
+      // Interior U-courtyard parking bays
       var eLen = estacs.length;
       for (var eIdx = 0; eIdx < eLen; eIdx++) {
         var eCol = eIdx % 4;
@@ -483,10 +709,10 @@
         placements.push({
           unit: estacs[eIdx],
           kind: 'estac',
-          x: -2.7 + eCol * 1.8,
-          z: 0.75 + eRow * 1.45,
-          w: 1.35,
-          d: 0.95,
+          x: -2.55 + eCol * 1.7,
+          z: 0.72 + eRow * 1.38,
+          w: 1.25,
+          d: 1.05,
           facing: 1,
         });
       }
@@ -494,9 +720,9 @@
         placements.push({
           unit: bd,
           kind: 'bodega',
-          x: bIdx === 0 ? -slabW / 2 + 3.2 : slabW / 2 - 3.2,
-          z: slabD * 0.30,
-          w: 0.95,
+          x: bIdx === 0 ? -slabW / 2 + 3.15 : slabW / 2 - 3.15,
+          z: slabD * 0.28,
+          w: 0.9,
           d: 0.95,
           facing: 1,
         });
@@ -504,25 +730,20 @@
       return placements;
     }
 
-    // Generic / Montemare P2-P6 / Montemare P-3 / Anibal Pinto double-loaded architectural wing:
-    // Top (north) & bottom (south) rows separated by central corridor & elevator shaft core
+    // Generic / Montemare P2-P6 / Montemare P-3 double-loaded wing
     if (habs.length > 0) {
       var topRowCount = Math.ceil(habs.length / 2);
       var botRowCount = habs.length - topRowCount;
       var maxRowLen = Math.max(topRowCount, botRowCount, 2);
-      var unitW = Math.min(2.65, (slabW - 2.1) / maxRowLen - 0.28);
-      var unitD = Math.min(1.95, slabD * 0.31);
+      var unitW2 = Math.min(2.55, (slabW - 2.1) / maxRowLen - 0.26);
+      var unitD2 = Math.min(1.9, slabD * 0.30);
 
-      // Leave slightly wider center opening for the protected corridor / elevator hall
       var computeRowX = function (idx, total) {
         if (total <= 1) return 0;
         var usable = slabW - 1.8;
         var step = usable / total;
         var rawX = -usable / 2 + step * (idx + 0.5);
-        // Nudge slightly outward from elevator shaft center if too close
-        if (Math.abs(rawX) < 0.75) {
-          rawX += rawX >= 0 ? 0.45 : -0.45;
-        }
+        if (Math.abs(rawX) < 0.72) rawX += rawX >= 0 ? 0.48 : -0.48;
         return rawX;
       };
 
@@ -532,8 +753,8 @@
           kind: classifyUnitKind(habs[ti]),
           x: computeRowX(ti, topRowCount),
           z: -(slabD * 0.24),
-          w: unitW,
-          d: unitD,
+          w: unitW2,
+          d: unitD2,
           facing: -1,
         });
       }
@@ -543,17 +764,16 @@
           kind: classifyUnitKind(habs[topRowCount + bi]),
           x: computeRowX(bi, botRowCount),
           z: slabD * 0.24,
-          w: unitW,
-          d: unitD,
+          w: unitW2,
+          d: unitD2,
           facing: 1,
         });
       }
     }
 
-    // Remaining bodegas & parking bays on technical/subterranean slabs (like MM P-3)
     if (bods.length > 0) {
       var bCols = Math.min(12, bods.length);
-      var bUnitW = Math.min(1.05, (slabW - 1.8) / bCols - 0.14);
+      var bUnitW = Math.min(1.02, (slabW - 1.8) / bCols - 0.14);
       for (var bi2 = 0; bi2 < bods.length; bi2++) {
         var r2 = Math.floor(bi2 / bCols);
         var c2 = bi2 % bCols;
@@ -561,24 +781,24 @@
           unit: bods[bi2],
           kind: 'bodega',
           x: -((bCols - 1) * (bUnitW + 0.14)) / 2 + c2 * (bUnitW + 0.14),
-          z: habs.length > 0 ? (slabD * 0.41) : (-slabD * 0.24 + r2 * 1.35),
+          z: habs.length > 0 ? (slabD * 0.41) : (-slabD * 0.26 + r2 * 1.35),
           w: bUnitW,
-          d: 1.05,
+          d: 1.0,
           facing: -1,
         });
       }
     }
     if (estacs.length > 0) {
       var eCols = Math.min(6, estacs.length);
-      var eUnitW = Math.min(1.75, (slabW - 2.0) / eCols - 0.22);
+      var eUnitW = Math.min(1.65, (slabW - 2.2) / eCols - 0.24);
       for (var ei2 = 0; ei2 < estacs.length; ei2++) {
         var er2 = Math.floor(ei2 / eCols);
         var ec2 = ei2 % eCols;
         placements.push({
           unit: estacs[ei2],
           kind: 'estac',
-          x: -((eCols - 1) * (eUnitW + 0.22)) / 2 + ec2 * (eUnitW + 0.22),
-          z: habs.length > 0 ? (-slabD * 0.41) : (slabD * 0.12 + er2 * 1.45),
+          x: -((eCols - 1) * (eUnitW + 0.24)) / 2 + ec2 * (eUnitW + 0.24),
+          z: habs.length > 0 ? (-slabD * 0.41) : (slabD * 0.08 + er2 * 1.48),
           w: eUnitW,
           d: 1.15,
           facing: 1,
@@ -587,6 +807,299 @@
     }
 
     return placements;
+  }
+
+  function buildExteriorSitePlan(targetGroup, opts) {
+    var isAnibal = opts.isAnibal;
+    var isMontemare = opts.isMontemare;
+    var multiTower = opts.multiTower;
+    var towerPositions = opts.towerPositions;
+    var structuralTowers = opts.structuralTowers;
+    var extItem = opts.extItem;
+    var finMap = opts.finMap;
+    var activePer = opts.activePer;
+    var activeLayer = opts.activeLayer;
+    var maxGc = opts.maxGc;
+    var stallTexDefault = opts.stallTexDefault;
+    var stallTexHi = opts.stallTexHi;
+    var crosswalkTex = opts.crosswalkTex;
+
+    var extUnits = (extItem && extItem.nv && extItem.nv.unidades) || [];
+    var extBodegas = extUnits.filter(function (u) { return classifyUnitKind(u) === 'bodega'; });
+    var extEstacs = extUnits.filter(function (u) { return classifyUnitKind(u) === 'estac'; });
+
+    if (isAnibal) {
+      var lotW = 46;
+      var lotD = 24;
+
+      // Perimeter green & landscaped border
+      var siteBase = new THREE.Mesh(
+        new THREE.BoxGeometry(lotW, 0.10, lotD),
+        new THREE.MeshStandardMaterial({ color: 0x0e241b, roughness: 0.9, transparent: true, opacity: 0.85 })
+      );
+      siteBase.position.set(0, -0.04, 0);
+      siteBase.receiveShadow = true;
+      targetGroup.add(siteBase);
+
+      var siteEdge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(lotW, 0.12, lotD)),
+        new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.42 })
+      );
+      targetGroup.add(siteEdge);
+
+      // Asphalt drive lane ring around both towers (South drive, East turn, North drive, West gate)
+      var roadMat = new THREE.MeshStandardMaterial({ color: 0x1a222b, roughness: 0.85 });
+      var southRoad = new THREE.Mesh(new THREE.PlaneGeometry(40.5, 3.1), roadMat);
+      southRoad.rotation.x = -Math.PI / 2;
+      southRoad.position.set(0.5, 0.02, 5.2);
+      targetGroup.add(southRoad);
+
+      var northRoad = new THREE.Mesh(new THREE.PlaneGeometry(39.0, 2.7), roadMat);
+      northRoad.rotation.x = -Math.PI / 2;
+      northRoad.position.set(1.2, 0.02, -5.0);
+      targetGroup.add(northRoad);
+
+      var eastRoad = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 13.0), roadMat);
+      eastRoad.rotation.x = -Math.PI / 2;
+      eastRoad.position.set(19.3, 0.02, 0.1);
+      targetGroup.add(eastRoad);
+
+      var westAccess = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 11.2), roadMat);
+      westAccess.rotation.x = -Math.PI / 2;
+      westAccess.position.set(-19.5, 0.02, 0.2);
+      targetGroup.add(westAccess);
+
+      // Calle Anibal Pinto exterior boulevard strip on West side (-X = -23.5)
+      var calzada = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.2, lotD + 2),
+        new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
+      );
+      calzada.rotation.x = -Math.PI / 2;
+      calzada.position.set(-24.8, -0.02, 0);
+      targetGroup.add(calzada);
+      targetGroup.add(createMicroLabel('Calle Anibal Pinto', -24.8, 1.35, 0, '#94a3b8'));
+
+      // Portería / Conserjería glass pavilion at NW street access (Planta 1° nivel.jpg)
+      var portGroup = new THREE.Group();
+      portGroup.position.set(-19.8, 0.02, 4.6);
+      var portShell = new THREE.Mesh(
+        new THREE.BoxGeometry(2.3, 1.15, 1.8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42, roughness: 0.2, depthWrite: false })
+      );
+      portShell.position.y = 0.58;
+      portShell.add(new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(2.3, 1.15, 1.8)),
+        new THREE.LineBasicMaterial({ color: 0x7ce089 })
+      ));
+      portGroup.add(portShell);
+      var portRoof = new THREE.Mesh(
+        new THREE.BoxGeometry(2.7, 0.14, 2.2),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 })
+      );
+      portRoof.position.y = 1.22;
+      portGroup.add(portRoof);
+      targetGroup.add(portGroup);
+      targetGroup.add(createMicroLabel('Porteria / Acceso', -19.8, 2.25, 4.6, '#7ce089'));
+
+      // Crosswalk paths to Torre A and Torre B
+      var posA = multiTower ? (towerPositions[structuralTowers[0]] || -8.4) : -8.4;
+      var posB = multiTower ? (towerPositions[structuralTowers[1]] || 8.4) : 8.4;
+      [posA, posB].forEach(function (tx) {
+        var cw = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.2, 1.2),
+          new THREE.MeshBasicMaterial({ map: crosswalkTex, transparent: true })
+        );
+        cw.rotation.x = -Math.PI / 2;
+        cw.position.set(tx, 0.035, 3.9);
+        targetGroup.add(cw);
+      });
+
+      // Quincho / Terraza Panoramica pavilion behind Torre A (Planta de conjunto 2º nivel.jpg)
+      var quinchoG = new THREE.Group();
+      quinchoG.position.set(posA - 1.5, 0.02, -8.3);
+      var deckMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(8.6, 0.16, 2.9),
+        new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.78 })
+      );
+      deckMesh.position.y = 0.08;
+      quinchoG.add(deckMesh);
+      var qGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 1.1, 2.1),
+        new THREE.MeshStandardMaterial({ color: 0x34d399, transparent: true, opacity: 0.36, depthWrite: false })
+      );
+      qGlass.position.set(-1.6, 0.7, 0);
+      qGlass.add(new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(4.2, 1.1, 2.1)),
+        new THREE.LineBasicMaterial({ color: 0x7ce089 })
+      ));
+      quinchoG.add(qGlass);
+      var pergola = new THREE.Mesh(
+        new THREE.BoxGeometry(8.8, 0.10, 2.7),
+        new THREE.MeshStandardMaterial({ color: 0xd97706, transparent: true, opacity: 0.75 })
+      );
+      pergola.position.y = 1.32;
+      quinchoG.add(pergola);
+      targetGroup.add(quinchoG);
+      targetGroup.add(createMicroLabel('Quincho y Terraza', posA - 1.5, 2.35, -8.3, '#f59e0b'));
+
+      // Plaza & Juegos Infantiles (NE corner, Planta 1° nivel.jpg)
+      var plazaG = new THREE.Group();
+      plazaG.position.set(17.5, 0.02, -8.8);
+      var grassPad = new THREE.Mesh(
+        new THREE.BoxGeometry(6.8, 0.08, 4.2),
+        new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.9 })
+      );
+      plazaG.add(grassPad);
+      var playHouse = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 1.1, 1.4),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85 })
+      );
+      playHouse.position.set(0.6, 0.58, 0.3);
+      plazaG.add(playHouse);
+      targetGroup.add(plazaG);
+      targetGroup.add(createMicroLabel('Juegos Infantiles', 17.5, 2.15, -8.8, '#22c55e'));
+
+      // Technical compound (Estanque + Grupo Electrógeno) between Torre A and Torre B (Planta 1° nivel)
+      var techG = new THREE.Group();
+      techG.position.set((posA + posB) / 2, 0.02, 1.8);
+      var techMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(2.1, 0.88, 2.4),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.38, depthWrite: false })
+      );
+      techMesh.position.y = 0.44;
+      techMesh.add(new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(2.1, 0.88, 2.4)),
+        new THREE.LineBasicMaterial({ color: 0x38bdf8 })
+      ));
+      techG.add(techMesh);
+      targetGroup.add(techG);
+      targetGroup.add(createMicroLabel('Estanques / Gen.', (posA + posB) / 2, 1.75, 1.8, '#38bdf8'));
+
+      // Perimeter parking ring matching Planta 1° nivel (South line, North line & East line)
+      var stallSpots = [];
+      for (var sx = -16.5; sx <= 16.5; sx += 1.65) {
+        stallSpots.push({ x: sx, z: 7.7, w: 1.35, d: 2.05, rot: 0 });
+      }
+      for (var nx = -2.5; nx <= 13.0; nx += 1.65) {
+        stallSpots.push({ x: nx, z: -7.5, w: 1.35, d: 2.05, rot: Math.PI });
+      }
+      for (var ez = -5.5; ez <= 6.0; ez += 1.65) {
+        stallSpots.push({ x: 21.4, z: ez, w: 1.35, d: 2.05, rot: -Math.PI / 2 });
+      }
+
+      stallSpots.forEach(function (spot, idx) {
+        var estUnit = idx < extEstacs.length ? extEstacs[idx] : null;
+        var fu = estUnit ? finMap[extractUnitFinKey(estUnit.codigo)] : null;
+        var h = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
+        var bay = createParkingBayMesh(spot.w, spot.d, estUnit ? 0x38bdf8 : null, estUnit ? stallTexHi : stallTexDefault, spot.rot);
+        bay.group.position.set(spot.x, 0.04, spot.z);
+        if (estUnit) {
+          bay.hitMesh.userData = {
+            type: 'unit',
+            nivel: String(extItem.nv.nivel),
+            unitCode: String(estUnit.codigo || ''),
+            destino: estUnit.destino || 'Estacionamiento',
+            m2: estUnit.m2 || '',
+            hasFin: !!fu,
+            mora: h ? hVal(h, 'mesesMora', 'mm') : null,
+            saldo: h ? hVal(h, 'saldoPendiente', 'sp') : null,
+            totalMes: h ? hVal(h, 'totalMes', 'tm') : null,
+          };
+          interactiveMeshes.push(bay.hitMesh);
+        }
+        targetGroup.add(bay.group);
+      });
+
+      // Distribute exterior EXT Bodegas cleanly along North-West and Central service wing
+      extBodegas.forEach(function (bd, bIdx) {
+        var fuB = finMap[extractUnitFinKey(bd.codigo)];
+        var hB = (fuB && fuB.historial && activePer) ? fuB.historial[activePer] : null;
+        var col = getUnitColor(bd, fuB, hB, activeLayer, maxGc);
+        var bx = bIdx < 6 ? (-16.2 + bIdx * 1.32) : (-1.1 + ((bIdx - 6) % 2) * 1.2);
+        var bz = bIdx < 6 ? -8.5 : (-2.8 + Math.floor((bIdx - 6) / 2) * 1.15);
+        var bMesh = addTranslucentUnitGroup(targetGroup, {
+          w: 1.05,
+          h: 0.56,
+          d: 1.05,
+          x: bx,
+          yBase: 0.02,
+          z: bz,
+          color: col,
+          kind: 'bodega',
+          isSub: false,
+        });
+        bMesh.userData = {
+          type: 'unit',
+          nivel: String(extItem.nv.nivel),
+          unitCode: String(bd.codigo || ''),
+          destino: bd.destino || 'Bodega',
+          m2: bd.m2 || '',
+          hasFin: !!fuB,
+          mora: hB ? hVal(hB, 'mesesMora', 'mm') : null,
+          saldo: hB ? hVal(hB, 'saldoPendiente', 'sp') : null,
+          totalMes: hB ? hVal(hB, 'totalMes', 'tm') : null,
+        };
+        interactiveMeshes.push(bMesh);
+      });
+
+      // Architectural trees along Calle Aníbal Pinto & interior garden beds
+      [
+        [-21.8, -9.2], [-21.8, -4.5], [-21.8, 0.2], [-21.8, 8.8],
+        [-15.5, 10.2], [-7.5, 10.2], [1.5, 10.2], [10.5, 10.2], [18.5, 10.2],
+        [14.2, -9.8], [20.4, -6.2], [posA + posB === 0 ? 0 : 0, -4.2],
+      ].forEach(function (pt) {
+        targetGroup.add(createTreeMesh(pt[0], 0.02, pt[1], 1.0));
+      });
+    } else if (isMontemare) {
+      // Calle Castellón along north coastal edge & access apron
+      var mmLot = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 0.08, 17),
+        new THREE.MeshStandardMaterial({ color: 0x0d231a, roughness: 0.9, transparent: true, opacity: 0.72 })
+      );
+      mmLot.position.set(0, -0.05, 0.5);
+      mmLot.receiveShadow = true;
+      targetGroup.add(mmLot);
+
+      var street = new THREE.Mesh(
+        new THREE.PlaneGeometry(24, 2.8),
+        new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
+      );
+      street.rotation.x = -Math.PI / 2;
+      street.position.set(0, -0.01, -6.6);
+      targetGroup.add(street);
+      targetGroup.add(createMicroLabel('Calle Castellon', 0, 1.35, -6.6, '#94a3b8'));
+
+      // Green area & safety zone along SW terrace + trees
+      var greenZone = new THREE.Mesh(
+        new THREE.BoxGeometry(7.2, 0.08, 3.6),
+        new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.88 })
+      );
+      greenZone.position.set(-7.6, 0.01, 6.2);
+      targetGroup.add(greenZone);
+      targetGroup.add(createMicroLabel('Area Verde / Zona Seg.', -7.6, 1.9, 6.2, '#22c55e'));
+
+      // Exterior visitor parking apron on SE edge
+      for (var mx = 0.5; mx <= 7.5; mx += 1.65) {
+        var mb = createParkingBayMesh(1.32, 1.95, null, stallTexDefault, 0);
+        mb.group.position.set(mx, 0.03, 6.2);
+        targetGroup.add(mb.group);
+      }
+
+      [[-10.2, 5.2], [-9.2, 7.2], [-5.2, 7.0], [9.8, 5.8], [9.8, -4.4], [-10.2, -4.4]].forEach(function (pt) {
+        targetGroup.add(createTreeMesh(pt[0], 0.01, pt[1], 0.95));
+      });
+    } else {
+      // Clean generic site surround for future communities
+      var genLot = new THREE.Mesh(
+        new THREE.BoxGeometry(22, 0.08, 16),
+        new THREE.MeshStandardMaterial({ color: 0x0e241b, roughness: 0.9, transparent: true, opacity: 0.65 })
+      );
+      genLot.position.set(0, -0.04, 0);
+      targetGroup.add(genLot);
+      [[-9.5, 6.4], [-9.5, -6.4], [9.5, 6.4], [9.5, -6.4]].forEach(function (pt) {
+        targetGroup.add(createTreeMesh(pt[0], 0.01, pt[1], 0.9));
+      });
+    }
   }
 
   function updateCameraTransform() {
@@ -649,6 +1162,10 @@
     var planosAll = payload.planosAll || [];
     var equiposAll = payload.equiposAll || [];
 
+    var stallTexDefault = createParkingStallTexture(false);
+    var stallTexHi = createParkingStallTexture(true);
+    var crosswalkTex = createCrosswalkTexture();
+
     var maxGc = 0;
     if (activeLayer === 'gc') {
       niveles.forEach(function (nv) {
@@ -660,7 +1177,6 @@
       });
     }
 
-    // Separate structural towers vs exterior site levels ("EXT" / Areas Comunes)
     var structuralTowers = [];
     niveles.forEach(function (nv) {
       if (!isExteriorLevel(nv) && nv.torre && structuralTowers.indexOf(nv.torre) === -1) {
@@ -670,10 +1186,9 @@
     var multiTower = structuralTowers.length >= 2 && (!payload.selectedTower || payload.selectedTower === 'ALL');
 
     var rankedItems = niveles.map(function (nv, idx) {
-      var ext = isExteriorLevel(nv);
       return {
         nv: nv,
-        ext: ext,
+        ext: isExteriorLevel(nv),
         rank: parseFloorRank(nv, idx),
         torre: nv.torre || '',
       };
@@ -682,8 +1197,11 @@
     var minRank = Infinity;
     var maxRank = -Infinity;
     var totalHabs = 0;
+    var extItem = null;
     rankedItems.forEach(function (it) {
-      if (!it.ext) {
+      if (it.ext) {
+        extItem = it;
+      } else {
         if (it.rank < minRank) minRank = it.rank;
         if (it.rank > maxRank) maxRank = it.rank;
       }
@@ -693,174 +1211,77 @@
     if (!isFinite(minRank)) minRank = 1;
     if (!isFinite(maxRank)) maxRank = 1;
 
-    // Ground site plane & subtle perimeter lot
-    var groundW = multiTower ? 38 : 24;
-    var groundD = multiTower ? 22 : 18;
-    var gridHelper = new THREE.GridHelper(groundW, multiTower ? 28 : 18, 0x3b8a64, 0x163829);
-    gridHelper.position.y = -0.02;
+    // Ground architectural grid
+    var gridSize = isAnibal || multiTower ? 50 : 28;
+    var gridHelper = new THREE.GridHelper(gridSize, 28, 0x3b8a64, 0x163829);
+    gridHelper.position.y = -0.06;
     rootGroup.add(gridHelper);
-
-    var groundPlateGeo = new THREE.PlaneGeometry(groundW, groundD);
-    var groundPlateMat = new THREE.MeshStandardMaterial({
-      color: 0x0a2117,
-      roughness: 0.92,
-      metalness: 0.05,
-      transparent: true,
-      opacity: 0.62,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    var groundPlate = new THREE.Mesh(groundPlateGeo, groundPlateMat);
-    groundPlate.rotation.x = -Math.PI / 2;
-    groundPlate.position.y = -0.04;
-    groundPlate.receiveShadow = true;
-    rootGroup.add(groundPlate);
-
-    // Street indicator strip along south front (Calle Aníbal Pinto / Calle Castellón)
-    var streetGeo = new THREE.PlaneGeometry(groundW, 1.9);
-    var streetMat = new THREE.MeshBasicMaterial({
-      color: 0x111f26,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    var streetMesh = new THREE.Mesh(streetGeo, streetMat);
-    streetMesh.rotation.x = -Math.PI / 2;
-    streetMesh.position.set(0, -0.01, groundD / 2 - 1.2);
-    rootGroup.add(streetMesh);
-
-    // Hillside sloped wall cue for Montemare subterranean levels
-    if (isMontemare && minRank < 0) {
-      var hillGeo = new THREE.BoxGeometry(16.6, Math.abs(minRank) * BASE_GAP + 0.5, 0.35);
-      var hillMat = new THREE.MeshStandardMaterial({
-        color: 0x1a3629,
-        roughness: 0.9,
-        transparent: true,
-        opacity: 0.36,
-      });
-      var hillWall = new THREE.Mesh(hillGeo, hillMat);
-      hillWall.position.set(0, (minRank * BASE_GAP) / 2 - 0.35, 3.6);
-      rootGroup.add(hillWall);
-    }
 
     // Map tower X spacing
     var towerPositions = {};
     if (multiTower) {
-      var spacing = 16.8;
+      var spacing = 17.0;
       var startX = -((structuralTowers.length - 1) * spacing) / 2;
       structuralTowers.forEach(function (t, i) {
         towerPositions[t] = startX + i * spacing;
       });
     }
 
-    // Track tower bounds to build continuous shafts, rooftops & animated elevators
+    // Site & common areas layer (separately toggleable via siteGroup.visible)
+    siteGroup = new THREE.Group();
+    siteGroup.visible = !!camState.showSite;
+    buildExteriorSitePlan(siteGroup, {
+      isAnibal: isAnibal,
+      isMontemare: isMontemare,
+      multiTower: multiTower,
+      towerPositions: towerPositions,
+      structuralTowers: structuralTowers,
+      extItem: extItem,
+      finMap: finMap,
+      activePer: activePer,
+      activeLayer: activeLayer,
+      maxGc: maxGc,
+      stallTexDefault: stallTexDefault,
+      stallTexHi: stallTexHi,
+      crosswalkTex: crosswalkTex,
+    });
+    rootGroup.add(siteGroup);
+
+    // Hillside retaining wall cue for Montemare subterranean levels
+    if (isMontemare && minRank < 0) {
+      var hillGeo = new THREE.BoxGeometry(16.2, Math.abs(minRank) * BASE_GAP + 0.5, 0.35);
+      var hillMat = new THREE.MeshStandardMaterial({
+        color: 0x1a3629,
+        roughness: 0.9,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      });
+      var hillWall = new THREE.Mesh(hillGeo, hillMat);
+      hillWall.position.set(0, (minRank * BASE_GAP) / 2 - 0.35, 3.6);
+      rootGroup.add(hillWall);
+    }
+
     var towerStats = {};
     var slabWidthDefault = multiTower || isAnibal ? 14.4 : 13.8;
     var slabDepthDefault = multiTower || isAnibal ? 5.6 : 5.8;
 
     rankedItems.forEach(function (item) {
+      if (item.ext) return; // Handled spatially inside siteGroup with perimeter parking & common areas!
+
       var nv = item.nv;
       var units = nv.unidades || [];
       var stats = summarizeUnits(units);
       var levelPlanos = planosAll.filter(function (p) { return planMatchesNivel(p.nivel, nv.nivel); });
       var hasPlanos = levelPlanos.length > 0;
       var isSelected = String(nv.nivel) === String(selectedLevel);
-      var isSub = !item.ext && item.rank < 0;
+      var isSub = item.rank < 0;
 
-      // Exterior courtyard level ("EXT" on Aníbal Pinto)
-      if (item.ext) {
-        var extGroup = new THREE.Group();
-        extGroup.position.set(0, 0.03, 0);
-
-        var padGeo = new THREE.BoxGeometry(multiTower ? 34.4 : 18, 0.14, 15.5);
-        var padMat = new THREE.MeshStandardMaterial({
-          color: isSelected ? 0x164431 : 0x0f271d,
-          roughness: 0.85,
-          transparent: true,
-          opacity: 0.72,
-        });
-        var padMesh = new THREE.Mesh(padGeo, padMat);
-        padMesh.receiveShadow = true;
-        padMesh.userData = {
-          type: 'floor',
-          nivel: String(nv.nivel),
-          codigoCorto: nv.codigoCorto || 'Nivel 1 · Ext.',
-          nombre: nv.nombre || 'Emplazamiento y Áreas Comunes',
-          uso: nv.uso || '',
-          torre: nv.torre || '',
-          breakdown: formatBreakdownText(stats),
-          planosCount: levelPlanos.length,
-        };
-        extGroup.add(padMesh);
-        interactiveMeshes.push(padMesh);
-
-        var padEdges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(padGeo),
-          new THREE.LineBasicMaterial({ color: isSelected ? 0x7ce089 : 0x2b5e47, transparent: true, opacity: 0.7 })
-        );
-        extGroup.add(padEdges);
-
-        // Architectural Quincho / Terraza Panorámica pavilion behind Torre A (Planta de conjunto 2º nivel.jpg)
-        if (isAnibal) {
-          var qx = multiTower ? (towerPositions[structuralTowers[0]] || -8.4) : -4.2;
-          var qGeo = new THREE.BoxGeometry(5.6, 0.95, 2.2);
-          var qMat = new THREE.MeshStandardMaterial({ color: 0x1f5f47, roughness: 0.55, metalness: 0.15 });
-          var qMesh = new THREE.Mesh(qGeo, qMat);
-          qMesh.position.set(qx, 0.52, -5.2);
-          qMesh.castShadow = true;
-          extGroup.add(qMesh);
-
-          var qRoofGeo = new THREE.BoxGeometry(6.0, 0.14, 2.5);
-          var qRoofMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.35 });
-          var qRoof = new THREE.Mesh(qRoofGeo, qRoofMat);
-          qRoof.position.set(qx, 1.05, -5.2);
-          extGroup.add(qRoof);
-        }
-
-        // Exterior parking bays and bodegas on street plane
-        var extPlacements = layoutUnitsArchitectural(units, 34, 15, false, 0, true);
-        extPlacements.forEach(function (pl) {
-          var fu = finMap[extractUnitFinKey(pl.unit.codigo)];
-          var h = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
-          var col = getUnitColor(pl.unit, fu, h, activeLayer, maxGc);
-          var uH = pl.kind === 'estac' ? 0.08 : 0.48;
-          var uGeo = new THREE.BoxGeometry(pl.w, uH, pl.d);
-          var uMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.72, metalness: 0.12 });
-          var uMesh = new THREE.Mesh(uGeo, uMat);
-          uMesh.position.set(pl.x, uH / 2 + 0.09, pl.z);
-          uMesh.userData = {
-            type: 'unit',
-            nivel: String(nv.nivel),
-            unitCode: String(pl.unit.codigo || ''),
-            destino: pl.unit.destino || 'Área Común',
-            m2: pl.unit.m2 || '',
-            hasFin: !!fu,
-            mora: h ? hVal(h, 'mesesMora', 'mm') : null,
-            saldo: h ? hVal(h, 'saldoPendiente', 'sp') : null,
-            totalMes: h ? hVal(h, 'totalMes', 'tm') : null,
-          };
-          extGroup.add(uMesh);
-          interactiveMeshes.push(uMesh);
-        });
-
-        rootGroup.add(extGroup);
-        floorRecords.push({
-          group: extGroup,
-          rank: 0,
-          nivel: String(nv.nivel),
-          isExterior: true,
-          baseTargetZ: 0,
-        });
-        return;
-      }
-
-      // Structural building floor
       var tName = item.torre || '__SINGLE__';
       var xOffset = multiTower ? (towerPositions[tName] || 0) : 0;
       var slabW = slabWidthDefault;
       var slabD = slabDepthDefault;
-      var slabH = 0.24;
+      var slabH = 0.20;
 
       var shaftCountForTower = isMontemare ? 1 : (isAnibal ? 2 : 1);
       if (!isAnibal && !isMontemare && equiposAll.filter(function (e) { return norm(e.nombre).indexOf('ascensor') !== -1; }).length >= 2) {
@@ -880,15 +1301,13 @@
         isSelected
       );
 
-      var slabSideHex = isSelected ? 0x205d42 : (isSub ? 0x1a2b34 : 0xcbd5e1);
+      var slabSideHex = isSelected ? 0x205d42 : (isSub ? 0x1e2e36 : 0xcbd5e1);
       var sideMat = new THREE.MeshStandardMaterial({
         color: slabSideHex,
-        roughness: 0.68,
+        roughness: 0.65,
         metalness: 0.14,
         transparent: isSub,
-        opacity: isSub ? 0.86 : 0.98,
-        emissive: isSelected ? 0x12472f : 0x000000,
-        emissiveIntensity: isSelected ? 0.45 : 0,
+        opacity: isSub ? 0.85 : 0.96,
       });
       var topMat = new THREE.MeshStandardMaterial({
         map: tex,
@@ -900,7 +1319,6 @@
 
       var slabGeo = new THREE.BoxGeometry(slabW, slabH, slabD);
       var slabMesh = new THREE.Mesh(slabGeo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
-      slabMesh.castShadow = !isSub;
       slabMesh.receiveShadow = true;
       slabMesh.userData = {
         type: 'floor',
@@ -915,27 +1333,28 @@
       floorGroup.add(slabMesh);
       interactiveMeshes.push(slabMesh);
 
-      var edgeColor = isSelected ? 0x7ce089 : (activeLayer === 'planos' && hasPlanos ? 0x38bdf8 : 0x475569);
+      var edgeColor = isSelected ? 0x7ce089 : (activeLayer === 'planos' && hasPlanos ? 0x38bdf8 : 0x64748b);
       var slabEdge = new THREE.LineSegments(
         new THREE.EdgesGeometry(slabGeo),
-        new THREE.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: isSelected ? 1 : 0.55 })
+        new THREE.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: isSelected ? 1 : 0.62 })
       );
       floorGroup.add(slabEdge);
 
-      // Architectural structural facade pilasters (SOA + Fluxá & Haas white vertical ribs)
+      // Slim vertical architectural structural columns (let you see right inside the floor)
       var pillarCoords = [
-        [-slabW / 2 + 0.14, -slabD / 2 + 0.14],
-        [slabW / 2 - 0.14, -slabD / 2 + 0.14],
-        [-slabW / 2 + 0.14, slabD / 2 - 0.14],
-        [slabW / 2 - 0.14, slabD / 2 - 0.14],
-        [-1.35, slabD / 2 - 0.14],
-        [1.35, slabD / 2 - 0.14],
+        [-slabW / 2 + 0.12, -slabD / 2 + 0.12],
+        [slabW / 2 - 0.12, -slabD / 2 + 0.12],
+        [-slabW / 2 + 0.12, slabD / 2 - 0.12],
+        [slabW / 2 - 0.12, slabD / 2 - 0.12],
+        [-1.35, -slabD / 2 + 0.12],
+        [1.35, -slabD / 2 + 0.12],
       ];
-      var pilGeo = new THREE.BoxGeometry(0.22, BASE_GAP - 0.15, 0.22);
+      var pilGeo = new THREE.BoxGeometry(0.16, BASE_GAP - 0.12, 0.16);
       var pilMat = new THREE.MeshStandardMaterial({
         color: isSelected ? 0x7ce089 : 0xe2e8f0,
-        roughness: 0.45,
-        metalness: 0.15,
+        roughness: 0.4,
+        transparent: true,
+        opacity: 0.72,
       });
       pillarCoords.forEach(function (pt) {
         var pil = new THREE.Mesh(pilGeo, pilMat);
@@ -943,33 +1362,63 @@
         floorGroup.add(pil);
       });
 
-      // Architectural placement of every unit on this floor
-      var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, item.rank, false);
+      // Architectural units + parking + service blocks
+      var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, item.rank);
       placements.forEach(function (pl) {
+        if (pl.isServiceBlock) {
+          var svcMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(pl.w, 0.88, pl.d),
+            new THREE.MeshStandardMaterial({ color: 0x64748b, transparent: true, opacity: 0.30, depthWrite: false })
+          );
+          svcMesh.position.set(pl.x, slabH / 2 + 0.45, pl.z);
+          svcMesh.add(new THREE.LineSegments(
+            new THREE.EdgesGeometry(new THREE.BoxGeometry(pl.w, 0.88, pl.d)),
+            new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.55 })
+          ));
+          floorGroup.add(svcMesh);
+          return;
+        }
+
         var fu = finMap[extractUnitFinKey(pl.unit.codigo)];
         var h = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
         var col = getUnitColor(pl.unit, fu, h, activeLayer, maxGc);
 
-        var isHab = pl.kind === 'apt' || pl.kind === 'office';
-        var uH = isHab ? 1.06 : (pl.kind === 'bodega' ? 0.44 : 0.06);
-        var uGeo = new THREE.BoxGeometry(pl.w, uH, pl.d);
-        var uMat = new THREE.MeshStandardMaterial({
-          color: col,
-          roughness: isHab ? 0.42 : 0.72,
-          metalness: isHab ? 0.16 : 0.1,
-          transparent: isSub,
-          opacity: isSub ? 0.84 : 0.96,
-          emissive: (activeLayer === 'morosidad' && h && hVal(h, 'mesesMora', 'mm') >= 3) ? 0x5c0b0b : 0x000000,
-          emissiveIntensity: 0.48,
-        });
-        var uMesh = new THREE.Mesh(uGeo, uMat);
-        uMesh.position.set(pl.x, slabH / 2 + uH / 2 + 0.02, pl.z);
-        uMesh.castShadow = isHab && !isSub;
-        uMesh.receiveShadow = true;
+        if (pl.kind === 'estac') {
+          var bay = createParkingBayMesh(pl.w, pl.d, 0x38bdf8, stallTexDefault, 0);
+          bay.group.position.set(pl.x, slabH / 2 + 0.03, pl.z);
+          bay.hitMesh.userData = {
+            type: 'unit',
+            nivel: String(nv.nivel),
+            unitCode: String(pl.unit.codigo || ''),
+            destino: pl.unit.destino || 'Estacionamiento',
+            m2: pl.unit.m2 || '',
+            hasFin: !!fu,
+            mora: h ? hVal(h, 'mesesMora', 'mm') : null,
+            saldo: h ? hVal(h, 'saldoPendiente', 'sp') : null,
+            totalMes: h ? hVal(h, 'totalMes', 'tm') : null,
+          };
+          floorGroup.add(bay.group);
+          interactiveMeshes.push(bay.hitMesh);
+          return;
+        }
 
-        var moraNum = h ? hVal(h, 'mesesMora', 'mm') : null;
-        var saldoNum = h ? hVal(h, 'saldoPendiente', 'sp') : null;
-        var totalMesNum = h ? hVal(h, 'totalMes', 'tm') : null;
+        var isHab = pl.kind === 'apt' || pl.kind === 'office';
+        var uH = isHab ? 1.04 : 0.44;
+        var isCritMora = activeLayer === 'morosidad' && h && hVal(h, 'mesesMora', 'mm') >= 3;
+        var uMesh = addTranslucentUnitGroup(floorGroup, {
+          w: pl.w,
+          h: uH,
+          d: pl.d,
+          x: pl.x,
+          yBase: slabH / 2,
+          z: pl.z,
+          color: col,
+          kind: pl.kind,
+          facing: pl.facing || 1,
+          isSub: isSub,
+          highlightEmissive: isCritMora,
+          edgeColor: isSelected ? 0x7ce089 : (isCritMora ? 0xfca5a5 : 0xd1fae5),
+        });
 
         uMesh.userData = {
           type: 'unit',
@@ -979,45 +1428,26 @@
           m2: pl.unit.m2 || '',
           prorrateoPct: pl.unit.prorrateoPct || '',
           hasFin: !!fu,
-          mora: moraNum,
-          saldo: saldoNum,
-          totalMes: totalMesNum,
+          mora: h ? hVal(h, 'mesesMora', 'mm') : null,
+          saldo: h ? hVal(h, 'saldoPendiente', 'sp') : null,
+          totalMes: h ? hVal(h, 'totalMes', 'tm') : null,
         };
-        floorGroup.add(uMesh);
         interactiveMeshes.push(uMesh);
-
-        // Add exterior window band & cantilevered balcony + glass railing for apartments/offices
-        if (isHab) {
-          var winGeo = new THREE.BoxGeometry(pl.w * 0.78, 0.44, pl.d + 0.04);
-          var winMat = new THREE.MeshStandardMaterial({
-            color: pl.kind === 'office' ? 0x0ea5e9 : 0x1e293b,
-            roughness: 0.15,
-            metalness: 0.72,
-          });
-          var winBand = new THREE.Mesh(winGeo, winMat);
-          winBand.position.set(pl.x, slabH / 2 + uH * 0.62, pl.z);
-          floorGroup.add(winBand);
-
-          var balcZ = pl.z + pl.facing * (pl.d / 2 + 0.19);
-          var balcGeo = new THREE.BoxGeometry(pl.w * 0.72, 0.08, 0.34);
-          var balcMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55 });
-          var balcSlab = new THREE.Mesh(balcGeo, balcMat);
-          balcSlab.position.set(pl.x, slabH / 2 + 0.06, balcZ);
-          floorGroup.add(balcSlab);
-
-          var railGeo = new THREE.BoxGeometry(pl.w * 0.72, 0.24, 0.04);
-          var railMat = new THREE.MeshStandardMaterial({
-            color: 0x38bdf8,
-            transparent: true,
-            opacity: 0.42,
-            roughness: 0.15,
-            metalness: 0.5,
-          });
-          var railMesh = new THREE.Mesh(railGeo, railMat);
-          railMesh.position.set(pl.x, slabH / 2 + 0.22, balcZ + pl.facing * 0.15);
-          floorGroup.add(railMesh);
-        }
       });
+
+      // Montemare P-3 internal common zones cue (Conserjeria, Multiuso, Bombas)
+      if (isMontemare && item.rank === -3) {
+        var rooms = new THREE.Mesh(
+          new THREE.BoxGeometry(4.2, 0.72, 1.3),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, depthWrite: false })
+        );
+        rooms.position.set(-4.2, slabH / 2 + 0.38, 1.9);
+        rooms.add(new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(4.2, 0.72, 1.3)),
+          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6 })
+        ));
+        floorGroup.add(rooms);
+      }
 
       rootGroup.add(floorGroup);
       floorRecords.push({
@@ -1043,32 +1473,30 @@
       }
     });
 
-    // Build rooftop penthouses/parapets, tower labels, and LIVE ANIMATED ELEVATORS per tower
+    // Rooftop parapets, labels, and LIVE ANIMATED ELEVATORS per tower
     var totalElevators = 0;
     Object.keys(towerStats).forEach(function (tKey, tIdx) {
       var ts = towerStats[tKey];
 
-      // Roof cornice / parapet cap slab on top floor
       var roofGroup = new THREE.Group();
       roofGroup.position.x = ts.x;
-      var parapetGeo = new THREE.BoxGeometry(slabWidthDefault + 0.35, 0.22, slabDepthDefault + 0.35);
-      var parapetMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5, metalness: 0.2 });
-      var parapetMesh = new THREE.Mesh(parapetGeo, parapetMat);
+      var parapetGeo = new THREE.BoxGeometry(slabWidthDefault + 0.3, 0.16, slabDepthDefault + 0.3);
+      var parapetMesh = new THREE.Mesh(
+        parapetGeo,
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, transparent: true, opacity: 0.68 })
+      );
       roofGroup.add(parapetMesh);
 
-      var roofDeckGeo = new THREE.BoxGeometry(slabWidthDefault - 0.15, 0.14, slabDepthDefault - 0.15);
-      var roofDeckMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
-      var roofDeck = new THREE.Mesh(roofDeckGeo, roofDeckMat);
-      roofDeck.position.y = 0.08;
-      roofGroup.add(roofDeck);
-
-      // Rooftop elevator machine penthouse
-      var machW = ts.shaftCount >= 2 ? 2.5 : 1.5;
-      var machGeo = new THREE.BoxGeometry(machW, 0.95, 1.7);
-      var machMat = new THREE.MeshStandardMaterial({ color: 0xd6bfa2, roughness: 0.55 });
-      var machMesh = new THREE.Mesh(machGeo, machMat);
-      machMesh.position.set(0, 0.55, 0);
-      machMesh.castShadow = true;
+      var machW = ts.shaftCount >= 2 ? 2.4 : 1.45;
+      var machMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(machW, 0.85, 1.6),
+        new THREE.MeshStandardMaterial({ color: 0xd6bfa2, roughness: 0.5, transparent: true, opacity: 0.62, depthWrite: false })
+      );
+      machMesh.position.set(0, 0.5, 0);
+      machMesh.add(new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(machW, 0.85, 1.6)),
+        new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.65 })
+      ));
       roofGroup.add(machMesh);
 
       rootGroup.add(roofGroup);
@@ -1079,9 +1507,8 @@
         baseTargetZ: 0,
       });
 
-      // Tower floating label (when multi-tower)
       if (multiTower) {
-        var sprite = createTextSprite(ts.label.toUpperCase(), '#7ce089');
+        var sprite = createTextSprite(ts.label.toUpperCase(), '#7ce089', false);
         sprite.position.set(ts.x, 0, 0);
         rootGroup.add(sprite);
         floorRecords.push({
@@ -1092,34 +1519,30 @@
         });
       }
 
-      // Build continuous glass elevator shafts & glowing moving cabins
       var sCount = ts.shaftCount || 1;
       totalElevators += sCount;
-      var shaftGap = 0.72;
+      var shaftGap = 0.70;
       var shaftStartX = ts.x - ((sCount - 1) * shaftGap) / 2;
 
       for (var s = 0; s < sCount; s++) {
         var sx = shaftStartX + s * shaftGap;
 
-        // Glass shaft casing (unit height 1; dynamically scaled in updateElevatorPositions)
-        var shaftGeo = new THREE.BoxGeometry(0.56, 1, 0.72);
+        var shaftGeo = new THREE.BoxGeometry(0.54, 1, 0.70);
         var shaftMat = new THREE.MeshStandardMaterial({
           color: 0x38bdf8,
           transparent: true,
           opacity: 0.16,
-          roughness: 0.15,
-          metalness: 0.65,
+          roughness: 0.12,
+          metalness: 0.6,
           depthWrite: false,
         });
         var shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
         shaftMesh.position.set(sx, 0, 0);
-        rootGroup.add(shaftMesh);
-
-        var shaftWire = new THREE.LineSegments(
+        shaftMesh.add(new THREE.LineSegments(
           new THREE.EdgesGeometry(shaftGeo),
-          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42 })
-        );
-        shaftMesh.add(shaftWire);
+          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+        ));
+        rootGroup.add(shaftMesh);
 
         elevatorShafts.push({
           mesh: shaftMesh,
@@ -1127,13 +1550,12 @@
           maxRank: ts.maxRank + 0.85,
         });
 
-        // Glowing elevator cabin
-        var cabGeo = new THREE.BoxGeometry(0.46, 0.74, 0.60);
+        var cabGeo = new THREE.BoxGeometry(0.44, 0.76, 0.58);
         var cabMat = new THREE.MeshStandardMaterial({
           color: 0xfef08a,
           emissive: 0x22c55e,
-          emissiveIntensity: 0.9,
-          roughness: 0.22,
+          emissiveIntensity: 0.95,
+          roughness: 0.2,
           metalness: 0.35,
         });
         var cabMesh = new THREE.Mesh(cabGeo, cabMat);
@@ -1156,7 +1578,7 @@
       }
     });
 
-    // Equipment 3D status beacons on 'equipos' layer
+    // Equipment 3D beacons on 'equipos' layer
     if (activeLayer === 'equipos' && equiposAll.length > 0) {
       equiposAll.forEach(function (eq, idx) {
         var sem = norm(eq.semaforo && eq.semaforo.estado);
@@ -1165,9 +1587,10 @@
         var eqX = multiTower ? ((idx % 2 === 0 ? -1 : 1) * 8.4) : ((idx % 4 - 1.5) * 3.1);
         var eqZ = slabDepthDefault / 2 + 1.05;
 
-        var bGeo = new THREE.OctahedronGeometry(0.46, 0);
-        var bMat = new THREE.MeshBasicMaterial({ color: bColor });
-        var bMesh = new THREE.Mesh(bGeo, bMat);
+        var bMesh = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.46, 0),
+          new THREE.MeshBasicMaterial({ color: bColor })
+        );
         bMesh.position.set(eqX, rankToY(bRank, explodeFactor) + 0.85, eqZ);
         bMesh.userData = {
           type: 'equipment',
@@ -1181,7 +1604,6 @@
       });
     }
 
-    // Update top-left architectural HUD
     var towerCount = Object.keys(towerStats).length;
     var rangeTxt = minRank < 0 ? (minRank + ' a ' + maxRank) : ('1 a ' + maxRank);
     updateHud(
@@ -1191,13 +1613,12 @@
       totalElevators + (totalElevators === 1 ? ' ascensor activo' : ' ascensores activos')
     );
 
-    // Center vertical camera only when building or tower scope changes
     var sceneSig = String((payload && payload.edificioId) || '') + '|' + String((payload && payload.selectedTower) || 'ALL') + '|' + niveles.length;
     if (sceneSig !== lastSceneSignature) {
       lastSceneSignature = sceneSig;
       var midRank = (minRank + maxRank) / 2;
       camState.targetY = Math.max(0.8, midRank * (BASE_GAP + explodeFactor * EXPLODE_EXTRA_GAP));
-      camState.radius = Math.max(24, Math.min(48, (maxRank - minRank) * 2.25 + (multiTower ? 18 : 10)));
+      camState.radius = Math.max(26, Math.min(54, (maxRank - minRank) * 2.3 + (multiTower || isAnibal ? 22 : 11)));
     }
 
     applyPositionsImmediate();
@@ -1207,9 +1628,7 @@
   function applyPositionsImmediate() {
     floorRecords.forEach(function (rec) {
       rec.group.position.y = rankToY(rec.rank, explodeFactor);
-      if (!rec.isSprite && !rec.isExterior) {
-        rec.group.position.z = rec.baseTargetZ;
-      }
+      if (!rec.isSprite) rec.group.position.z = rec.baseTargetZ;
     });
     updateElevators((Date.now() - clockStart) * 0.001);
     beaconRecords.forEach(function (b) {
@@ -1229,7 +1648,6 @@
     elevatorCabins.forEach(function (cab) {
       var minY = rankToY(cab.minRank, explodeFactor) + 0.55;
       var maxY = rankToY(cab.maxRank, explodeFactor) + 0.55;
-      // Smooth wave with brief floor-stop dwells near endpoints
       var rawWave = Math.sin(elapsedSec * cab.speed + cab.phase);
       var eased = Math.tanh(rawWave * 1.85) / Math.tanh(1.85);
       var normT = (eased + 1) * 0.5;
@@ -1392,7 +1810,7 @@
 
     domEl.addEventListener('wheel', function (e) {
       e.preventDefault();
-      camState.radius = Math.max(11, Math.min(68, camState.radius + (e.deltaY > 0 ? 1.9 : -1.9)));
+      camState.radius = Math.max(11, Math.min(72, camState.radius + (e.deltaY > 0 ? 2.0 : -2.0)));
       updateCameraTransform();
     }, { passive: false });
   }
@@ -1418,7 +1836,7 @@
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (THREE.ACESFilmicToneMapping) {
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.12;
+      renderer.toneMappingExposure = 1.15;
     }
 
     containerEl.innerHTML = '';
@@ -1440,30 +1858,30 @@
     });
 
     scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x091912, 0.0085);
+    scene.fog = new THREE.FogExp2(0x091912, 0.0075);
 
     var w = Math.max(300, containerEl.clientWidth);
     var h = Math.max(440, containerEl.clientHeight);
-    camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 280);
+    camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 300);
 
-    var hemi = new THREE.HemisphereLight(0xecfdf5, 0x091912, 0.78);
+    var hemi = new THREE.HemisphereLight(0xecfdf5, 0x091912, 0.85);
     scene.add(hemi);
 
-    var keyLight = new THREE.DirectionalLight(0xfffbeb, 0.92);
-    keyLight.position.set(22, 38, 26);
+    var keyLight = new THREE.DirectionalLight(0xfffbeb, 0.90);
+    keyLight.position.set(24, 42, 28);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.width = 1024;
     keyLight.shadow.mapSize.height = 1024;
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 110;
-    keyLight.shadow.camera.left = -26;
-    keyLight.shadow.camera.right = 26;
-    keyLight.shadow.camera.top = 28;
-    keyLight.shadow.camera.bottom = -18;
+    keyLight.shadow.camera.far = 120;
+    keyLight.shadow.camera.left = -30;
+    keyLight.shadow.camera.right = 30;
+    keyLight.shadow.camera.top = 30;
+    keyLight.shadow.camera.bottom = -20;
     scene.add(keyLight);
 
-    var rimLight = new THREE.DirectionalLight(0x38bdf8, 0.42);
-    rimLight.position.set(-24, 18, -22);
+    var rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    rimLight.position.set(-26, 20, -24);
     scene.add(rimLight);
 
     rootGroup = new THREE.Group();
@@ -1502,6 +1920,9 @@
     if (typeof payload.autoRotate === 'boolean') {
       camState.autoRotate = payload.autoRotate;
     }
+    if (typeof payload.showSite === 'boolean') {
+      camState.showSite = payload.showSite;
+    }
     rebuildScene(payload);
     resize();
     if (isActive && !rafId) animateLoop();
@@ -1516,6 +1937,11 @@
     camState.autoRotate = !!enabled;
   }
 
+  function setShowSite(enabled) {
+    camState.showSite = !!enabled;
+    if (siteGroup) siteGroup.visible = camState.showSite;
+  }
+
   function setCameraPreset(preset) {
     if (preset === 'front') {
       camState.azimuth = 0.02;
@@ -1524,8 +1950,8 @@
       camState.azimuth = 0.01;
       camState.polar = 0.24;
     } else {
-      camState.azimuth = 0.62;
-      camState.polar = 1.04;
+      camState.azimuth = 0.64;
+      camState.polar = 1.02;
     }
     if (preset === 'reset' && lastPayload) {
       lastSceneSignature = '';
@@ -1559,6 +1985,7 @@
     scene = null;
     camera = null;
     rootGroup = null;
+    siteGroup = null;
   }
 
   window.GcoBuilding3D = {
@@ -1566,6 +1993,7 @@
     update: update,
     setExplode: setExplode,
     setAutoRotate: setAutoRotate,
+    setShowSite: setShowSite,
     setCameraPreset: setCameraPreset,
     resize: resize,
     setActive: setActive,

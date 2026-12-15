@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261215f">
+  <link rel="stylesheet" href="intranet.css?v=20261215g">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -289,6 +289,7 @@
                   <button type="button" class="btn-ghost btn-sm" data-cam-3d="top">Planta</button>
                   <button type="button" class="btn-ghost btn-sm" data-cam-3d="reset" title="Centrar vista">Centrar</button>
                   <button type="button" class="btn-ghost btn-sm" id="btn-autorotate-3d">↻ Auto-giro</button>
+                  <button type="button" class="btn-ghost btn-sm active-3d" id="btn-site-3d" title="Mostrar u ocultar estacionamientos y espacios comunes">🌳 Entorno</button>
                 </div>
                 <label class="explode-control">
                   <span>Explotar <strong id="explode-3d-val">0%</strong></span>
@@ -860,8 +861,8 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261215f"></script>
-  <script src="building3d.js?v=20261215f"></script>
-  <script src="intranet.js?v=20261215f"></script>
+  <script src="../app/qrcode.min.js?v=20261215g"></script>
+  <script src="building3d.js?v=20261215g"></script>
+  <script src="intranet.js?v=20261215g"></script>
 </body>
 </html>
