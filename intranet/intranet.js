@@ -78,6 +78,7 @@
     explode3d: 0,
     autoRotate3d: false,
     showSite3d: true,
+    showMep3d: true,
     activeTab: 'edificio',
     planoSpecFilter: 'ALL',
     finPeriod: '',
@@ -2012,6 +2013,7 @@
             explodeFactor: (Number(state.explode3d) || 0) / 100,
             autoRotate: !!state.autoRotate3d,
             showSite: !!state.showSite3d,
+            showMep: !!state.showMep3d,
           });
         } else {
           state.buildingViewMode = 'list';
@@ -7385,6 +7387,13 @@
         state.showSite3d = !state.showSite3d;
         $('btn-site-3d').classList.toggle('active-3d', state.showSite3d);
         if (window.GcoBuilding3D) window.GcoBuilding3D.setShowSite(state.showSite3d);
+      });
+    }
+    if ($('btn-mep-3d')) {
+      $('btn-mep-3d').addEventListener('click', () => {
+        state.showMep3d = !state.showMep3d;
+        $('btn-mep-3d').classList.toggle('active-3d', state.showMep3d);
+        if (window.GcoBuilding3D) window.GcoBuilding3D.setShowMep(state.showMep3d);
       });
     }
 

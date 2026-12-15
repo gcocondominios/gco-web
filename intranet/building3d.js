@@ -11,6 +11,8 @@
   var camera = null;
   var rootGroup = null;
   var siteGroup = null;
+  var mepGroup = null;
+  var mepFloorGroups = [];
   var resizeObserver = null;
   var rafId = 0;
   var isActive = false;
@@ -26,6 +28,7 @@
     targetX: 0,
     autoRotate: false,
     showSite: true,
+    showMep: true,
     dragging: false,
     panning: false,
     startX: 0,
@@ -41,6 +44,10 @@
   var beaconRecords = [];
   var elevatorShafts = [];
   var elevatorCabins = [];
+  var redSecaPipes = [];
+  var hydraulicPulses = [];
+  var safetyRings = [];
+  var pulsingLeds = [];
   var hoveredHit = null;
   var explodeFactor = 0;
   var targetExplodeFactor = 0;
@@ -193,7 +200,7 @@
     if (kind === 'office') return 0x38bdf8;
     if (kind === 'bodega') return 0xf59e0b;
     if (kind === 'estac') return 0x475569;
-    return 0x6ee7b7; // Clean BIM architectural glass emerald-mint
+    return 0x6ee7b7;
   }
 
   function roundRect(ctx, x, y, w, h, r) {
@@ -215,7 +222,6 @@
     ctx.fillStyle = activeLayer === 'planos' && hasPlanos ? '#0c3034' : '#0f231b';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Fine blueprint grid
     ctx.strokeStyle = activeLayer === 'planos' && hasPlanos
       ? 'rgba(56, 189, 248, 0.24)'
       : 'rgba(124, 224, 137, 0.12)';
@@ -234,12 +240,10 @@
       ctx.stroke();
     }
 
-    // Perimeter border
     ctx.strokeStyle = isSelected ? '#7ce089' : (hasPlanos && activeLayer === 'planos' ? '#38bdf8' : 'rgba(226, 232, 240, 0.36)');
     ctx.lineWidth = 6;
     ctx.strokeRect(18, 18, canvas.width - 36, canvas.height - 36);
 
-    // Central protected corridor ("PASILLO PROTEGIDO")
     ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
     ctx.fillRect(36, canvas.height / 2 - 30, canvas.width - 72, 60);
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
@@ -248,24 +252,14 @@
     ctx.strokeRect(36, canvas.height / 2 - 30, canvas.width - 72, 60);
     ctx.setLineDash([]);
 
-    // North central vestíbulo / stairs opening on 2-elevator towers
     var sCount = Math.max(1, shaftCount || 1);
     if (sCount >= 2) {
       ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
       ctx.fillRect(canvas.width / 2 - 90, 26, 180, canvas.height / 2 - 26);
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
       ctx.strokeRect(canvas.width / 2 - 90, 26, 180, canvas.height / 2 - 26);
-      // Stair treads motif next to elevators
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
-      for (var st = 40; st < 170; st += 12) {
-        ctx.beginPath();
-        ctx.moveTo(canvas.width / 2 + 38, st);
-        ctx.lineTo(canvas.width / 2 + 80, st);
-        ctx.stroke();
-      }
     }
 
-    // Architectural elevator shaft boxes in central lobby
     var boxW = sCount >= 2 ? 42 : 56;
     var totalW = sCount * boxW + (sCount - 1) * 14;
     var startBx = canvas.width / 2 - totalW / 2;
@@ -285,7 +279,6 @@
       ctx.stroke();
     }
 
-    // Corner floor badge
     ctx.fillStyle = 'rgba(7, 17, 13, 0.90)';
     ctx.fillRect(28, canvas.height - 76, 250, 46);
     ctx.strokeStyle = isSelected ? '#7ce089' : (hasPlanos ? '#38bdf8' : '#7ce089');
@@ -319,7 +312,6 @@
     ctx.fillStyle = isHighlight ? '#1e3a4c' : '#18242e';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Crisp white painted parking U-bay lines
     ctx.strokeStyle = isHighlight ? '#7ce089' : 'rgba(241, 245, 249, 0.85)';
     ctx.lineWidth = 9;
     ctx.beginPath();
@@ -329,7 +321,6 @@
     ctx.lineTo(canvas.width - 10, canvas.height - 10);
     ctx.stroke();
 
-    // Subtle "P" / curb stop bar
     ctx.fillStyle = '#eab308';
     ctx.fillRect(26, 26, canvas.width - 52, 10);
 
@@ -357,11 +348,11 @@
 
   function createTextSprite(text, accentHex, small) {
     var canvas = document.createElement('canvas');
-    canvas.width = small ? 340 : 400;
+    canvas.width = small ? 360 : 400;
     canvas.height = small ? 64 : 84;
     var ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = 'rgba(8, 22, 16, 0.88)';
+    ctx.fillStyle = 'rgba(8, 22, 16, 0.90)';
     roundRect(ctx, 6, 8, canvas.width - 12, canvas.height - 16, small ? 14 : 18);
     ctx.fill();
 
@@ -371,16 +362,16 @@
     ctx.stroke();
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = (small ? 'bold 21px ' : 'bold 28px ') + 'Plus Jakarta Sans, Inter, sans-serif';
+    ctx.font = (small ? 'bold 20px ' : 'bold 28px ') + 'Plus Jakarta Sans, Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(text || '').slice(0, 26), canvas.width / 2, canvas.height / 2);
+    ctx.fillText(String(text || '').slice(0, 28), canvas.width / 2, canvas.height / 2);
 
     var tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
     var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     var sprite = new THREE.Sprite(mat);
-    sprite.scale.set(small ? 4.1 : 6.2, small ? 0.78 : 1.38, 1);
+    sprite.scale.set(small ? 4.3 : 6.2, small ? 0.78 : 1.38, 1);
     sprite.renderOrder = 25;
     return sprite;
   }
@@ -422,6 +413,54 @@
     return g;
   }
 
+  function createLampPostMesh(x, y, z) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+    var pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.06, 1.85, 6),
+      new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.55, roughness: 0.4 })
+    );
+    pole.position.y = 0.92;
+    g.add(pole);
+
+    var bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    bulb.position.y = 1.9;
+    g.add(bulb);
+    return g;
+  }
+
+  function createSafetyRingMesh(x, y, z, radius, labelText, detailText) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var ring = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.72, radius, 28),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    g.add(ring);
+
+    var disc = new THREE.Mesh(
+      new THREE.CircleGeometry(radius * 0.65, 24),
+      new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.userData = {
+      type: 'mep',
+      title: '🟢 ' + labelText,
+      subtitle: 'Zona de Seguridad / Punto de Reunión',
+      detail: detailText || 'Área libre para evacuación de residentes',
+    };
+    g.add(disc);
+    interactiveMeshes.push(disc);
+
+    safetyRings.push({ ring: ring });
+    return g;
+  }
+
   function createParkingBayMesh(w, d, accentColor, stallTex, rotY) {
     var bayGroup = new THREE.Group();
     if (rotY) bayGroup.rotation.y = rotY;
@@ -437,15 +476,306 @@
     bayGroup.add(padMesh);
 
     if (accentColor) {
-      var accentGeo = new THREE.EdgesGeometry(padGeo);
       var accentEdge = new THREE.LineSegments(
-        accentGeo,
+        new THREE.EdgesGeometry(padGeo),
         new THREE.LineBasicMaterial({ color: accentColor, transparent: true, opacity: 0.75 })
       );
       bayGroup.add(accentEdge);
     }
 
     return { group: bayGroup, hitMesh: padMesh };
+  }
+
+  // Detailed 3D Pump Room + 2 Water Tanks + Pump Array (3 in MM, 4 in AP)
+  function createPumpRoom3D(opts) {
+    var g = new THREE.Group();
+    g.position.set(opts.x, opts.y, opts.z);
+
+    var pumpCount = opts.pumpCount || 3;
+    var tankCount = opts.tankCount || 2;
+    var roomW = opts.w || 4.8;
+    var roomD = opts.d || 3.2;
+    var roomH = opts.h || 1.32;
+
+    // Room floor plinth
+    var plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(roomW, 0.08, roomD),
+      new THREE.MeshStandardMaterial({ color: 0x0f2933, roughness: 0.65 })
+    );
+    plinth.position.y = 0.04;
+    g.add(plinth);
+
+    // Translucent glass enclosure so pumps & tanks shine through
+    var shellGeo = new THREE.BoxGeometry(roomW, roomH, roomD);
+    var shell = new THREE.Mesh(
+      shellGeo,
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.16, depthWrite: false, roughness: 0.15 })
+    );
+    shell.position.y = roomH / 2 + 0.04;
+    shell.add(new THREE.LineSegments(
+      new THREE.EdgesGeometry(shellGeo),
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 })
+    ));
+    shell.userData = {
+      type: 'mep',
+      title: '💧 Sala de Bombas (' + pumpCount + ' bombas) + ' + tankCount + ' Estanques',
+      subtitle: opts.locationLabel || 'Central Hidráulica Agua Potable',
+      detail: opts.detail || (pumpCount + ' electrobombas centrífugas en bancada + colector presurizado'),
+    };
+    g.add(shell);
+    interactiveMeshes.push(shell);
+
+    // 2 Potable Water Tanks (translucent outer + glowing cyan water volume inside)
+    var tankSpacing = roomW * 0.24;
+    for (var t = 0; t < tankCount; t++) {
+      var tx = -roomW * 0.24 + t * tankSpacing;
+      var tz = -roomD * 0.18;
+      var waterMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.74, 1.15),
+        new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.55, transparent: true, opacity: 0.75 })
+      );
+      waterMesh.position.set(tx, 0.45, tz);
+      g.add(waterMesh);
+
+      var tankShell = new THREE.Mesh(
+        new THREE.BoxGeometry(1.06, 0.98, 1.26),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.22, depthWrite: false })
+      );
+      tankShell.position.set(tx, 0.56, tz);
+      tankShell.add(new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.06, 0.98, 1.26)),
+        new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.7 })
+      ));
+      g.add(tankShell);
+    }
+
+    // Pump Bench + Individual Pumps (3 in Montemare, 4 in Anibal Pinto)
+    var benchX = roomW * 0.20;
+    var benchLen = roomD * 0.76;
+    var bench = new THREE.Mesh(
+      new THREE.BoxGeometry(1.35, 0.12, benchLen),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.35 })
+    );
+    bench.position.set(benchX, 0.14, 0.1);
+    g.add(bench);
+
+    var pumpBodyMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, emissive: 0x0369a1, emissiveIntensity: 0.35, metalness: 0.45, roughness: 0.3 });
+    var motorMat = new THREE.MeshStandardMaterial({ color: 0x10b981, metalness: 0.5, roughness: 0.35 });
+    var stepZ = benchLen / Math.max(1, pumpCount);
+    var startPz = 0.1 - benchLen / 2 + stepZ / 2;
+
+    for (var p = 0; p < pumpCount; p++) {
+      var pz = startPz + p * stepZ;
+      var pBody = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.44, 10), pumpBodyMat);
+      pBody.rotation.z = Math.PI / 2;
+      pBody.position.set(benchX - 0.18, 0.36, pz);
+      g.add(pBody);
+
+      var pMotor = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.24, 10), motorMat);
+      pMotor.rotation.z = Math.PI / 2;
+      pMotor.position.set(benchX + 0.18, 0.36, pz);
+      g.add(pMotor);
+
+      // Vertical riser pipe into manifold
+      var riser = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.035, 0.48, 8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.4 })
+      );
+      riser.position.set(benchX - 0.26, 0.62, pz);
+      g.add(riser);
+    }
+
+    // Horizontal collector manifold across all pumps
+    var manifold = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, benchLen + 0.25, 10),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.55, metalness: 0.4 })
+    );
+    manifold.rotation.x = Math.PI / 2;
+    manifold.position.set(benchX - 0.26, 0.86, 0.1);
+    g.add(manifold);
+
+    // Animated hydraulic flow pulse spheres inside manifold
+    for (var hp = 0; hp < 2; hp++) {
+      var pulse = new THREE.Mesh(
+        new THREE.SphereGeometry(0.09, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xa5f3fc })
+      );
+      pulse.position.set(benchX - 0.26, 0.86, 0);
+      g.add(pulse);
+      hydraulicPulses.push({
+        mesh: pulse,
+        axis: 'z',
+        minPos: 0.1 - benchLen / 2,
+        maxPos: 0.1 + benchLen / 2,
+        phase: hp * Math.PI,
+      });
+    }
+
+    // Control cabinet + green operational LED
+    var panel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.62, 0.52),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4 })
+    );
+    panel.position.set(roomW / 2 - 0.16, 0.65, 0);
+    g.add(panel);
+
+    var led = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+    led.position.set(roomW / 2 - 0.05, 0.84, 0.12);
+    g.add(led);
+    pulsingLeds.push({ mesh: led, baseColor: 0x22c55e, phase: 0.4 });
+
+    g.add(createMicroLabel('Bombas (' + pumpCount + ') + ' + tankCount + ' Est.', 0, roomH + 0.65, 0, '#38bdf8'));
+    return g;
+  }
+
+  // Backup Diesel Generator (Aníbal Pinto)
+  function createGenerator3D(x, y, z) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var pad = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 0.08, 1.6),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 })
+    );
+    pad.position.y = 0.04;
+    g.add(pad);
+
+    var bodyGeo = new THREE.BoxGeometry(2.1, 1.05, 1.15);
+    var body = new THREE.Mesh(
+      bodyGeo,
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.38, metalness: 0.28 })
+    );
+    body.position.y = 0.60;
+    body.castShadow = true;
+    body.add(new THREE.LineSegments(
+      new THREE.EdgesGeometry(bodyGeo),
+      new THREE.LineBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.75 })
+    ));
+    body.userData = {
+      type: 'mep',
+      title: '⚡ Grupo Electrógeno + ATS',
+      subtitle: 'Respaldo Torre A y Torre B (Sector Técnico)',
+      detail: 'Alimenta ascensores de emergencia, bombas, portones, luces y cerco eléctrico',
+    };
+    g.add(body);
+    interactiveMeshes.push(body);
+
+    // Exhaust chimney pipe
+    var pipe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.065, 0.075, 0.9, 8),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.75, roughness: 0.3 })
+    );
+    pipe.position.set(-0.75, 1.32, 0);
+    g.add(pipe);
+
+    // Dark radiator louvers + ATS control window
+    var louver = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.56, 1.18),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 })
+    );
+    louver.position.set(0.45, 0.62, 0);
+    g.add(louver);
+
+    var led = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+    led.position.set(0, 0.92, 0.61);
+    g.add(led);
+    pulsingLeds.push({ mesh: led, baseColor: 0x22c55e, phase: 1.7 });
+
+    g.add(createMicroLabel('Generador + ATS', 0, 2.05, 0, '#eab308'));
+    return g;
+  }
+
+  // Main Electrical Board (TGE)
+  function createTgeCabinet3D(x, y, z, labelTxt, detailTxt) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var cabGeo = new THREE.BoxGeometry(0.95, 1.02, 0.42);
+    var cab = new THREE.Mesh(
+      cabGeo,
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.35 })
+    );
+    cab.position.y = 0.52;
+    cab.add(new THREE.LineSegments(
+      new THREE.EdgesGeometry(cabGeo),
+      new THREE.LineBasicMaterial({ color: 0xf59e0b })
+    ));
+    cab.userData = {
+      type: 'mep',
+      title: '⚡ Tablero General Eléctrico (TGE)',
+      subtitle: labelTxt || 'Corte Eléctrico General',
+      detail: detailTxt || 'Requiere guantes/zapatos dieléctricos para maniobra',
+    };
+    g.add(cab);
+    interactiveMeshes.push(cab);
+
+    var bolt = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 0.04), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+    bolt.position.set(0, 0.62, 0.22);
+    g.add(bolt);
+
+    g.add(createMicroLabel('Tablero TGE', 0, 1.48, 0, '#f59e0b'));
+    return g;
+  }
+
+  // Red Húmeda Fire Hose Reel Cabinet (per floor)
+  function createFireHoseCabinet3D(x, y, z, nivelLabel, sharedMats) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var box = new THREE.Mesh(sharedMats.hoseBoxGeo, sharedMats.hoseBoxMat);
+    box.userData = {
+      type: 'mep',
+      title: '🧯 Red Húmeda (Manguera 25m)',
+      subtitle: 'Gabinete incendio · ' + nivelLabel,
+      detail: 'Pitón + manguera 25mm conectada a matriz presurizada y Red Seca 100mm',
+    };
+    g.add(box);
+    interactiveMeshes.push(box);
+
+    var reel = new THREE.Mesh(sharedMats.hoseReelGeo, sharedMats.hoseReelMat);
+    reel.position.set(0, 0, 0.09);
+    g.add(reel);
+
+    return g;
+  }
+
+  // Zigzag 3D Emergency Staircase Flight (per floor)
+  function createStairFlight3D(x, y, z, stepHeight, sharedMats, floorLabel, numStairs) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var hitBox = new THREE.Mesh(sharedMats.stairHitGeo, sharedMats.stairHitMat);
+    hitBox.position.y = stepHeight / 2;
+    hitBox.userData = {
+      type: 'mep',
+      title: '🪜 Escalera de Evacuación' + (numStairs >= 2 ? ' (x' + numStairs + ')' : ''),
+      subtitle: 'Vía de escape · ' + floorLabel,
+      detail: 'Escalera protegida / presurizada con luces de emergencia hasta Zona Seguridad',
+    };
+    g.add(hitBox);
+    interactiveMeshes.push(hitBox);
+
+    // Lower flight ascending +Z, landing, upper flight ascending -Z
+    var f1 = new THREE.Mesh(sharedMats.stairRampGeo, sharedMats.stairRampMat);
+    f1.position.set(-0.22, stepHeight * 0.26, 0);
+    f1.rotation.x = -0.58;
+    g.add(f1);
+
+    var landing = new THREE.Mesh(sharedMats.stairLandGeo, sharedMats.stairRailMat);
+    landing.position.set(0, stepHeight * 0.50, -0.46);
+    g.add(landing);
+
+    var f2 = new THREE.Mesh(sharedMats.stairRampGeo, sharedMats.stairRampMat);
+    f2.position.set(0.22, stepHeight * 0.74, 0);
+    f2.rotation.x = 0.58;
+    g.add(f2);
+
+    // Green illuminated safety spine handrail
+    var rail = new THREE.Mesh(sharedMats.stairGuideGeo, sharedMats.stairRailMat);
+    rail.position.set(0, stepHeight * 0.5, 0.42);
+    g.add(rail);
+
+    return g;
   }
 
   function addTranslucentUnitGroup(parentGroup, opts) {
@@ -460,7 +790,6 @@
     var isHab = opts.kind === 'apt' || opts.kind === 'office';
     var facing = opts.facing || 1;
 
-    // 1. Colored luminous interior floor pad (lets layer color stand out cleanly inside glass)
     var padGeo = new THREE.BoxGeometry(w * 0.94, 0.06, d * 0.94);
     var padMat = new THREE.MeshStandardMaterial({
       color: col,
@@ -474,7 +803,6 @@
     padMesh.position.set(x, yBase + 0.04, z);
     parentGroup.add(padMesh);
 
-    // 2. Translucent architectural glass shell (BIM crystal volume)
     var shellGeo = new THREE.BoxGeometry(w, h, d);
     var shellMat = new THREE.MeshStandardMaterial({
       color: col,
@@ -491,7 +819,6 @@
     shellMesh.renderOrder = isHab ? 4 : 3;
     parentGroup.add(shellMesh);
 
-    // 3. Crisp glass architectural perimeter wireframe edges
     var edgeColor = isHab ? (opts.edgeColor || 0xd1fae5) : 0xfbbf24;
     var shellEdges = new THREE.LineSegments(
       new THREE.EdgesGeometry(shellGeo),
@@ -503,7 +830,6 @@
     );
     shellMesh.add(shellEdges);
 
-    // 4. Cantilevered balcony slab + translucent glass railing on exterior face
     if (isHab) {
       var balcZ = z + facing * (d / 2 + 0.20);
       var balcGeo = new THREE.BoxGeometry(w * 0.74, 0.07, 0.36);
@@ -590,8 +916,6 @@
       else habs.push(u);
     });
 
-    // Aníbal Pinto real floor plan:
-    // North row splits cleanly around the central glass elevator/stair lobby (-1.5 .. +1.5)!
     if (isAnibal && habs.length >= 6 && habs.length <= 8) {
       var northCap = habs.length <= 7 ? 3 : 4;
       var southCnt = habs.length - northCap;
@@ -600,7 +924,6 @@
       var unitD = 1.92;
 
       for (var ni = 0; ni < northCap; ni++) {
-        // On P1 (7 units), slot index 2 (just east of lobby) is reserved for Basura/Eléctrica/Bodegas
         var slotIdx = (northCap === 3 && ni === 2) ? 3 : ni;
         placements.push({
           unit: habs[ni],
@@ -613,7 +936,6 @@
         });
       }
 
-      // South row: 4 continuous apartments separated by corridor
       var southX = [-5.1, -1.7, 1.7, 5.1];
       for (var si = 0; si < southCnt; si++) {
         placements.push({
@@ -627,7 +949,6 @@
         });
       }
 
-      // Service rooms cue on P1 east of lobby
       if (northCap === 3) {
         placements.push({
           isServiceBlock: true,
@@ -641,7 +962,6 @@
       return placements;
     }
 
-    // Montemare Piso -1 / -2: 5 north coastal apts + 13 rear bodegas against retaining wall
     if (isMontemare && (rank === -1 || rank === -2) && habs.length > 0 && bods.length > 0) {
       var nh = habs.length;
       var hw = Math.min(2.35, (slabW - 2.0) / nh - 0.28);
@@ -674,7 +994,6 @@
       return placements;
     }
 
-    // Montemare Piso 1: U-shape (5 north + 2 side wings + 8 parking + 2 bodegas)
     if (isMontemare && rank === 1 && (estacs.length > 0 || bods.length > 0)) {
       var northCnt = Math.min(5, habs.length);
       var w1 = Math.min(2.3, (slabW - 2.2) / Math.max(1, northCnt) - 0.28);
@@ -701,7 +1020,6 @@
           facing: 1,
         });
       }
-      // Interior U-courtyard parking bays
       var eLen = estacs.length;
       for (var eIdx = 0; eIdx < eLen; eIdx++) {
         var eCol = eIdx % 4;
@@ -730,7 +1048,6 @@
       return placements;
     }
 
-    // Generic / Montemare P2-P6 / Montemare P-3 double-loaded wing
     if (habs.length > 0) {
       var topRowCount = Math.ceil(habs.length / 2);
       var botRowCount = habs.length - topRowCount;
@@ -809,7 +1126,7 @@
     return placements;
   }
 
-  function buildExteriorSitePlan(targetGroup, opts) {
+  function buildExteriorSitePlan(targetGroup, targetMepGroup, opts) {
     var isAnibal = opts.isAnibal;
     var isMontemare = opts.isMontemare;
     var multiTower = opts.multiTower;
@@ -832,7 +1149,6 @@
       var lotW = 46;
       var lotD = 24;
 
-      // Perimeter green & landscaped border
       var siteBase = new THREE.Mesh(
         new THREE.BoxGeometry(lotW, 0.10, lotD),
         new THREE.MeshStandardMaterial({ color: 0x0e241b, roughness: 0.9, transparent: true, opacity: 0.85 })
@@ -841,35 +1157,24 @@
       siteBase.receiveShadow = true;
       targetGroup.add(siteBase);
 
-      var siteEdge = new THREE.LineSegments(
+      targetGroup.add(new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(lotW, 0.12, lotD)),
         new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.42 })
-      );
-      targetGroup.add(siteEdge);
+      ));
 
-      // Asphalt drive lane ring around both towers (South drive, East turn, North drive, West gate)
       var roadMat = new THREE.MeshStandardMaterial({ color: 0x1a222b, roughness: 0.85 });
-      var southRoad = new THREE.Mesh(new THREE.PlaneGeometry(40.5, 3.1), roadMat);
-      southRoad.rotation.x = -Math.PI / 2;
-      southRoad.position.set(0.5, 0.02, 5.2);
-      targetGroup.add(southRoad);
+      [
+        [40.5, 3.1, 0.5, 5.2],
+        [39.0, 2.7, 1.2, -5.0],
+        [2.9, 13.0, 19.3, 0.1],
+        [3.4, 11.2, -19.5, 0.2],
+      ].forEach(function (r) {
+        var m = new THREE.Mesh(new THREE.PlaneGeometry(r[0], r[1]), roadMat);
+        m.rotation.x = -Math.PI / 2;
+        m.position.set(r[2], 0.02, r[3]);
+        targetGroup.add(m);
+      });
 
-      var northRoad = new THREE.Mesh(new THREE.PlaneGeometry(39.0, 2.7), roadMat);
-      northRoad.rotation.x = -Math.PI / 2;
-      northRoad.position.set(1.2, 0.02, -5.0);
-      targetGroup.add(northRoad);
-
-      var eastRoad = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 13.0), roadMat);
-      eastRoad.rotation.x = -Math.PI / 2;
-      eastRoad.position.set(19.3, 0.02, 0.1);
-      targetGroup.add(eastRoad);
-
-      var westAccess = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 11.2), roadMat);
-      westAccess.rotation.x = -Math.PI / 2;
-      westAccess.position.set(-19.5, 0.02, 0.2);
-      targetGroup.add(westAccess);
-
-      // Calle Anibal Pinto exterior boulevard strip on West side (-X = -23.5)
       var calzada = new THREE.Mesh(
         new THREE.PlaneGeometry(3.2, lotD + 2),
         new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
@@ -879,7 +1184,7 @@
       targetGroup.add(calzada);
       targetGroup.add(createMicroLabel('Calle Anibal Pinto', -24.8, 1.35, 0, '#94a3b8'));
 
-      // Portería / Conserjería glass pavilion at NW street access (Planta 1° nivel.jpg)
+      // Porteria / Garita + TGE right beside it (as specified in Aníbal Pinto puntosCriticos)
       var portGroup = new THREE.Group();
       portGroup.position.set(-19.8, 0.02, 4.6);
       var portShell = new THREE.Mesh(
@@ -891,7 +1196,14 @@
         new THREE.EdgesGeometry(new THREE.BoxGeometry(2.3, 1.15, 1.8)),
         new THREE.LineBasicMaterial({ color: 0x7ce089 })
       ));
+      portShell.userData = {
+        type: 'mep',
+        title: '🏢 Portería y Garita Control 24/7',
+        subtitle: 'Acceso Aníbal Pinto 1827',
+        detail: 'Control acceso vehicular/peatonal + Red Inerte Bomberos',
+      };
       portGroup.add(portShell);
+      interactiveMeshes.push(portShell);
       var portRoof = new THREE.Mesh(
         new THREE.BoxGeometry(2.7, 0.14, 2.2),
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 })
@@ -899,11 +1211,28 @@
       portRoof.position.y = 1.22;
       portGroup.add(portRoof);
       targetGroup.add(portGroup);
-      targetGroup.add(createMicroLabel('Porteria / Acceso', -19.8, 2.25, 4.6, '#7ce089'));
+      targetGroup.add(createMicroLabel('Porteria / Garita', -19.8, 2.25, 4.6, '#7ce089'));
 
-      // Crosswalk paths to Torre A and Torre B
-      var posA = multiTower ? (towerPositions[structuralTowers[0]] || -8.4) : -8.4;
-      var posB = multiTower ? (towerPositions[structuralTowers[1]] || 8.4) : 8.4;
+      // TGE (Tablero General Eléctrico) beside Portería
+      targetMepGroup.add(createTgeCabinet3D(-19.2, 0.02, 2.8, 'Piso 1 costado Garita (Aníbal Pinto)', 'Cuadro BT empotrado con fusibles y diferenciales'));
+
+      // Siamese Fire Dept Connection (Boca Siamesa Red Seca) at street entrance
+      var siam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.22, 0.65, 10),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.4 })
+      );
+      siam.position.set(-21.2, 0.35, 3.2);
+      siam.userData = {
+        type: 'mep',
+        title: '🚒 Boca Siamesa Red Seca / Red Inerte',
+        subtitle: 'Acceso Carros Bomba · Aníbal Pinto 1827',
+        detail: 'Red Seca 100mm presurizable por Bomberos hacia Torre A y Torre B',
+      };
+      targetMepGroup.add(siam);
+      interactiveMeshes.push(siam);
+
+      var posA = multiTower ? (towerPositions[structuralTowers[0]] || -8.5) : -8.5;
+      var posB = multiTower ? (towerPositions[structuralTowers[1]] || 8.5) : 8.5;
       [posA, posB].forEach(function (tx) {
         var cw = new THREE.Mesh(
           new THREE.PlaneGeometry(2.2, 1.2),
@@ -914,7 +1243,7 @@
         targetGroup.add(cw);
       });
 
-      // Quincho / Terraza Panoramica pavilion behind Torre A (Planta de conjunto 2º nivel.jpg)
+      // Quincho / Terraza Panoramica behind Torre A
       var quinchoG = new THREE.Group();
       quinchoG.position.set(posA - 1.5, 0.02, -8.3);
       var deckMesh = new THREE.Mesh(
@@ -942,14 +1271,13 @@
       targetGroup.add(quinchoG);
       targetGroup.add(createMicroLabel('Quincho y Terraza', posA - 1.5, 2.35, -8.3, '#f59e0b'));
 
-      // Plaza & Juegos Infantiles (NE corner, Planta 1° nivel.jpg)
+      // Plaza & Juegos Infantiles (NE corner) + Zona Seguridad Ring
       var plazaG = new THREE.Group();
       plazaG.position.set(17.5, 0.02, -8.8);
-      var grassPad = new THREE.Mesh(
+      plazaG.add(new THREE.Mesh(
         new THREE.BoxGeometry(6.8, 0.08, 4.2),
         new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.9 })
-      );
-      plazaG.add(grassPad);
+      ));
       var playHouse = new THREE.Mesh(
         new THREE.BoxGeometry(1.4, 1.1, 1.4),
         new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85 })
@@ -959,26 +1287,32 @@
       targetGroup.add(plazaG);
       targetGroup.add(createMicroLabel('Juegos Infantiles', 17.5, 2.15, -8.8, '#22c55e'));
 
-      // Technical compound (Estanque + Grupo Electrógeno) between Torre A and Torre B (Planta 1° nivel)
-      var techG = new THREE.Group();
-      techG.position.set((posA + posB) / 2, 0.02, 1.8);
-      var techMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(2.1, 0.88, 2.4),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.38, depthWrite: false })
-      );
-      techMesh.position.y = 0.44;
-      techMesh.add(new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(2.1, 0.88, 2.4)),
-        new THREE.LineBasicMaterial({ color: 0x38bdf8 })
-      ));
-      techG.add(techMesh);
-      targetGroup.add(techG);
-      targetGroup.add(createMicroLabel('Estanques / Gen.', (posA + posB) / 2, 1.75, 1.8, '#38bdf8'));
+      // Safety Meeting Zone rings + evacuation path lines in front of halls and plaza
+      targetMepGroup.add(createSafetyRingMesh(posA, 0.05, 6.2, 1.35, 'Punto Encuentro Torre A', 'Hall acceso Torre A → Vereda / Área Verde'));
+      targetMepGroup.add(createSafetyRingMesh(posB, 0.05, 6.2, 1.35, 'Punto Encuentro Torre B', 'Hall acceso Torre B → Vereda / Área Verde'));
+      targetMepGroup.add(createSafetyRingMesh(16.0, 0.07, -8.6, 1.45, 'Zona Seguridad Juegos Infantiles', 'Área verde alejada de caída de fachadas'));
 
-      // Perimeter parking ring matching Planta 1° nivel (South line, North line & East line)
+      // Central Technical Compound between Torre A and Torre B:
+      // 4 Hydraulic Pumps + 2 Water Tanks + Yellow Diesel Generator + ATS!
+      var centerX = (posA + posB) / 2;
+      targetMepGroup.add(createPumpRoom3D({
+        x: centerX,
+        y: 0.02,
+        z: 1.5,
+        w: 3.3,
+        d: 3.1,
+        h: 1.35,
+        pumpCount: 4,
+        tankCount: 2,
+        locationLabel: 'Sector Técnico Central · Entre Torre A y Torre B',
+        detail: '4 bombas hidráulicas + 2 estanques (Sanitización Bombas Concepción)',
+      }));
+      targetMepGroup.add(createGenerator3D(centerX, 0.02, -2.0));
+
+      // Perimeter parking ring matching Planta 1° nivel
       var stallSpots = [];
       for (var sx = -16.5; sx <= 16.5; sx += 1.65) {
-        stallSpots.push({ x: sx, z: 7.7, w: 1.35, d: 2.05, rot: 0 });
+        stallSpots.push({ x: sx, z: 7.9, w: 1.35, d: 2.05, rot: 0 });
       }
       for (var nx = -2.5; nx <= 13.0; nx += 1.65) {
         stallSpots.push({ x: nx, z: -7.5, w: 1.35, d: 2.05, rot: Math.PI });
@@ -1010,13 +1344,12 @@
         targetGroup.add(bay.group);
       });
 
-      // Distribute exterior EXT Bodegas cleanly along North-West and Central service wing
       extBodegas.forEach(function (bd, bIdx) {
         var fuB = finMap[extractUnitFinKey(bd.codigo)];
         var hB = (fuB && fuB.historial && activePer) ? fuB.historial[activePer] : null;
         var col = getUnitColor(bd, fuB, hB, activeLayer, maxGc);
         var bx = bIdx < 6 ? (-16.2 + bIdx * 1.32) : (-1.1 + ((bIdx - 6) % 2) * 1.2);
-        var bz = bIdx < 6 ? -8.5 : (-2.8 + Math.floor((bIdx - 6) / 2) * 1.15);
+        var bz = bIdx < 6 ? -8.5 : (-4.2 + Math.floor((bIdx - 6) / 2) * 1.15);
         var bMesh = addTranslucentUnitGroup(targetGroup, {
           w: 1.05,
           h: 0.56,
@@ -1042,16 +1375,18 @@
         interactiveMeshes.push(bMesh);
       });
 
-      // Architectural trees along Calle Aníbal Pinto & interior garden beds
+      // Architectural trees + perimeter lampposts
       [
         [-21.8, -9.2], [-21.8, -4.5], [-21.8, 0.2], [-21.8, 8.8],
         [-15.5, 10.2], [-7.5, 10.2], [1.5, 10.2], [10.5, 10.2], [18.5, 10.2],
-        [14.2, -9.8], [20.4, -6.2], [posA + posB === 0 ? 0 : 0, -4.2],
+        [14.2, -9.8], [20.4, -6.2],
       ].forEach(function (pt) {
         targetGroup.add(createTreeMesh(pt[0], 0.02, pt[1], 1.0));
       });
+      [[-18.0, 6.2], [-8.5, 6.4], [0.0, 6.4], [8.5, 6.4], [18.0, 6.4], [-10.0, -6.4], [10.0, -6.4]].forEach(function (pt) {
+        targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
+      });
     } else if (isMontemare) {
-      // Calle Castellón along north coastal edge & access apron
       var mmLot = new THREE.Mesh(
         new THREE.BoxGeometry(24, 0.08, 17),
         new THREE.MeshStandardMaterial({ color: 0x0d231a, roughness: 0.9, transparent: true, opacity: 0.72 })
@@ -1069,16 +1404,17 @@
       targetGroup.add(street);
       targetGroup.add(createMicroLabel('Calle Castellon', 0, 1.35, -6.6, '#94a3b8'));
 
-      // Green area & safety zone along SW terrace + trees
       var greenZone = new THREE.Mesh(
         new THREE.BoxGeometry(7.2, 0.08, 3.6),
         new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.88 })
       );
       greenZone.position.set(-7.6, 0.01, 6.2);
       targetGroup.add(greenZone);
-      targetGroup.add(createMicroLabel('Area Verde / Zona Seg.', -7.6, 1.9, 6.2, '#22c55e'));
+      targetGroup.add(createMicroLabel('Area Verde', -7.6, 1.9, 6.2, '#22c55e'));
 
-      // Exterior visitor parking apron on SE edge
+      // Zone de Seguridad ring in Piso 1 courtyard/exterior as specified by PEMER-03
+      targetMepGroup.add(createSafetyRingMesh(0, 0.42, 1.65, 1.25, 'Zona Seguridad Piso 1', 'Punto de evacuación desde Piso -3 y pisos superiores'));
+
       for (var mx = 0.5; mx <= 7.5; mx += 1.65) {
         var mb = createParkingBayMesh(1.32, 1.95, null, stallTexDefault, 0);
         mb.group.position.set(mx, 0.03, 6.2);
@@ -1088,8 +1424,10 @@
       [[-10.2, 5.2], [-9.2, 7.2], [-5.2, 7.0], [9.8, 5.8], [9.8, -4.4], [-10.2, -4.4]].forEach(function (pt) {
         targetGroup.add(createTreeMesh(pt[0], 0.01, pt[1], 0.95));
       });
+      [[-8.5, -5.2], [0, -5.2], [8.5, -5.2], [-4.5, 5.4], [4.5, 5.4]].forEach(function (pt) {
+        targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
+      });
     } else {
-      // Clean generic site surround for future communities
       var genLot = new THREE.Mesh(
         new THREE.BoxGeometry(22, 0.08, 16),
         new THREE.MeshStandardMaterial({ color: 0x0e241b, roughness: 0.9, transparent: true, opacity: 0.65 })
@@ -1143,6 +1481,11 @@
     beaconRecords = [];
     elevatorShafts = [];
     elevatorCabins = [];
+    redSecaPipes = [];
+    hydraulicPulses = [];
+    safetyRings = [];
+    pulsingLeds = [];
+    mepFloorGroups = [];
 
     var niveles = (payload && payload.nivelesVisibles) || [];
     if (niveles.length === 0) {
@@ -1165,6 +1508,21 @@
     var stallTexDefault = createParkingStallTexture(false);
     var stallTexHi = createParkingStallTexture(true);
     var crosswalkTex = createCrosswalkTexture();
+
+    // Shared geometries/materials for repeating per-floor fire hoses & stairs (keeps 60 FPS)
+    var sharedMats = {
+      hoseBoxGeo: new THREE.BoxGeometry(0.36, 0.44, 0.16),
+      hoseBoxMat: new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.35, roughness: 0.35 }),
+      hoseReelGeo: new THREE.TorusGeometry(0.11, 0.035, 8, 16),
+      hoseReelMat: new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.4 }),
+      stairHitGeo: new THREE.BoxGeometry(1.15, BASE_GAP * 0.9, 1.25),
+      stairHitMat: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false }),
+      stairRampGeo: new THREE.BoxGeometry(0.38, 0.08, 1.15),
+      stairRampMat: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 }),
+      stairLandGeo: new THREE.BoxGeometry(0.95, 0.08, 0.42),
+      stairGuideGeo: new THREE.BoxGeometry(0.05, BASE_GAP * 0.85, 0.05),
+      stairRailMat: new THREE.MeshBasicMaterial({ color: 0x22c55e }),
+    };
 
     var maxGc = 0;
     if (activeLayer === 'gc') {
@@ -1211,26 +1569,26 @@
     if (!isFinite(minRank)) minRank = 1;
     if (!isFinite(maxRank)) maxRank = 1;
 
-    // Ground architectural grid
     var gridSize = isAnibal || multiTower ? 50 : 28;
     var gridHelper = new THREE.GridHelper(gridSize, 28, 0x3b8a64, 0x163829);
     gridHelper.position.y = -0.06;
     rootGroup.add(gridHelper);
 
-    // Map tower X spacing
     var towerPositions = {};
     if (multiTower) {
-      var spacing = 17.0;
+      var spacing = 17.6;
       var startX = -((structuralTowers.length - 1) * spacing) / 2;
       structuralTowers.forEach(function (t, i) {
         towerPositions[t] = startX + i * spacing;
       });
     }
 
-    // Site & common areas layer (separately toggleable via siteGroup.visible)
     siteGroup = new THREE.Group();
     siteGroup.visible = !!camState.showSite;
-    buildExteriorSitePlan(siteGroup, {
+    mepGroup = new THREE.Group();
+    mepGroup.visible = !!camState.showMep;
+
+    buildExteriorSitePlan(siteGroup, mepGroup, {
       isAnibal: isAnibal,
       isMontemare: isMontemare,
       multiTower: multiTower,
@@ -1246,18 +1604,13 @@
       crosswalkTex: crosswalkTex,
     });
     rootGroup.add(siteGroup);
+    rootGroup.add(mepGroup);
 
-    // Hillside retaining wall cue for Montemare subterranean levels
     if (isMontemare && minRank < 0) {
-      var hillGeo = new THREE.BoxGeometry(16.2, Math.abs(minRank) * BASE_GAP + 0.5, 0.35);
-      var hillMat = new THREE.MeshStandardMaterial({
-        color: 0x1a3629,
-        roughness: 0.9,
-        transparent: true,
-        opacity: 0.32,
-        depthWrite: false,
-      });
-      var hillWall = new THREE.Mesh(hillGeo, hillMat);
+      var hillWall = new THREE.Mesh(
+        new THREE.BoxGeometry(16.2, Math.abs(minRank) * BASE_GAP + 0.5, 0.35),
+        new THREE.MeshStandardMaterial({ color: 0x1a3629, roughness: 0.9, transparent: true, opacity: 0.32, depthWrite: false })
+      );
       hillWall.position.set(0, (minRank * BASE_GAP) / 2 - 0.35, 3.6);
       rootGroup.add(hillWall);
     }
@@ -1267,7 +1620,7 @@
     var slabDepthDefault = multiTower || isAnibal ? 5.6 : 5.8;
 
     rankedItems.forEach(function (item) {
-      if (item.ext) return; // Handled spatially inside siteGroup with perimeter parking & common areas!
+      if (item.ext) return;
 
       var nv = item.nv;
       var units = nv.unidades || [];
@@ -1334,13 +1687,11 @@
       interactiveMeshes.push(slabMesh);
 
       var edgeColor = isSelected ? 0x7ce089 : (activeLayer === 'planos' && hasPlanos ? 0x38bdf8 : 0x64748b);
-      var slabEdge = new THREE.LineSegments(
+      floorGroup.add(new THREE.LineSegments(
         new THREE.EdgesGeometry(slabGeo),
         new THREE.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: isSelected ? 1 : 0.62 })
-      );
-      floorGroup.add(slabEdge);
+      ));
 
-      // Slim vertical architectural structural columns (let you see right inside the floor)
       var pillarCoords = [
         [-slabW / 2 + 0.12, -slabD / 2 + 0.12],
         [slabW / 2 - 0.12, -slabD / 2 + 0.12],
@@ -1362,7 +1713,6 @@
         floorGroup.add(pil);
       });
 
-      // Architectural units + parking + service blocks
       var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, item.rank);
       placements.forEach(function (pl) {
         if (pl.isServiceBlock) {
@@ -1435,18 +1785,82 @@
         interactiveMeshes.push(uMesh);
       });
 
-      // Montemare P-3 internal common zones cue (Conserjeria, Multiuso, Bombas)
+      // Per-floor Safety & MEP sub-group (Red Húmeda fire hose + Zigzag Emergency Stairs)
+      var floorMepG = new THREE.Group();
+      floorMepG.visible = !!camState.showMep;
+      var floorLbl = nv.codigoCorto || ('Piso ' + nv.nivel);
+
+      // Fire hose cabinets (Red Húmeda 25m) in protected hallway
+      if (isAnibal) {
+        floorMepG.add(createFireHoseCabinet3D(-1.35, slabH / 2 + 0.36, 0.02, floorLbl, sharedMats));
+        floorMepG.add(createFireHoseCabinet3D(1.35, slabH / 2 + 0.36, 0.02, floorLbl, sharedMats));
+        // 2 Evacuation Stairs (adjacent to central elevator lobby on north side & west wing)
+        floorMepG.add(createStairFlight3D(1.22, slabH / 2, -slabD * 0.23, BASE_GAP * 0.92, sharedMats, floorLbl, 2));
+        floorMepG.add(createStairFlight3D(-slabW / 2 + 0.65, slabH / 2, 0.0, BASE_GAP * 0.92, sharedMats, floorLbl, 2));
+      } else {
+        floorMepG.add(createFireHoseCabinet3D(-1.25, slabH / 2 + 0.36, 0.02, floorLbl, sharedMats));
+        floorMepG.add(createStairFlight3D(1.28, slabH / 2, -0.05, BASE_GAP * 0.92, sharedMats, floorLbl, 1));
+      }
+      floorGroup.add(floorMepG);
+      mepFloorGroups.push(floorMepG);
+
+      // Montemare P-3 Subterranean Technical Room: 3 Pumps + 2 Water Tanks + TGE + Conserjería + Multiuso + Red Inerte!
       if (isMontemare && item.rank === -3) {
-        var rooms = new THREE.Mesh(
-          new THREE.BoxGeometry(4.2, 0.72, 1.3),
-          new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, depthWrite: false })
+        var p3Mep = new THREE.Group();
+        p3Mep.visible = !!camState.showMep;
+
+        p3Mep.add(createPumpRoom3D({
+          x: -4.2,
+          y: slabH / 2,
+          z: 1.45,
+          w: 4.4,
+          d: 2.35,
+          h: 1.25,
+          pumpCount: 3,
+          tankCount: 2,
+          locationLabel: 'Montemare · Piso -3 (Sala de Bombas)',
+          detail: '3 bombas hidráulicas en bancada + 2 Estanques de Agua Potable',
+        }));
+
+        p3Mep.add(createTgeCabinet3D(-0.8, slabH / 2, 1.9, 'Montemare · Piso -3 (Sala Eléctrica)', 'Corte general eléctrico (requiere zapatos y guantes dieléctricos)'));
+
+        // Conserjeria + Red Inerte Bomberos + Sala Multiuso on P-3
+        var consBox = new THREE.Mesh(
+          new THREE.BoxGeometry(2.6, 0.85, 1.5),
+          new THREE.MeshStandardMaterial({ color: 0x34d399, transparent: true, opacity: 0.30, depthWrite: false })
         );
-        rooms.position.set(-4.2, slabH / 2 + 0.38, 1.9);
-        rooms.add(new THREE.LineSegments(
-          new THREE.EdgesGeometry(new THREE.BoxGeometry(4.2, 0.72, 1.3)),
-          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6 })
+        consBox.position.set(3.8, slabH / 2 + 0.44, 1.85);
+        consBox.add(new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(2.6, 0.85, 1.5)),
+          new THREE.LineBasicMaterial({ color: 0x7ce089 })
         ));
-        floorGroup.add(rooms);
+        consBox.userData = {
+          type: 'mep',
+          title: '🏢 Conserjería, Hall y Red Inerte Bomberos',
+          subtitle: 'Montemare · Piso -3 (Punto Reunión)',
+          detail: 'Tablero Red Inerte en muro acceso + Sala Multiuso + Sala Basura (llave ducha)',
+        };
+        p3Mep.add(consBox);
+        interactiveMeshes.push(consBox);
+        p3Mep.add(createMicroLabel('Conserjeria / Red Inerte', 3.8, slabH / 2 + 1.48, 1.85, '#7ce089'));
+
+        // Siamese Red Seca intake at Montemare P-3 vehicular access
+        var mmSiam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.19, 0.62, 10),
+          new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.4 })
+        );
+        mmSiam.position.set(5.6, slabH / 2 + 0.34, -2.4);
+        mmSiam.userData = {
+          type: 'mep',
+          title: '🚒 Red Seca / Red Inerte Bomberos',
+          subtitle: 'Montemare · Acceso Principal Piso -3',
+          detail: 'Conexión Red Seca y tablero eléctrico inerte de Bomberos',
+        };
+        p3Mep.add(mmSiam);
+        interactiveMeshes.push(mmSiam);
+
+        floorGroup.add(p3Mep);
+        mepFloorGroups.push(p3Mep);
       }
 
       rootGroup.add(floorGroup);
@@ -1473,16 +1887,15 @@
       }
     });
 
-    // Rooftop parapets, labels, and LIVE ANIMATED ELEVATORS per tower
+    // Rooftops, labels, vertical Red Seca fire risers, and LIVE ANIMATED ELEVATORS per tower
     var totalElevators = 0;
     Object.keys(towerStats).forEach(function (tKey, tIdx) {
       var ts = towerStats[tKey];
 
       var roofGroup = new THREE.Group();
       roofGroup.position.x = ts.x;
-      var parapetGeo = new THREE.BoxGeometry(slabWidthDefault + 0.3, 0.16, slabDepthDefault + 0.3);
       var parapetMesh = new THREE.Mesh(
-        parapetGeo,
+        new THREE.BoxGeometry(slabWidthDefault + 0.3, 0.16, slabDepthDefault + 0.3),
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, transparent: true, opacity: 0.68 })
       );
       roofGroup.add(parapetMesh);
@@ -1519,6 +1932,22 @@
         });
       }
 
+      // Vertical Red Seca fire standpipe riser (100mm) + Water Supply riser in each tower
+      var redPipe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.06, 1, 8),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.45 })
+      );
+      redPipe.position.set(ts.x - 1.55, 0, 0.08);
+      redPipe.userData = {
+        type: 'mep',
+        title: '🔥 Matriz Red Seca (100mm) + Red Húmeda',
+        subtitle: ts.label || 'Montante vertical contra incendio',
+        detail: 'Abastece gabinetes con mangueras de 25m en todos los pisos',
+      };
+      mepGroup.add(redPipe);
+      interactiveMeshes.push(redPipe);
+      redSecaPipes.push({ mesh: redPipe, minRank: ts.minRank, maxRank: ts.maxRank + 0.4 });
+
       var sCount = ts.shaftCount || 1;
       totalElevators += sCount;
       var shaftGap = 0.70;
@@ -1528,15 +1957,17 @@
         var sx = shaftStartX + s * shaftGap;
 
         var shaftGeo = new THREE.BoxGeometry(0.54, 1, 0.70);
-        var shaftMat = new THREE.MeshStandardMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0.16,
-          roughness: 0.12,
-          metalness: 0.6,
-          depthWrite: false,
-        });
-        var shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
+        var shaftMesh = new THREE.Mesh(
+          shaftGeo,
+          new THREE.MeshStandardMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.16,
+            roughness: 0.12,
+            metalness: 0.6,
+            depthWrite: false,
+          })
+        );
         shaftMesh.position.set(sx, 0, 0);
         shaftMesh.add(new THREE.LineSegments(
           new THREE.EdgesGeometry(shaftGeo),
@@ -1550,15 +1981,16 @@
           maxRank: ts.maxRank + 0.85,
         });
 
-        var cabGeo = new THREE.BoxGeometry(0.44, 0.76, 0.58);
-        var cabMat = new THREE.MeshStandardMaterial({
-          color: 0xfef08a,
-          emissive: 0x22c55e,
-          emissiveIntensity: 0.95,
-          roughness: 0.2,
-          metalness: 0.35,
-        });
-        var cabMesh = new THREE.Mesh(cabGeo, cabMat);
+        var cabMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.44, 0.76, 0.58),
+          new THREE.MeshStandardMaterial({
+            color: 0xfef08a,
+            emissive: 0x22c55e,
+            emissiveIntensity: 0.95,
+            roughness: 0.2,
+            metalness: 0.35,
+          })
+        );
         cabMesh.position.set(sx, 1, 0);
         cabMesh.userData = {
           type: 'elevator',
@@ -1578,7 +2010,6 @@
       }
     });
 
-    // Equipment 3D beacons on 'equipos' layer
     if (activeLayer === 'equipos' && equiposAll.length > 0) {
       equiposAll.forEach(function (eq, idx) {
         var sem = norm(eq.semaforo && eq.semaforo.estado);
@@ -1606,11 +2037,13 @@
 
     var towerCount = Object.keys(towerStats).length;
     var rangeTxt = minRank < 0 ? (minRank + ' a ' + maxRank) : ('1 a ' + maxRank);
+    var mepSummary = isMontemare ? '3 bombas + Red Seca/Húmeda' : (isAnibal ? '4 bombas + Generador + Red Seca' : 'Seguridad MEP');
     updateHud(
       (towerCount >= 2 ? towerCount + ' Torres · ' : '') +
       'Niveles ' + rangeTxt + ' · ' +
       totalHabs + ' deptos/of · ' +
-      totalElevators + (totalElevators === 1 ? ' ascensor activo' : ' ascensores activos')
+      totalElevators + (totalElevators === 1 ? ' ascensor · ' : ' ascensores · ') +
+      mepSummary
     );
 
     var sceneSig = String((payload && payload.edificioId) || '') + '|' + String((payload && payload.selectedTower) || 'ALL') + '|' + niveles.length;
@@ -1630,13 +2063,13 @@
       rec.group.position.y = rankToY(rec.rank, explodeFactor);
       if (!rec.isSprite) rec.group.position.z = rec.baseTargetZ;
     });
-    updateElevators((Date.now() - clockStart) * 0.001);
+    updateDynamicVerticalSystems((Date.now() - clockStart) * 0.001);
     beaconRecords.forEach(function (b) {
       b.mesh.position.y = rankToY(b.baseRank, explodeFactor) + 0.85;
     });
   }
 
-  function updateElevators(elapsedSec) {
+  function updateDynamicVerticalSystems(elapsedSec) {
     elevatorShafts.forEach(function (sh) {
       var minY = rankToY(sh.minRank, explodeFactor);
       var maxY = rankToY(sh.maxRank, explodeFactor);
@@ -1652,6 +2085,29 @@
       var eased = Math.tanh(rawWave * 1.85) / Math.tanh(1.85);
       var normT = (eased + 1) * 0.5;
       cab.mesh.position.y = minY + normT * Math.max(0.5, maxY - minY);
+    });
+
+    redSecaPipes.forEach(function (rp) {
+      var minY = rankToY(rp.minRank, explodeFactor);
+      var maxY = rankToY(rp.maxRank, explodeFactor);
+      var h = Math.max(1, maxY - minY);
+      rp.mesh.scale.y = h;
+      rp.mesh.position.y = minY + h / 2;
+    });
+
+    hydraulicPulses.forEach(function (hp) {
+      var wave = (Math.sin(elapsedSec * 2.8 + hp.phase) + 1) * 0.5;
+      hp.mesh.position[hp.axis] = hp.minPos + wave * (hp.maxPos - hp.minPos);
+    });
+
+    safetyRings.forEach(function (sr, i) {
+      var s = 1 + Math.sin(elapsedSec * 2.4 + i) * 0.08;
+      sr.ring.scale.set(s, s, 1);
+    });
+
+    pulsingLeds.forEach(function (ld) {
+      var on = Math.sin(elapsedSec * 3.5 + ld.phase) > -0.3;
+      ld.mesh.material.color.setHex(on ? ld.baseColor : 0x14532d);
     });
   }
 
@@ -1671,7 +2127,7 @@
       });
     }
 
-    updateElevators(elapsedSec);
+    updateDynamicVerticalSystems(elapsedSec);
 
     if (camState.autoRotate && !camState.dragging) {
       camState.azimuth += 0.0036;
@@ -1729,6 +2185,11 @@
       html =
         '<strong>🛗 ' + escapeHtml(data.label) + '</strong>' +
         '<div class="tt-meta">Recorrido activo: ' + escapeHtml(data.stops) + '</div>';
+    } else if (data.type === 'mep') {
+      html =
+        '<strong>' + escapeHtml(data.title) + '</strong>' +
+        '<div>' + escapeHtml(data.subtitle) + '</div>' +
+        '<div class="tt-meta">' + escapeHtml(data.detail) + '</div>';
     } else if (data.type === 'equipment') {
       html =
         '<strong>' + escapeHtml(data.nombre) + '</strong>' +
@@ -1743,7 +2204,7 @@
 
     tooltipEl.innerHTML = html;
     tooltipEl.classList.remove('hidden');
-    var left = Math.min(rect.width - 220, Math.max(10, clientX - rect.left + 14));
+    var left = Math.min(rect.width - 230, Math.max(10, clientX - rect.left + 14));
     var top = Math.max(10, clientY - rect.top - 12);
     tooltipEl.style.left = left + 'px';
     tooltipEl.style.top = top + 'px';
@@ -1923,6 +2384,9 @@
     if (typeof payload.showSite === 'boolean') {
       camState.showSite = payload.showSite;
     }
+    if (typeof payload.showMep === 'boolean') {
+      camState.showMep = payload.showMep;
+    }
     rebuildScene(payload);
     resize();
     if (isActive && !rafId) animateLoop();
@@ -1940,6 +2404,12 @@
   function setShowSite(enabled) {
     camState.showSite = !!enabled;
     if (siteGroup) siteGroup.visible = camState.showSite;
+  }
+
+  function setShowMep(enabled) {
+    camState.showMep = !!enabled;
+    if (mepGroup) mepGroup.visible = camState.showMep;
+    mepFloorGroups.forEach(function (g) { g.visible = camState.showMep; });
   }
 
   function setCameraPreset(preset) {
@@ -1986,6 +2456,8 @@
     camera = null;
     rootGroup = null;
     siteGroup = null;
+    mepGroup = null;
+    mepFloorGroups = [];
   }
 
   window.GcoBuilding3D = {
@@ -1994,6 +2466,7 @@
     setExplode: setExplode,
     setAutoRotate: setAutoRotate,
     setShowSite: setShowSite,
+    setShowMep: setShowMep,
     setCameraPreset: setCameraPreset,
     resize: resize,
     setActive: setActive,
