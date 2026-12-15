@@ -2192,27 +2192,93 @@
     return state.gemelosById[state.selectedId];
   }
 
-  function persistLocalGemelo(g) {
+  const cloudAutoSyncTimers = {};
+
+  function setCloudSyncStatus(status, text) {
+    const pill = $('cloud-sync-pill');
+    if (!pill) return;
+    pill.classList.remove('sync-saving', 'sync-ok', 'sync-err', 'badge-muted');
+    if (status === 'saving') {
+      pill.classList.add('sync-saving');
+      pill.textContent = text || '⏳ Guardando en nube...';
+    } else if (status === 'ok') {
+      pill.classList.add('sync-ok');
+      pill.textContent = text || ('☁️ Nube ' + new Date().toTimeString().slice(0, 5));
+    } else if (status === 'err') {
+      pill.classList.add('sync-err');
+      pill.textContent = text || '⚠️ Pendiente nube';
+    } else {
+      pill.classList.add('badge-muted');
+      pill.textContent = text || '☁️ Nube OK';
+    }
+  }
+
+  function scheduleCloudAutoSync(g) {
+    if (!g || !g.edificioId || !state.token || !state.backendSupportsIntranet) return;
+    const edId = g.edificioId;
+    if (cloudAutoSyncTimers[edId]) clearTimeout(cloudAutoSyncTimers[edId]);
+    setCloudSyncStatus('saving', '⏳ Sincronizando ' + edId + '...');
+    cloudAutoSyncTimers[edId] = setTimeout(async () => {
+      delete cloudAutoSyncTimers[edId];
+      try {
+        const curG = state.gemelosById[edId] || g;
+        const clean = JSON.parse(JSON.stringify(curG));
+        delete clean._localOnly;
+        delete clean._dirtyConvenios;
+        delete clean._dirtyCheckpoints;
+        const res = await apiPost({
+          action: 'saveGemeloBuilding',
+          token: state.token,
+          gemelo: clean,
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Error de respaldo en Sheets');
+        if (state.gemelosById[edId]) {
+          delete state.gemelosById[edId]._localOnly;
+          delete state.gemelosById[edId]._dirtyCheckpoints;
+          delete state.gemelosById[edId]._dirtyConvenios;
+          if (res.gemelo && res.gemelo.actualizadoEn) {
+            state.gemelosById[edId].actualizadoEn = res.gemelo.actualizadoEn;
+          }
+          persistLocalGemelo(state.gemelosById[edId], { skipCloud: true });
+        }
+        setCloudSyncStatus('ok', '☁️ Nube ' + new Date().toTimeString().slice(0, 5));
+      } catch (err) {
+        setCloudSyncStatus('err', '⚠️ Solo local (' + edId + ')');
+      }
+    }, 1200);
+  }
+
+  function persistLocalGemelo(g, opts) {
+    if (!g || !g.edificioId) return;
     const localMap = loadLocalMap(LOCAL_GEMELOS_KEY, {});
     localMap[g.edificioId] = g;
     saveLocalMap(LOCAL_GEMELOS_KEY, localMap);
+    if (!opts || !opts.skipCloud) {
+      scheduleCloudAutoSync(g);
+    }
   }
 
   async function syncCurrentToCloud() {
     const g = getCurrentGemelo();
     if (!g) return;
     if (!state.backendSupportsIntranet) {
-      persistLocalGemelo(g);
+      persistLocalGemelo(g, { skipCloud: true });
       alert('Guardado en tu navegador. Para guardarlo en Google Sheets, recuerda actualizar backend/Code.gs en Apps Script.');
       return;
+    }
+    if (cloudAutoSyncTimers[g.edificioId]) {
+      clearTimeout(cloudAutoSyncTimers[g.edificioId]);
+      delete cloudAutoSyncTimers[g.edificioId];
     }
     const btn = $('btn-save-gemelo-cloud');
     btn.disabled = true;
     btn.textContent = 'Guardando...';
+    setCloudSyncStatus('saving', '⏳ Guardando ' + g.edificioId + '...');
     try {
       const clean = JSON.parse(JSON.stringify(g));
       delete clean._localOnly;
       delete clean._dirtyConvenios;
+      delete clean._dirtyCheckpoints;
       const res = await apiPost({
         action: 'saveGemeloBuilding',
         token: state.token,
@@ -2220,11 +2286,13 @@
       });
       if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo guardar en Sheets.');
       state.gemelosById[g.edificioId] = res.gemelo || clean;
-      persistLocalGemelo(state.gemelosById[g.edificioId]);
+      persistLocalGemelo(state.gemelosById[g.edificioId], { skipCloud: true });
+      setCloudSyncStatus('ok', '☁️ Nube ' + new Date().toTimeString().slice(0, 5));
       showBanner('Cambios guardados en Google Sheets (' + g.nombre + ').', false);
       openBuilding(g.edificioId);
     } catch (err) {
-      persistLocalGemelo(g);
+      persistLocalGemelo(g, { skipCloud: true });
+      setCloudSyncStatus('err', '⚠️ Error nube');
       alert('Error al guardar en la nube (se respaldó localmente): ' + err.message);
     } finally {
       btn.disabled = false;
@@ -6572,6 +6640,90 @@
     renderStatus();
   }
 
+  async function openCloudBackupModal() {
+    openModal(
+      '☁️ Centro de Respaldos en la Nube (Celular y Notebook)',
+      '<p class="muted-text">Consultando carpeta de respaldos en Google Drive y sincronización...</p>'
+    );
+    const loadBackups = async () => {
+      try {
+        const res = await apiPost({ action: 'listCloudBackups', token: state.token });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo leer los respaldos en Drive.');
+        const list = res.backups || [];
+        $('modal-body').innerHTML =
+          '<div class="kpi-strip">' +
+            '<div class="kpi-box"><div class="kpi-label">Sincronización Vivo</div><div class="kpi-val" style="color:var(--emerald);font-size:1.1rem;">✓ Auto-Sync Activo</div><div class="kpi-sub">Cada cambio sube solo a Google Sheets</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Copia Diaria 03:00 AM</div><div class="kpi-val" style="color:' + (res.autoEnabled ? 'var(--emerald)' : 'var(--amber)') + ';font-size:1.1rem;">' + (res.autoEnabled ? '✓ ACTIVO' : 'INACTIVO') + '</div><div class="kpi-sub">Corre automático en servidores Google</div></div>' +
+            '<div class="kpi-box"><div class="kpi-label">Respaldos en Drive</div><div class="kpi-val" style="font-size:1.1rem;">' + list.length + ' archivos</div><div class="kpi-sub">Copia Sheet + JSON (últimos 12 ciclos)</div></div>' +
+          '</div>' +
+          '<p class="muted-text" style="font-size:0.82rem;margin:6px 0 12px;">Todo lo que hagas en la oficina, tu notebook de la casa o tu celular (<strong>https://gcoadmin.cl/intranet/</strong>) queda guardado en tu Google Sheet maestro y respaldado en Google Drive.</p>' +
+          '<div class="row-actions" style="flex-wrap:wrap;gap:8px;margin-bottom:14px;">' +
+            '<button type="button" id="btn-run-cloud-backup" class="btn-emerald btn-sm">☁️ Crear Respaldo Completo Ahora</button>' +
+            '<button type="button" id="btn-toggle-cloud-backup" class="' + (res.autoEnabled ? 'btn-ghost' : 'btn-accent') + ' btn-sm">' + (res.autoEnabled ? '⏸️ Pausar Respaldo 03:00 AM' : '⏰ Activar Respaldo Diario 03:00 AM') + '</button>' +
+            (res.folderUrl ? ('<a href="' + esc(res.folderUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">📁 Carpeta Drive ↗</a>') : '') +
+            (res.masterSheetUrl ? ('<a href="' + esc(res.masterSheetUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">📊 Google Sheet Maestro ↗</a>') : '') +
+          '</div>' +
+          '<div id="cloud-backup-feedback" class="muted-text" style="font-size:0.82rem;margin-bottom:10px;"></div>' +
+          '<div class="ops-list" style="max-height:290px;">' +
+            (list.length === 0
+              ? '<p class="muted-text">Aún no hay respaldos en <strong>Respaldos_Automaticos_GCO</strong>. Pulsa "Crear Respaldo Completo Ahora".</p>'
+              : list.map((b) => (
+                  '<div class="cal-event-row">' +
+                    '<div style="min-width:0;">' +
+                      '<strong>' + esc(b.name) + '</strong>' +
+                      '<div class="muted-text" style="font-size:0.75rem;">' + esc(b.updatedAt) + ' · ' + esc(b.sizeKb) + ' KB</div>' +
+                    '</div>' +
+                    '<div class="row-actions" style="gap:6px;">' +
+                      '<a href="' + esc(b.url) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Ver en Drive ↗</a>' +
+                    '</div>' +
+                  '</div>'
+                )).join('')) +
+          '</div>';
+
+        const btnRun = $('btn-run-cloud-backup');
+        if (btnRun) {
+          btnRun.addEventListener('click', async () => {
+            btnRun.disabled = true;
+            btnRun.textContent = 'Respaldando en Drive...';
+            try {
+              const r = await apiPost({ action: 'createCloudBackup', token: state.token });
+              if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo generar el respaldo.');
+              await loadBackups();
+              const fb = $('cloud-backup-feedback');
+              if (fb) fb.textContent = '✓ ' + (r.message || 'Respaldo creado en Drive.');
+            } catch (err) {
+              const fb = $('cloud-backup-feedback');
+              if (fb) fb.textContent = 'Error: ' + err.message;
+            } finally {
+              if (btnRun) { btnRun.disabled = false; btnRun.textContent = '☁️ Crear Respaldo Completo Ahora'; }
+            }
+          });
+        }
+
+        const btnTog = $('btn-toggle-cloud-backup');
+        if (btnTog) {
+          btnTog.addEventListener('click', async () => {
+            btnTog.disabled = true;
+            try {
+              const r = await apiPost({ action: 'setupCloudBackupTrigger', token: state.token, enable: !res.autoEnabled });
+              if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo configurar el trigger.');
+              await loadBackups();
+              const fb = $('cloud-backup-feedback');
+              if (fb) fb.textContent = '✓ ' + (r.message || 'Programación actualizada.');
+            } catch (err) {
+              alert('Error: ' + err.message);
+            } finally {
+              if (btnTog) btnTog.disabled = false;
+            }
+          });
+        }
+      } catch (err) {
+        $('modal-body').innerHTML = '<div class="alert-error">' + esc(err.message) + '</div>';
+      }
+    };
+    loadBackups();
+  }
+
   function buildWeeklyCommitteeSummaryText(g) {
     const snap = state.adminSnapshot || {};
     const sameEd = (x) => x && norm(x.edificioId) === norm(g.edificioId);
@@ -8559,7 +8711,7 @@
             if (res && res.ok) {
               state.gemelosById[id] = res.gemelo || gObj;
               delete state.gemelosById[id]._dirtyCheckpoints;
-              persistLocalGemelo(state.gemelosById[id]);
+              persistLocalGemelo(state.gemelosById[id], { skipCloud: true });
               savedOk++;
             } else {
               errors.push(id + ': ' + ((res && res.error) || 'Error desconocido'));
@@ -8568,6 +8720,7 @@
           if (errors.length > 0) {
             alert('Se guardaron ' + savedOk + ' comunidad(es), pero fallaron ' + errors.length + ':\n' + errors.join('\n'));
           } else {
+            setCloudSyncStatus('ok', '☁️ Nube ' + new Date().toTimeString().slice(0, 5));
             alert('Checkpoints guardados en Google Sheets (' + savedOk + ' comunidad(es)).');
           }
           renderCarteraCheckpoints();
@@ -8784,9 +8937,14 @@
       });
     }
 
-    // Piloto Automático Operativo: Briefing 08:00, Comunicados, WhatsApp Semanal, PDFs Gmail, Pre-Emisión, Informe PDF
+    // Piloto Automático Operativo: Briefing 08:00, Respaldos Nube, Comunicados, WhatsApp Semanal, PDFs Gmail, Pre-Emisión, Informe PDF
     const btnBriefing = $('btn-briefing-cfg');
     if (btnBriefing) btnBriefing.addEventListener('click', openBriefingModal);
+
+    const btnCloudBackup = $('btn-cloud-backup');
+    if (btnCloudBackup) btnCloudBackup.addEventListener('click', openCloudBackupModal);
+    const btnCarteraBackup = $('btn-cartera-backup');
+    if (btnCarteraBackup) btnCarteraBackup.addEventListener('click', openCloudBackupModal);
 
     const btnComunicados = $('btn-open-comunicados');
     if (btnComunicados) btnComunicados.addEventListener('click', () => openComunicadosModal(getCurrentGemelo()));

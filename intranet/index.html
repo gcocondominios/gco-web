@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261215j">
+  <link rel="stylesheet" href="intranet.css?v=20261215k">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -110,6 +110,8 @@
       </div>
 
       <div class="topbar-right">
+        <span id="cloud-sync-pill" class="badge-pill badge-muted" title="Sincronización automática en la nube (Google Sheets)">☁️ Nube OK</span>
+        <button type="button" id="btn-cloud-backup" class="btn-ghost btn-sm" title="Ver y crear respaldos completos en Google Drive (celular y notebook)">☁️ Respaldos</button>
         <button type="button" id="btn-global-search" class="btn-ghost btn-sm" title="Buscador global de unidades, equipos y contactos (Ctrl+K)">🔍 Buscar (Ctrl+K)</button>
         <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">GCO App ↗</a>
         <a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Finanzas ↗</a>
@@ -224,6 +226,7 @@
           </div>
           <div class="row-actions">
             <button type="button" id="btn-cartera-audit" class="btn-ghost btn-sm" title="Auditar duplicados, vencimientos y consistencia de datos">🩺 Auditoría Datos</button>
+            <button type="button" id="btn-cartera-backup" class="btn-ghost btn-sm" title="Respaldos en Google Drive accesibles desde celular o notebook">☁️ Respaldos Nube</button>
             <button type="button" id="btn-briefing-cfg" class="btn-ghost btn-sm">☀️ Briefing 08:00 AM</button>
             <input type="month" id="cartera-chk-month" class="select-quick" style="min-width:155px;" aria-label="Mes checkpoints cartera">
             <button type="button" id="btn-save-checkpoints" class="btn-emerald btn-sm">💾 Guardar Checkpoints</button>
@@ -933,8 +936,8 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261215j"></script>
-  <script src="building3d.js?v=20261215j"></script>
-  <script src="intranet.js?v=20261215j"></script>
+  <script src="../app/qrcode.min.js?v=20261215k"></script>
+  <script src="building3d.js?v=20261215k"></script>
+  <script src="intranet.js?v=20261215k"></script>
 </body>
 </html>
