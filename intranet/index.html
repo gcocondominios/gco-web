@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261215e">
+  <link rel="stylesheet" href="intranet.css?v=20261215f">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -297,6 +297,7 @@
               </div>
               <div class="building-3d-viewport">
                 <div id="building-3d-stage" class="building-3d-stage"></div>
+                <div id="building-3d-hud" class="building-3d-hud hidden"></div>
                 <div id="building-3d-tooltip" class="building-3d-tooltip hidden"></div>
               </div>
               <div class="building-3d-hint">Arrastra para rotar 360° · Rueda para zoom · Clic derecho/Shift para subir-bajar · Clic en piso o unidad</div>
@@ -859,8 +860,8 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261215e"></script>
-  <script src="building3d.js?v=20261215e"></script>
-  <script src="intranet.js?v=20261215e"></script>
+  <script src="../app/qrcode.min.js?v=20261215f"></script>
+  <script src="building3d.js?v=20261215f"></script>
+  <script src="intranet.js?v=20261215f"></script>
 </body>
 </html>

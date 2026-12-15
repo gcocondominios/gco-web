@@ -1874,6 +1874,23 @@
     return false;
   }
 
+  function formatLevelUnitsSummary(units) {
+    let deptos = 0, ofi = 0, bod = 0, est = 0;
+    (units || []).forEach((u) => {
+      const d = norm(u && u.destino);
+      if (d.indexOf('bodega') !== -1) bod++;
+      else if (d.indexOf('estac') !== -1) est++;
+      else if (d.indexOf('oficina') !== -1 || d.indexOf('local') !== -1) ofi++;
+      else deptos++;
+    });
+    const parts = [];
+    if (deptos > 0) parts.push(deptos + (deptos === 1 ? ' depto' : ' deptos'));
+    if (ofi > 0) parts.push(ofi + (ofi === 1 ? ' oficina' : ' oficinas'));
+    if (bod > 0) parts.push(bod + ' bod.');
+    if (est > 0) parts.push(est + ' estac.');
+    return parts.length > 0 ? parts.join(' · ') : ((units || []).length + ' unid.');
+  }
+
   function renderTabEdificio() {
     const g = getCurrentGemelo();
     const niveles = g.nivelesUnidades || [];
@@ -2013,7 +2030,7 @@
         let metricBadge = '';
         let badgeCls = 'badge-muted';
         if (state.activeLayer === 'unidades') {
-          metricBadge = units.length + ' unid.';
+          metricBadge = formatLevelUnitsSummary(units);
         } else if (state.activeLayer === 'morosidad' || state.activeLayer === 'gc') {
           let moraCnt = 0;
           let sumCobro = 0;
@@ -2078,7 +2095,7 @@
 
     let html =
       '<div class="card-head">' +
-        '<div><h2>' + esc(nv.nombre) + '</h2><p>' + esc(nv.uso) + ' · ' + units.length + ' unidades' + m2Txt + '</p></div>' +
+        '<div><h2>' + esc(nv.nombre) + '</h2><p>' + esc(nv.uso) + ' · ' + esc(formatLevelUnitsSummary(units)) + m2Txt + '</p></div>' +
         '<span class="badge-pill">' + esc(nv.codigoCorto || ('Nivel ' + nv.nivel)) + '</span>' +
       '</div>';
 
