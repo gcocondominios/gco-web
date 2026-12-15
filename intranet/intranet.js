@@ -83,6 +83,8 @@
     cfStatus: { connected: false, email: '', quota: null, writesStatus: 'unknown' },
     cfCommunities: loadLocalMap(CF_COMMUNITIES_CACHE_KEY, []),
     cfExcelByEdificio: {},
+    lastCartolaMovimientos: [],
+    lastCartolaEdificioId: '',
     concilSourceLabel: '',
     concilItems: [],
     concilUnits: [],
@@ -3467,21 +3469,33 @@
           }
 
           const headers = (rows[hdrIdx] || []).map((c) => cfNormStrict(c));
-          const findCol = (preds) => headers.findIndex((h) => preds.some((p) => h === p || h.indexOf(p) !== -1));
+          const findCol = (preds, excludes) => {
+            const exList = Array.isArray(excludes) ? excludes : [];
+            const isExcluded = (h) => exList.some((ex) => h.indexOf(ex) !== -1);
+            for (let pi = 0; pi < preds.length; pi++) {
+              const idxExact = headers.findIndex((h) => h === preds[pi] && !isExcluded(h));
+              if (idxExact !== -1) return idxExact;
+            }
+            for (let pi = 0; pi < preds.length; pi++) {
+              const idxPart = headers.findIndex((h) => h.indexOf(preds[pi]) !== -1 && !isExcluded(h));
+              if (idxPart !== -1) return idxPart;
+            }
+            return -1;
+          };
 
-          const cUnidad = findCol(['UNIDAD', 'PROPIEDAD']);
+          const cUnidad = findCol(['UNIDAD', 'PROPIEDAD', 'DEPARTAMENTO', 'DEPTO']);
           const cTorre = findCol(['TORRE']);
           const cRes = findCol(['RESIDENTE', 'COPROPIETARIO', 'PROPIETARIO', 'NOMBRE']);
-          const cCobro = findCol(['TOTAL COBRADO', 'COBRO MES', 'COBRO']);
-          const cDeudaAnt = findCol(['DEUDA ANTERIOR', 'SALDO ANTERIOR', 'CAPITAL ATRASADO']);
-          const cPagado = findCol(['PAGADO', 'TOTAL PAGADO']);
-          const cSaldo = findCol(['SALDO PENDIENTE', 'SALDO']);
+          const cCobro = findCol(['TOTAL COBRADO', 'TOTAL A PAGAR', 'COBRO MES', 'COBRO', 'MONTO COBRADO'], ['EXTRA']);
+          const cDeudaAnt = findCol(['DEUDA ANTERIOR', 'SALDO ANTERIOR', 'CAPITAL ATRASADO', 'MORA ANTERIOR']);
+          const cPagado = findCol(['PAGADO', 'TOTAL PAGADO', 'MONTO PAGADO', 'ABONOS']);
+          const cSaldo = findCol(['SALDO PENDIENTE', 'DEUDA ACTUAL', 'DEUDA TOTAL', 'SALDO'], ['ANTERIOR', 'FAVOR', 'INICIAL']);
           const cFechaUlt = findCol(['FECHA ULTIMO PAGO', 'FECHA ULT PAGO', 'FECHA PAGO']);
           const cMontoUlt = findCol(['MONTO ULTIMO PAGO', 'MONTO ULT PAGO', 'MONTO PAGO']);
           const cFolioUlt = findCol(['FOLIO ULTIMO PAGO', 'FOLIO ULT PAGO', 'FOLIO']);
           const cForma = findCol(['FORMA DE PAGO', 'MEDIO DE PAGO']);
-          const cDeudaVenc = findCol(['DEUDA VENCIDA', 'TOTAL DEUDA']);
-          const cMeses = findCol(['MESES MORA', 'MESES']);
+          const cDeudaVenc = findCol(['DEUDA VENCIDA', 'TOTAL DEUDA', 'DEUDA CAPITAL', 'MOROSIDAD']);
+          const cMeses = findCol(['MESES MORA', 'MESES ADEUDADOS', 'CANTIDAD MESES', 'MESES']);
           const cCorte = findCol(['CORTE DE SUMINISTRO', 'CORTE']);
 
           const isMorosidad = cDeudaVenc >= 0 || (cMeses >= 0 && cPagado < 0);
@@ -3496,14 +3510,21 @@
             const unidad = normalizeCfExcelUnitName(g, rawU, rawT);
             if (!unidad) continue;
 
+            const cobroVal = cCobro >= 0 ? Math.max(0, cfParseClpAmount(row[cCobro])) : null;
+            const pagadoVal = cPagado >= 0 ? Math.max(0, cfParseClpAmount(row[cPagado])) : null;
+            let saldoVal = cSaldo >= 0 ? Math.max(0, cfParseClpAmount(row[cSaldo])) : null;
+            if (saldoVal === null && cobroVal !== null && pagadoVal !== null) {
+              saldoVal = Math.max(0, cobroVal - pagadoVal);
+            }
+
             const rec = {
               unidad: unidad,
               unitNorm: extractUnitFinKey(unidad),
               residente: cRes >= 0 ? String(row[cRes] || '').trim() : '',
-              cobroMes: cCobro >= 0 ? Math.max(0, cfParseClpAmount(row[cCobro])) : null,
+              cobroMes: cobroVal,
               deudaAnterior: cDeudaAnt >= 0 ? Math.max(0, cfParseClpAmount(row[cDeudaAnt])) : null,
-              pagadoMes: cPagado >= 0 ? Math.max(0, cfParseClpAmount(row[cPagado])) : null,
-              saldoPendiente: cSaldo >= 0 ? Math.max(0, cfParseClpAmount(row[cSaldo])) : null,
+              pagadoMes: pagadoVal,
+              saldoPendiente: saldoVal,
               deudaVencida: cDeudaVenc >= 0 ? Math.max(0, cfParseClpAmount(row[cDeudaVenc])) : null,
               mesesMora: cMeses >= 0 ? Math.max(0, Math.round(Number(row[cMeses] || 0))) : null,
               corteSuministro: cCorte >= 0 ? /si|sí|activo|corte|1/i.test(String(row[cCorte] || '')) : null,
@@ -3753,7 +3774,7 @@
         if (ex.folioUltimoPago) rec.folioUltimoPago = ex.folioUltimoPago;
 
         rec.exactDebtAmounts = [];
-        [rec.overdue, rec.cobroMes, rec.totalCobrado, (ex.cobroMes || 0) + (ex.deudaAnterior || 0)].forEach((amt) => {
+        [rec.overdue, rec.cobroMes, rec.totalCobrado, ex.deudaVencida, (ex.cobroMes || 0) + (ex.deudaAnterior || 0)].forEach((amt) => {
           const a = Math.round(Number(amt || 0));
           if (a > 0 && rec.exactDebtAmounts.indexOf(a) === -1) rec.exactDebtAmounts.push(a);
         });
@@ -4221,7 +4242,12 @@
     }
 
     if (st.quota && st.quota.limit !== null) {
-      quotaBadge.textContent = 'Cuota mes: ' + st.quota.remaining + ' / ' + st.quota.limit;
+      let resetTxt = '';
+      if (st.quota.resetUnix) {
+        const dtR = new Date(Number(st.quota.resetUnix) * 1000);
+        if (!isNaN(dtR.getTime())) resetTxt = ' · renueva ' + dtR.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' });
+      }
+      quotaBadge.textContent = 'Cuota mes: ' + st.quota.remaining + ' / ' + st.quota.limit + resetTxt;
       quotaBadge.className = Number(st.quota.remaining) < 30 ? 'badge-pill badge-warn' : 'badge-pill badge-muted';
     } else {
       quotaBadge.textContent = 'Cuota: --';
@@ -7988,12 +8014,44 @@
       }
     });
 
-    const applyConcilResultToState = (res, bannerMsg, isOkBanner) => {
+    const enrichApiItemsWithExcel = (g, apiItems) => {
+      const excelSnap = g && state.cfExcelByEdificio[g.edificioId];
+      if (!excelSnap || !Array.isArray(excelSnap.units)) return apiItems || [];
+      const byUk = {};
+      excelSnap.units.forEach((ex) => { byUk[extractUnitFinKey(ex.unidad)] = ex; });
+      return (apiItems || []).map((it) => {
+        if (!it || it.semaforo === 'CONFLICTO' || it.semaforo === 'IGNORAR' || !it.unidad) return it;
+        const ex = byUk[extractUnitFinKey(it.unidad)];
+        if (!ex) return it;
+        const nextIt = Object.assign({}, it);
+        if (!nextIt.residenteCF && ex.residente) nextIt.residenteCF = ex.residente;
+        const exDebt = Math.max(Number(ex.saldoPendiente || 0), Number(ex.deudaVencida || 0));
+        if (exDebt > 0 && Number(nextIt.deudaUnidad || 0) === 0) {
+          nextIt.deudaUnidad = exDebt;
+          nextIt.diferenciaDeuda = Number(nextIt.monto || 0) - exDebt;
+        }
+        const folioMatch = Boolean(nextIt.operacion && ex.folioUltimoPago && cfNormStrict(nextIt.operacion) === cfNormStrict(ex.folioUltimoPago) && Math.abs(Number(ex.montoUltimoPago || 0) - Number(nextIt.monto || 0)) <= 50);
+        const fMs = nextIt.fecha ? Date.parse(nextIt.fecha + 'T00:00:00') : NaN;
+        const uMs = ex.fechaUltimoPago ? Date.parse(ex.fechaUltimoPago + 'T00:00:00') : NaN;
+        const dateClose = !isNaN(fMs) && !isNaN(uMs) && Math.abs(fMs - uMs) <= 4 * 86400000;
+        const lastSame = ex.montoUltimoPago > 0 && Math.abs(ex.montoUltimoPago - Number(nextIt.monto || 0)) <= 50;
+        if (nextIt.semaforo !== 'DUPLICADO' && (folioMatch || (lastSame && dateClose))) {
+          nextIt.semaforo = 'DUPLICADO';
+          nextIt.reglaAplicada = 'YA_EN_EXCEL_CF';
+          nextIt.checked = false;
+          nextIt.motivo = '✓ Ya registrado en Recaudación CF (' + ex.unidad + (ex.fechaUltimoPago ? ' · ' + ex.fechaUltimoPago : '') + ')';
+        }
+        return nextIt;
+      });
+    };
+
+    const applyConcilResultToState = (res, bannerMsg, isOkBanner, gForEnrich) => {
       state.concilUnits = (res.unitOptions || []).map((u) => Object.assign({}, u, { unitKey: u.unitKey || getConcilUnitKey(u) }));
       if (Array.isArray(res.bankAccounts)) state.concilBanks = res.bankAccounts;
       state.concilLastLoadedDate = res.lastLoadedPaymentDate || '';
       if (res.quota) state.cfStatus.quota = res.quota;
-      state.concilItems = (res.items || []).map((it) => Object.assign({}, it, {
+      const enriched = gForEnrich ? enrichApiItemsWithExcel(gForEnrich, res.items || []) : (res.items || []);
+      state.concilItems = enriched.map((it) => Object.assign({}, it, {
         unitKey: it.unitKey || getItemConcilUnitKey(it),
         checked: it.semaforo === 'SEGURO' && hasConcilUnit(it),
       }));
@@ -8007,6 +8065,121 @@
       }
     };
 
+    const handleCfExcelFilesUpload = async (files, g, autoSyncFinanzas) => {
+      if (!files || !files.length) return null;
+      if (!g) { alert('Selecciona primero una comunidad.'); return null; }
+      let prev = state.cfExcelByEdificio[g.edificioId] || { period: '', tags: [], unitsByKey: {} };
+      const unitsByKey = Object.assign({}, prev.unitsByKey || {});
+      const tagsSet = new Set(prev.tags || []);
+      let period = prev.period || '';
+      for (const f of files) {
+        const parsed = await parseCfExcelFile(f, g);
+        tagsSet.add(parsed.fileType === 'MOROSIDAD' ? 'Morosidad CF' : 'Recaudación CF');
+        if (parsed.period) period = parsed.period;
+        parsed.rows.forEach((r) => {
+          const ex = unitsByKey[r.unitNorm] || {};
+          unitsByKey[r.unitNorm] = Object.assign({}, ex, {
+            unidad: r.unidad || ex.unidad,
+            unitNorm: r.unitNorm,
+            residente: r.residente || ex.residente || '',
+            cobroMes: r.cobroMes !== null ? r.cobroMes : (ex.cobroMes !== undefined ? ex.cobroMes : null),
+            deudaAnterior: r.deudaAnterior !== null ? r.deudaAnterior : (ex.deudaAnterior !== undefined ? ex.deudaAnterior : null),
+            pagadoMes: r.pagadoMes !== null ? r.pagadoMes : (ex.pagadoMes !== undefined ? ex.pagadoMes : null),
+            saldoPendiente: r.saldoPendiente !== null ? r.saldoPendiente : (ex.saldoPendiente !== undefined ? ex.saldoPendiente : null),
+            deudaVencida: r.deudaVencida !== null ? r.deudaVencida : (ex.deudaVencida !== undefined ? ex.deudaVencida : null),
+            mesesMora: r.mesesMora !== null ? r.mesesMora : (ex.mesesMora !== undefined ? ex.mesesMora : null),
+            corteSuministro: r.corteSuministro !== null ? r.corteSuministro : (ex.corteSuministro !== undefined ? ex.corteSuministro : null),
+            fechaUltimoPago: r.fechaUltimoPago || ex.fechaUltimoPago || '',
+            montoUltimoPago: r.montoUltimoPago > 0 ? r.montoUltimoPago : (ex.montoUltimoPago || 0),
+            folioUltimoPago: r.folioUltimoPago || ex.folioUltimoPago || '',
+            formaPago: r.formaPago || ex.formaPago || '',
+          });
+        });
+      }
+      const unitsArr = Object.values(unitsByKey).sort((a, b) => a.unidad.localeCompare(b.unidad, 'es', { numeric: true }));
+      const snap = {
+        period: period || new Date().toISOString().slice(0, 7),
+        tags: Array.from(tagsSet),
+        unitsByKey: unitsByKey,
+        units: unitsArr,
+      };
+      state.cfExcelByEdificio[g.edificioId] = snap;
+      if (autoSyncFinanzas) {
+        await applyCfExcelToGemeloFinanzas(g, snap);
+      }
+      if (Array.isArray(state.lastCartolaMovimientos) && state.lastCartolaMovimientos.length > 0 && state.lastCartolaEdificioId === g.edificioId) {
+        const localRes = reconcileStatementLocal(g, state.lastCartolaMovimientos);
+        const dupCount = localRes.items.filter((i) => i.semaforo === 'DUPLICADO').length;
+        const missingCount = localRes.items.filter((i) => i.semaforo !== 'DUPLICADO' && i.semaforo !== 'IGNORAR').length;
+        applyConcilResultToState(
+          localRes,
+          '⚡ Re-cruzado automáticamente con el nuevo Excel CF (' + missingCount + ' pendiente(s) · ' + dupCount + ' ya en CF).',
+          true
+        );
+      } else {
+        renderCfExcelStatusBar(g);
+      }
+      return snap;
+    };
+
+    const inpFinCfExcel = $('input-fin-cf-excel');
+    if (inpFinCfExcel) {
+      inpFinCfExcel.addEventListener('change', async (ev) => {
+        const files = Array.from(ev.target.files || []);
+        ev.target.value = '';
+        const g = getCurrentGemelo();
+        const msgEl = $('fin-excel-sync-msg');
+        if (!files.length || !g) return;
+        if (msgEl) { msgEl.textContent = 'Importando Excel CF y recalculando deudas anonimizadas...'; msgEl.classList.remove('hidden'); }
+        try {
+          const snap = await handleCfExcelFilesUpload(files, g, true);
+          if (msgEl && snap) {
+            msgEl.textContent = '✓ ' + snap.tags.join(' + ') + ' aplicado (' + snap.units.length + ' unidades · período ' + snap.period + ' · 0 cuota API · 0 PII guardado).';
+          }
+        } catch (err) {
+          if (msgEl) msgEl.textContent = 'Error: ' + err.message;
+          else alert(err.message);
+        }
+      });
+    }
+
+    const btnFinSyncApi = $('btn-fin-cf-sync-api');
+    if (btnFinSyncApi) {
+      btnFinSyncApi.addEventListener('click', async () => {
+        const g = getCurrentGemelo();
+        const cfId = $('select-cf-community') ? $('select-cf-community').value : String((g && g.fichaLegal && g.fichaLegal.cfCommunityId) || '');
+        const msgEl = $('fin-excel-sync-msg');
+        if (!g || !cfId) {
+          if (msgEl) { msgEl.textContent = 'Sin comunidad CF vinculada o sin cuota API — usa "📊 Subir Recaudación / Morosidad CF".'; msgEl.classList.remove('hidden'); }
+          return;
+        }
+        btnFinSyncApi.disabled = true;
+        btnFinSyncApi.textContent = 'Sincronizando...';
+        try {
+          const res = await apiPost({ action: 'cfSyncGemeloFinanzas', token: state.token, edificioId: g.edificioId, cfCommunityId: cfId });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error sincronizando API CF.');
+          if (res.gemelo) state.gemelosById[g.edificioId] = res.gemelo;
+          if (Array.isArray(res.bankAccounts)) state.concilBanks = res.bankAccounts;
+          if (res.quota) state.cfStatus.quota = res.quota;
+          renderTabConciliacion();
+          renderTabFinanzas();
+          renderTabEdificio();
+          if (msgEl) { msgEl.textContent = '✓ ' + (res.message || 'Finanzas sincronizadas en vivo.'); msgEl.classList.remove('hidden'); }
+        } catch (err) {
+          const errStr = String(err.message || err);
+          if (msgEl) {
+            msgEl.textContent = /402|cuota|agotada/i.test(errStr)
+              ? '⚠️ Cuota mensual API CF agotada (HTTP 402): usa el botón verde "📊 Subir Recaudación / Morosidad CF" de al lado (0 cuota, ilimitado).'
+              : ('Error API: ' + errStr);
+            msgEl.classList.remove('hidden');
+          }
+        } finally {
+          btnFinSyncApi.disabled = false;
+          btnFinSyncApi.textContent = '🔄 Sync API CF';
+        }
+      });
+    }
+
     const inpCfExcel = $('input-cf-excel-file');
     if (inpCfExcel) {
       inpCfExcel.addEventListener('change', async (ev) => {
@@ -8018,44 +8191,9 @@
         const banner = $('concil-result-banner');
         if (banner) banner.classList.add('hidden');
         try {
-          let prev = state.cfExcelByEdificio[g.edificioId] || { period: '', tags: [], unitsByKey: {} };
-          const unitsByKey = Object.assign({}, prev.unitsByKey || {});
-          const tagsSet = new Set(prev.tags || []);
-          let period = prev.period || '';
-          for (const f of files) {
-            const parsed = await parseCfExcelFile(f, g);
-            tagsSet.add(parsed.fileType === 'MOROSIDAD' ? 'Morosidad CF' : 'Recaudación CF');
-            if (parsed.period) period = parsed.period;
-            parsed.rows.forEach((r) => {
-              const ex = unitsByKey[r.unitNorm] || {};
-              unitsByKey[r.unitNorm] = Object.assign({}, ex, {
-                unidad: r.unidad || ex.unidad,
-                unitNorm: r.unitNorm,
-                residente: r.residente || ex.residente || '',
-                cobroMes: r.cobroMes !== null ? r.cobroMes : (ex.cobroMes !== undefined ? ex.cobroMes : null),
-                deudaAnterior: r.deudaAnterior !== null ? r.deudaAnterior : (ex.deudaAnterior !== undefined ? ex.deudaAnterior : null),
-                pagadoMes: r.pagadoMes !== null ? r.pagadoMes : (ex.pagadoMes !== undefined ? ex.pagadoMes : null),
-                saldoPendiente: r.saldoPendiente !== null ? r.saldoPendiente : (ex.saldoPendiente !== undefined ? ex.saldoPendiente : null),
-                deudaVencida: r.deudaVencida !== null ? r.deudaVencida : (ex.deudaVencida !== undefined ? ex.deudaVencida : null),
-                mesesMora: r.mesesMora !== null ? r.mesesMora : (ex.mesesMora !== undefined ? ex.mesesMora : null),
-                corteSuministro: r.corteSuministro !== null ? r.corteSuministro : (ex.corteSuministro !== undefined ? ex.corteSuministro : null),
-                fechaUltimoPago: r.fechaUltimoPago || ex.fechaUltimoPago || '',
-                montoUltimoPago: r.montoUltimoPago > 0 ? r.montoUltimoPago : (ex.montoUltimoPago || 0),
-                folioUltimoPago: r.folioUltimoPago || ex.folioUltimoPago || '',
-                formaPago: r.formaPago || ex.formaPago || '',
-              });
-            });
-          }
-          const unitsArr = Object.values(unitsByKey).sort((a, b) => a.unidad.localeCompare(b.unidad, 'es', { numeric: true }));
-          state.cfExcelByEdificio[g.edificioId] = {
-            period: period || new Date().toISOString().slice(0, 7),
-            tags: Array.from(tagsSet),
-            unitsByKey: unitsByKey,
-            units: unitsArr,
-          };
-          renderCfExcelStatusBar(g);
-          if (banner) {
-            banner.textContent = '✓ ' + state.cfExcelByEdificio[g.edificioId].tags.join(' + ') + ' cargado en memoria (' + unitsArr.length + ' unidades · 0 cuota API · 0 PII guardado). Ahora sube la Cartola Bancaria para detectar qué pagos faltan.';
+          const snap = await handleCfExcelFilesUpload(files, g, true);
+          if (banner && snap) {
+            banner.textContent = '✓ ' + snap.tags.join(' + ') + ' cargado (' + snap.units.length + ' u. · Tab Finanzas actualizado sin PII · 0 cuota API).';
             banner.className = 'alert-error concil-banner-ok';
             banner.classList.remove('hidden');
           }
@@ -8164,27 +8302,47 @@
       const g = getCurrentGemelo();
       if (!g) { alert('Selecciona una comunidad primero.'); return; }
       const modeSel = $('select-concil-mode');
-      const mode = modeSel ? modeSel.value : 'local';
+      const mode = modeSel ? modeSel.value : 'hybrid';
       const cfId = $('select-cf-community') ? $('select-cf-community').value : '';
+      const hasExcelSnap = Boolean(state.cfExcelByEdificio[g.edificioId] && state.cfExcelByEdificio[g.edificioId].units && state.cfExcelByEdificio[g.edificioId].units.length);
+      const qObj = state.cfStatus && state.cfStatus.quota;
+      const quotaLeft = (qObj && qObj.limit !== null && qObj.remaining !== undefined) ? Number(qObj.remaining) : 999;
+
       const banner = $('concil-result-banner');
       banner.classList.add('hidden');
       $('concil-table-wrap').innerHTML = '<p class="muted-text">Leyendo cartola y ejecutando Doble Candado...</p>';
       try {
         const movimientos = await parseBankStatementFile(file);
         if (movimientos.length === 0) throw new Error('No se encontraron abonos mayores a $0 en la cartola.');
+        state.lastCartolaMovimientos = movimientos;
+        state.lastCartolaEdificioId = g.edificioId;
 
-        if (mode === 'local' || !cfId) {
+        const runLocalFallback = (prefixMsg) => {
           const localRes = reconcileStatementLocal(g, movimientos);
           const dupCount = localRes.items.filter((i) => i.semaforo === 'DUPLICADO').length;
           const missingCount = localRes.items.filter((i) => i.semaforo !== 'DUPLICADO' && i.semaforo !== 'IGNORAR').length;
-          const modeInfo = localRes.hasExcel
-            ? '⚡ Modo Excel CF + Doble Candado (0 cuota API): '
-            : '⚡ Modo Local (Finanzas guardadas + Diccionario · 0 cuota API): ';
           applyConcilResultToState(
             localRes,
-            modeInfo + missingCount + ' abono(s) por revisar/cargar en CF · ' + dupCount + ' ya registrados/cargados' + (!localRes.hasExcel ? ' (Tip: sube el Excel Recaudación CF arriba para detectar también los pagos digitados directo en CF).' : '.'),
+            prefixMsg + missingCount + ' abono(s) por revisar/cargar en CF · ' + dupCount + ' ya registrados/cargados' + (!localRes.hasExcel ? ' (Tip: sube el Excel Recaudación CF arriba para deudas y pagos al día).' : '.'),
             true
           );
+        };
+
+        const shouldUseApi = Boolean(
+          cfId &&
+          (
+            mode === 'api' ||
+            (mode === 'hybrid' && !hasExcelSnap && state.cfStatus && state.cfStatus.connected && quotaLeft > 5)
+          )
+        );
+
+        if (!shouldUseApi) {
+          const reasonTag = hasExcelSnap
+            ? '⚡ Modo Híbrido (Excel CF + Doble Candado · 0 cuota API): '
+            : (mode === 'hybrid' && quotaLeft <= 5
+              ? '⚡ Modo Híbrido sin cuota API (' + quotaLeft + ' rest.) → Finanzas guardadas + Diccionario: '
+              : '⚡ Modo Local (Finanzas guardadas + Diccionario · 0 cuota API): ');
+          runLocalFallback(reasonTag);
           return;
         }
 
@@ -8199,23 +8357,18 @@
           movimientos: movimientos,
           extraDictionary: extraDict,
           reglasConciliacion: (g.fichaLegal && g.fichaLegal.reglasConciliacion) || {},
+          includePropertyUsers: false,
         });
         if (!res || !res.ok) {
           const errStr = String((res && res.error) || 'Error ejecutando cruce en servidor.');
           if (/402|cuota|agotada/i.test(errStr)) {
-            if (modeSel) modeSel.value = 'local';
-            const localRes = reconcileStatementLocal(g, movimientos);
-            const missingCount = localRes.items.filter((i) => i.semaforo !== 'DUPLICADO' && i.semaforo !== 'IGNORAR').length;
-            applyConcilResultToState(
-              localRes,
-              '⚠️ API CF sin cuota mensual (HTTP 402): cambiado automáticamente a Modo Excel/Local ilimitado. ' + missingCount + ' abono(s) pendientes detectados sin consumir API.',
-              true
-            );
+            if (state.cfStatus && state.cfStatus.quota) state.cfStatus.quota.remaining = 0;
+            runLocalFallback('⚠️ API CF sin cuota mensual (HTTP 402) → cambiado a Modo Híbrido Excel/Local: ');
             return;
           }
           throw new Error(errStr);
         }
-        applyConcilResultToState(res, '', true);
+        applyConcilResultToState(res, '🔌 Cruzado vía API CF v2 (ahorro cuota activado)' + (hasExcelSnap ? ' + enriquecido con Excel CF.' : '.'), true, g);
       } catch (err) {
         banner.className = 'alert-error';
         banner.textContent = err.message;
