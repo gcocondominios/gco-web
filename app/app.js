@@ -645,7 +645,9 @@
             '<p class="font-label text-label-sm text-on-surface-variant mt-gutter-xs">Técnico: ' + escapeHtml(m.tecnico || 'No informado') + ' · Estado: ' + escapeHtml(m.estadoResultante) + '</p>' +
             pdfLinkHtml +
             '<div class="flex flex-wrap items-center gap-gutter-md mt-gutter-sm">' +
-              '<button type="button" data-receipt-idx="' + idx + '" class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-secondary hover:text-primary"><span class="material-symbols-outlined text-[15px]">qr_code_2</span>Comprobante PDF con QR</button>' +
+              (['admin', 'operaciones', 'comite', 'tecnico'].indexOf(getEffectiveRole()) !== -1
+                ? '<button type="button" data-receipt-idx="' + idx + '" class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-secondary hover:text-primary"><span class="material-symbols-outlined text-[15px]">qr_code_2</span>Comprobante PDF con QR</button>'
+                : '') +
               (pdfLinks.length > 0 && ['admin', 'comite'].indexOf(getEffectiveRole()) !== -1
                 ? '<button type="button" data-ai-maint="' + idx + '" class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-primary hover:underline"><span class="material-symbols-outlined text-[15px]">auto_awesome</span>Analizar con IA</button>'
                 : '') +
@@ -1739,6 +1741,9 @@
         Object.keys(localStorage).forEach(function (k) {
           if (k.indexOf('gco_cache_v1_') === 0) localStorage.removeItem(k);
         });
+        localStorage.removeItem('gco_intranet_local_gemelos_v1');
+        localStorage.removeItem('gco_intranet_local_bitacora_v1');
+        localStorage.removeItem('gco_cf_communities_cache_v1');
       } catch (e) {}
       saveSession(null);
       showToast('Sesión cerrada');
@@ -4480,6 +4485,11 @@
 
   async function printMaintenanceReceipt(m, triggerBtn) {
     if (!state.data || !m) return;
+    if (!state.session || !state.session.token) {
+      showToast('Inicia sesión para emitir o descargar el comprobante PDF.', true);
+      openModal('modal-auth');
+      return;
+    }
     const eq = state.data.equipo;
     const edif = state.data.edificio;
     const qrUrl = 'https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(edif.id) + '&equipo=' + encodeURIComponent(eq.id);
@@ -4492,6 +4502,7 @@
     try {
       const res = await postApi({
         action: 'saveReceiptPdf',
+        token: state.session.token,
         edificioId: edif.id,
         equipoId: eq.id,
         maintId: m.id,

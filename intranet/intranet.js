@@ -8,6 +8,17 @@
   const PANEL_GCO_STORAGE_KEY = 'gco_panel_state_v2';
   const CF_COMMUNITIES_CACHE_KEY = 'gco_cf_communities_cache_v1';
 
+  function clearSensitiveLocalStorage() {
+    try {
+      [SESSION_KEY, LOCAL_GEMELOS_KEY, LOCAL_BITACORA_KEY, PANEL_GCO_STORAGE_KEY, CF_COMMUNITIES_CACHE_KEY].forEach((k) => {
+        localStorage.removeItem(k);
+      });
+      Object.keys(localStorage).forEach((k) => {
+        if (k.indexOf('gco_cache_v1_') === 0) localStorage.removeItem(k);
+      });
+    } catch (e) {}
+  }
+
   const DEFAULT_LEY_ITEMS = [
     { id: 'l1', item: 'Inscripción Registro Nacional de Administradores MINVU vigente', estado: 'En proceso', nota: '' },
     { id: 'l2', item: 'Reglamento de Copropiedad inscrito en CBR y actualizado a Ley 21.442', estado: 'En proceso', nota: '' },
@@ -191,7 +202,7 @@
   }
 
   function forceRelogin(reasonMsg) {
-    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+    clearSensitiveLocalStorage();
     state.token = '';
     state.user = null;
     $('app-shell').classList.add('hidden');
@@ -7078,7 +7089,7 @@
     });
 
     $('btn-logout').addEventListener('click', () => {
-      localStorage.removeItem(SESSION_KEY);
+      clearSensitiveLocalStorage();
       location.reload();
     });
 
