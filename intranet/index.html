@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261214h">
+  <link rel="stylesheet" href="intranet.css?v=20261214i">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -675,8 +675,10 @@
                 📂 Subir Cartola Bancaria
                 <input type="file" id="input-cartola-file" accept=".xlsx,.xls,.csv" class="hidden">
               </label>
-              <button type="button" id="btn-cf-export-xlsx" class="btn-ghost btn-sm" disabled>📥 Exportar Planilla Masiva CF (.xlsx)</button>
-              <button type="button" id="btn-cf-submit-payments" class="btn-accent btn-sm" disabled>✅ Cargar Seleccionados en CF</button>
+              <button type="button" id="btn-cf-export-xlsx" class="btn-ghost btn-sm" disabled>📥 Excel Masivo CF (.xlsx)</button>
+              <button type="button" id="btn-cf-export-csv" class="btn-ghost btn-sm" disabled>📄 CSV CF (.csv)</button>
+              <button type="button" id="btn-cf-mark-loaded" class="btn-ghost btn-sm" disabled title="Registra los pagos seleccionados como ya cargados en CF_Log_Pagos tras subir el Excel/CSV masivo o digitar 1 a 1">✓ Marcar Cargados</button>
+              <button type="button" id="btn-cf-submit-payments" class="btn-accent btn-sm" disabled>✅ Cargar en CF (API)</button>
             </div>
           </div>
 
@@ -695,6 +697,14 @@
               <label class="check-inline">
                 <input type="checkbox" id="chk-cf-notify">
                 <span>Enviar comprobante por correo al residente</span>
+              </label>
+              <label class="check-inline" title="Aníbal Pinto en CF usa código compacto A101 en lugar de A 101">
+                <input type="checkbox" id="chk-cf-strip-space" checked>
+                <span>Formato CF sin espacio AP (A101)</span>
+              </label>
+              <label class="check-inline" title="ComunidadFeliz asigna folios automáticamente si dejas Folio vacío">
+                <input type="checkbox" id="chk-cf-empty-folio" checked>
+                <span>Dejar Folio vacío (CF)</span>
               </label>
             </div>
             <div class="chips-wrap" id="concil-filter-chips" style="margin-bottom:0;"></div>
@@ -761,7 +771,7 @@
   </div>
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
-  <script src="../app/qrcode.min.js?v=20261214h"></script>
-  <script src="intranet.js?v=20261214h"></script>
+  <script src="../app/qrcode.min.js?v=20261214i"></script>
+  <script src="intranet.js?v=20261214i"></script>
 </body>
 </html>

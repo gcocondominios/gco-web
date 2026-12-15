@@ -3305,14 +3305,18 @@
     const m = Math.round(Number(it.monto || 0));
     const rules = (g && g.fichaLegal && g.fichaLegal.reglasConciliacion) || {};
     const isAp = norm(g && g.edificioId) === 'ap-8492k' || norm(g && g.nombre).indexOf('anibal pinto') !== -1;
-    const qTarifa = Number(rules.quinchoTarifaHora || (isAp ? 5000 : 0));
-    const qMax = Math.max(1, Math.min(24, Number(rules.quinchoMaxHoras || 6)));
-    const mudMonto = Number(rules.mudanzaMonto || (isAp ? 50000 : 0));
+    const isMm = norm(g && g.edificioId) === 'sc-3910m' || norm(g && g.nombre).indexOf('montemare') !== -1;
+    const qTarifa = Number(rules.quinchoTarifaHora !== undefined ? rules.quinchoTarifaHora : (isAp ? 5000 : (isMm ? 7000 : 0)));
+    const qMax = Math.max(1, Math.min(24, Number(rules.quinchoMaxHoras || (isMm ? 1 : 6))));
+    const mudMonto = Number(rules.mudanzaMonto || 0);
     const isQuinchoAmt = qTarifa > 0 && m >= qTarifa && m <= qTarifa * qMax && m % qTarifa === 0;
 
     if (/\b(quincho|sala multiuso|espacio comun|reserva quincho)\b/.test(gNorm) || isQuinchoAmt) {
       const hrs = isQuinchoAmt ? (m / qTarifa) : 0;
-      return { tipo: 'QUINCHO', label: hrs ? ('🍖 Quincho (' + hrs + (hrs === 1 ? ' hr)' : ' hrs)')) : '🍖 Quincho / Espacio Común' };
+      const lbl = (isQuinchoAmt && qMax === 1)
+        ? ('🍖 Quincho (' + fmtClp(qTarifa) + ')')
+        : (hrs ? ('🍖 Quincho (' + hrs + (hrs === 1 ? ' hr)' : ' hrs)')) : '🍖 Quincho / Espacio Común');
+      return { tipo: 'QUINCHO', label: lbl };
     }
     if (/\bmudanza\b/.test(gNorm) || (mudMonto > 0 && m === mudMonto)) {
       return { tipo: 'MUDANZA', label: '🚚 Mudanza / Garantía' };
@@ -3482,14 +3486,18 @@
     if (!g) return;
     const f = g.fichaLegal || {};
     const r = f.reglasConciliacion || {};
+    const isAp = norm(g.edificioId) === 'ap-8492k';
+    const isMm = norm(g.edificioId) === 'sc-3910m';
+    const defTarifa = isAp ? 5000 : (isMm ? 7000 : 0);
+    const defMaxHrs = isMm ? 1 : 6;
     openModal(
       '⚙️ Reglas de Conciliación y Cobranza — ' + g.nombre,
-      '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Configura tarifas locales de espacios comunes, mudanzas y cuenta bancaria para que el conciliador escale de 2 a 15 comunidades sin tocar código.</p>' +
+      '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Configura tarifas locales de espacios comunes (Aníbal Pinto: $5.000/hr sin mudanza; Montemare: $7.000), mudanzas (si aplica) y cuenta bancaria para escalar de 2 a 15 comunidades sin tocar código.</p>' +
       '<form id="concil-rules-form" class="stack-form">' +
         '<div class="two-col-grid">' +
-          '<label class="field"><span>Tarifa Hora Quincho / Sala (CLP, 0 = desactivado)</span><input type="number" min="0" step="500" name="quinchoTarifaHora" value="' + esc(r.quinchoTarifaHora !== undefined ? r.quinchoTarifaHora : (norm(g.edificioId) === 'ap-8492k' ? 5000 : 0)) + '"></label>' +
-          '<label class="field"><span>Máximo horas Quincho</span><input type="number" min="1" max="24" name="quinchoMaxHoras" value="' + esc(r.quinchoMaxHoras || 6) + '"></label>' +
-          '<label class="field"><span>Monto Fijo Mudanza / Garantía (CLP)</span><input type="number" min="0" step="1000" name="mudanzaMonto" value="' + esc(r.mudanzaMonto !== undefined ? r.mudanzaMonto : (norm(g.edificioId) === 'ap-8492k' ? 50000 : 0)) + '"></label>' +
+          '<label class="field"><span>Tarifa Quincho / Sala (CLP, 0 = desactivado)</span><input type="number" min="0" step="500" name="quinchoTarifaHora" value="' + esc(r.quinchoTarifaHora !== undefined ? r.quinchoTarifaHora : defTarifa) + '"></label>' +
+          '<label class="field"><span>Máximo horas / múltiplos Quincho</span><input type="number" min="1" max="24" name="quinchoMaxHoras" value="' + esc(r.quinchoMaxHoras || defMaxHrs) + '"></label>' +
+          '<label class="field"><span>Monto Fijo Mudanza (CLP, 0 = no aplica)</span><input type="number" min="0" step="1000" name="mudanzaMonto" value="' + esc(r.mudanzaMonto !== undefined ? r.mudanzaMonto : 0) + '"></label>' +
           '<label class="field"><span>Día Vencimiento GC del mes</span><input type="number" min="1" max="31" name="diaVencimiento" value="' + esc(r.diaVencimiento || 10) + '"></label>' +
           '<label class="field"><span>Banco de la Comunidad</span><input name="bancoNombre" value="' + esc(r.bancoNombre || '') + '" placeholder="Ej. BancoEstado / BCI"></label>' +
           '<label class="field"><span>N° Cuenta Corriente</span><input name="bancoCuenta" value="' + esc(r.bancoCuenta || '') + '" placeholder="Ej. 123456789"></label>' +
@@ -3503,7 +3511,7 @@
       if (!g.fichaLegal) g.fichaLegal = {};
       g.fichaLegal.reglasConciliacion = {
         quinchoTarifaHora: Number(fm.quinchoTarifaHora.value || 0),
-        quinchoMaxHoras: Number(fm.quinchoMaxHoras.value || 6),
+        quinchoMaxHoras: Number(fm.quinchoMaxHoras.value || 1),
         mudanzaMonto: Number(fm.mudanzaMonto.value || 0),
         diaVencimiento: Number(fm.diaVencimiento.value || 10),
         bancoNombre: fm.bancoNombre.value.trim(),
@@ -3513,6 +3521,136 @@
       closeModal();
       renderConciliacionBandeja();
       await syncCurrentToCloud();
+    };
+  }
+
+  function formatPropForCf(g, rawUnidad) {
+    const u = String(rawUnidad || '').trim();
+    const stripAp = Boolean($('chk-cf-strip-space') && $('chk-cf-strip-space').checked);
+    const isAp = norm(g && g.edificioId) === 'ap-8492k' || norm(g && g.nombre).indexOf('anibal pinto') !== -1;
+    if (isAp && stripAp) return u.replace(/^([AB])\s+(\d+)/i, '$1$2');
+    return u;
+  }
+
+  function formatConcilRowsForCf(g, selected) {
+    const emptyFolio = Boolean(!$('chk-cf-empty-folio') || $('chk-cf-empty-folio').checked);
+    return (selected || []).map((it, idx) => ({
+      Folio: emptyFolio ? '' : String(idx + 1),
+      Propiedad: formatPropForCf(g, it.unidad),
+      'Monto a pagar': Math.round(Number(it.monto || 0)),
+      'Fecha de pago': String(it.fecha || '').slice(0, 10),
+      'Medio de pago': it.paymentType === 'deposit' ? 'Depósito' : (it.paymentType === 'cheque' ? 'Cheque' : 'Transferencia'),
+      'Número documento de pago': String(it.operacion || '').replace(/,/g, ''),
+      'Comentarios del pago': String(it.glosa || '').replace(/[\r\n]+/g, ' ').replace(/,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 75),
+    }));
+  }
+
+  function openSinglePaymentCfModal(idx) {
+    const g = getCurrentGemelo();
+    const items = state.concilItems || [];
+    const it = items[idx];
+    const cfId = $('select-cf-community') ? $('select-cf-community').value : '';
+    if (!g || !it || !it.propertyId) return;
+
+    const row = formatConcilRowsForCf(g, [it])[0];
+    const fields = [
+      { label: 'Propiedad', val: row.Propiedad },
+      { label: 'Monto a pagar', val: String(row['Monto a pagar']) },
+      { label: 'Fecha de pago', val: row['Fecha de pago'] },
+      { label: 'Medio de pago', val: row['Medio de pago'] },
+      { label: 'Número documento', val: row['Número documento de pago'] || '--' },
+      { label: 'Comentario', val: row['Comentarios del pago'] },
+    ];
+    const resumenLinea = fields.map((f) => f.label + ': ' + f.val).join('\n');
+
+    openModal(
+      '⬆️ Carga 1 a 1 en ComunidadFeliz — Unidad ' + row.Propiedad,
+      '<div class="u360-legal-box">' +
+        '<div class="row-actions" style="justify-content:space-between;"><strong>Campos listos para digitar o cargar 1 a 1</strong><button type="button" id="btn-onecf-copy-all" class="btn-ghost btn-sm">📋 Copiar todo</button></div>' +
+        '<div class="ops-list" style="margin-top:8px;">' +
+          fields.map((f, fi) => (
+            '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+              '<span><span class="muted-text">' + esc(f.label) + ':</span> <strong>' + esc(f.val) + '</strong></span>' +
+              '<button type="button" class="btn-ghost btn-sm onecf-cp" data-ci="' + fi + '">📋</button>' +
+            '</div>'
+          )).join('') +
+        '</div>' +
+      '</div>' +
+      '<div id="onecf-status" class="muted-text" style="margin-bottom:10px;font-size:0.82rem;"></div>' +
+      '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
+        '<button type="button" id="btn-onecf-manual" class="btn-emerald btn-sm">✓ Ya lo digité en CF (Registrar en Log)</button>' +
+        '<button type="button" id="btn-onecf-api" class="btn-accent btn-sm"' + (!cfId ? ' disabled' : '') + '>⚡ Cargar por API CF (1 pago)</button>' +
+      '</div>'
+    );
+
+    $('btn-onecf-copy-all').onclick = () => copyTextSafe(resumenLinea, 'Datos del pago copiados.');
+    $('modal-body').querySelectorAll('.onecf-cp').forEach((b) => {
+      b.onclick = () => copyTextSafe(fields[Number(b.getAttribute('data-ci'))].val, 'Campo copiado.');
+    });
+
+    $('btn-onecf-manual').onclick = async () => {
+      const b = $('btn-onecf-manual');
+      b.disabled = true;
+      b.textContent = 'Registrando...';
+      try {
+        const res = await apiPost({
+          action: 'cfMarkManualLoaded',
+          token: state.token,
+          edificioId: g.edificioId,
+          cfCommunityId: cfId,
+          learnSenders: Boolean(!$('chk-cf-learn') || $('chk-cf-learn').checked),
+          sourceLabel: 'Cargado 1 a 1 en CF',
+          items: [it],
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo registrar.');
+        it.checked = false;
+        it.semaforo = 'DUPLICADO';
+        it.motivo = 'Cargado 1 a 1 en CF (registrado en CF_Log_Pagos)';
+        closeModal();
+        renderTabConciliacion();
+      } catch (err) {
+        $('onecf-status').innerHTML = '<span style="color:var(--red);">' + esc(err.message) + '</span>';
+        b.disabled = false;
+        b.textContent = '✓ Ya lo digité en CF (Registrar en Log)';
+      }
+    };
+
+    $('btn-onecf-api').onclick = async () => {
+      const b = $('btn-onecf-api');
+      b.disabled = true;
+      b.textContent = 'Enviando a CF...';
+      try {
+        const res = await apiPost({
+          action: 'cfSubmitPayments',
+          token: state.token,
+          edificioId: g.edificioId,
+          cfCommunityId: cfId,
+          bankAccountId: ($('select-cf-bank') && $('select-cf-bank').value) || null,
+          notifyOnCreate: Boolean($('chk-cf-notify') && $('chk-cf-notify').checked),
+          learnSenders: Boolean(!$('chk-cf-learn') || $('chk-cf-learn').checked),
+          items: [it],
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Error API CF.');
+        if (res.writesStatus) state.cfStatus.writesStatus = res.writesStatus;
+        if (res.quota) state.cfStatus.quota = res.quota;
+        const okRow = (res.results || []).find((r) => r.status === 'OK');
+        if (okRow) {
+          it.checked = false;
+          it.semaforo = 'DUPLICADO';
+          it.motivo = 'Cargado 1 a 1 vía API CF';
+          closeModal();
+          renderTabConciliacion();
+        } else {
+          $('onecf-status').innerHTML = '<span style="color:var(--amber);">' + esc(res.message || 'Escritura API bloqueada por plan CF — usa los botones 📋 de arriba para digitarlo 1 a 1 y pulsa "✓ Ya lo digité en CF".') + '</span>';
+        }
+      } catch (err) {
+        $('onecf-status').innerHTML = '<span style="color:var(--red);">' + esc(err.message) + '</span>';
+      } finally {
+        if (b && document.body.contains(b)) {
+          b.disabled = false;
+          b.textContent = '⚡ Cargar por API CF (1 pago)';
+        }
+      }
     };
   }
 
@@ -3691,6 +3829,8 @@
     const toolbar = $('concil-toolbar');
     const wrap = $('concil-table-wrap');
     const expBtn = $('btn-cf-export-xlsx');
+    const csvBtn = $('btn-cf-export-csv');
+    const markBtn = $('btn-cf-mark-loaded');
     const subBtn = $('btn-cf-submit-payments');
     const gCur = getCurrentGemelo();
 
@@ -3700,6 +3840,8 @@
       const fBox = $('concil-fractional-banner');
       if (fBox) { fBox.classList.add('hidden'); fBox.innerHTML = ''; }
       expBtn.disabled = true;
+      if (csvBtn) csvBtn.disabled = true;
+      if (markBtn) markBtn.disabled = true;
       subBtn.disabled = true;
       wrap.innerHTML = '<p class="muted-text">Sube una cartola bancaria (.xlsx, .xls o .csv) para cruzar automáticamente todos los abonos con las unidades y deudas vigentes de ComunidadFeliz.</p>';
       return;
@@ -3778,6 +3920,8 @@
     }
 
     expBtn.disabled = selected.length === 0;
+    if (csvBtn) csvBtn.disabled = selected.length === 0;
+    if (markBtn) markBtn.disabled = selected.length === 0;
     subBtn.disabled = selected.length === 0;
 
     const visible = items.filter((it) => {
@@ -3838,6 +3982,9 @@
         : (it.isSplitChild
           ? ('<div style="margin-top:3px;"><span class="badge-pill">✂️ Dividido</span> <button type="button" class="btn-ghost btn-sm" style="padding:2px 6px;font-size:0.69rem;" data-unsplit-idx="' + idx + '">↩️ Deshacer</button></div>')
           : '');
+      const oneCfBtn = (canSearchGmail && it.propertyId)
+        ? ('<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;margin-left:3px;padding:3px 7px;font-size:0.72rem;" data-one-cf="' + idx + '" title="Digitar o cargar este pago 1 a 1 en ComunidadFeliz">⬆️ 1 a 1 CF</button>')
+        : '';
       const curatedTag = it.manualCurated ? '<div style="margin-top:3px;"><span class="badge-pill">✓ Curado manual</span></div>' : '';
       let hintHtml = '';
       if (it.gmailHint) {
@@ -3878,7 +4025,7 @@
             '<div class="muted-text" style="font-size:0.73rem;">' + esc(it.motivo) + '</div>' +
             hintHtml +
           '</td>' +
-          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + espHtml + ((gmailBtn || splitBtn) ? ('<div>' + gmailBtn + splitBtn + '</div>') : '') + '</td>' +
+          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + espHtml + ((gmailBtn || splitBtn || oneCfBtn) ? ('<div>' + gmailBtn + splitBtn + oneCfBtn + '</div>') : '') + '</td>' +
           '<td><select class="concil-select-unit" data-uidx="' + idx + '">' + unitOptsHtml + '</select></td>' +
           '<td><select class="concil-select-unit" style="min-width:110px;" data-tidx="' + idx + '">' +
             '<option value="transference"' + (it.paymentType === 'transference' ? ' selected' : '') + '>Transferencia</option>' +
@@ -3912,6 +4059,9 @@
     });
     wrap.querySelectorAll('[data-split-idx]').forEach((btn) => {
       btn.onclick = () => openMultiUnitSplitModal(Number(btn.getAttribute('data-split-idx')));
+    });
+    wrap.querySelectorAll('[data-one-cf]').forEach((btn) => {
+      btn.onclick = () => openSinglePaymentCfModal(Number(btn.getAttribute('data-one-cf')));
     });
     wrap.querySelectorAll('[data-unsplit-idx]').forEach((btn) => {
       btn.onclick = () => {
@@ -6884,20 +7034,76 @@
       const g = getCurrentGemelo();
       const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
       if (selected.length === 0) return;
-      const rows = selected.map((it) => ({
-        Folio: '',
-        Propiedad: it.unidad,
-        'Monto a pagar': Math.round(Number(it.monto || 0)),
-        'Fecha de pago': it.fecha,
-        'Medio de pago': it.paymentType === 'deposit' ? 'Depósito' : (it.paymentType === 'cheque' ? 'Cheque' : 'Transferencia'),
-        'Número documento de pago': it.operacion || '',
-        'Comentarios del pago': String(it.glosa || '').replace(/[\r\n]+/g, ' ').replace(/,/g, ' ').trim().slice(0, 75),
-      }));
+      const rows = formatConcilRowsForCf(g, selected);
       const ws = window.XLSX.utils.json_to_sheet(rows);
+      ws['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 44 }];
       const wb = window.XLSX.utils.book_new();
-      window.XLSX.utils.book_append_sheet(wb, ws, 'Pagos_Conciliados');
-      window.XLSX.writeFile(wb, (g ? g.edificioId : 'GCO') + '_planilla_masiva_cf_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      window.XLSX.utils.book_append_sheet(wb, ws, 'Pagos_CF');
+      window.XLSX.writeFile(wb, 'Carga_Pagos_CF_' + (g ? g.edificioId : 'GCO') + '_' + new Date().toISOString().slice(0, 10) + '.xlsx');
     });
+
+    const btnCsv = $('btn-cf-export-csv');
+    if (btnCsv) {
+      btnCsv.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
+        if (selected.length === 0) return;
+        const rows = formatConcilRowsForCf(g, selected);
+        const headers = ['Folio', 'Propiedad', 'Monto a pagar', 'Fecha de pago', 'Medio de pago', 'Número documento de pago', 'Comentarios del pago'];
+        const csv = [headers.join(',')]
+          .concat(rows.map((r) => headers.map((h) => String(r[h] !== undefined ? r[h] : '').replace(/,/g, ' ')).join(',')))
+          .join('\r\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Carga_Pagos_CF_' + (g ? g.edificioId : 'GCO') + '_' + new Date().toISOString().slice(0, 10) + '.csv';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      });
+    }
+
+    const btnMarkLoaded = $('btn-cf-mark-loaded');
+    if (btnMarkLoaded) {
+      btnMarkLoaded.addEventListener('click', async () => {
+        const g = getCurrentGemelo();
+        const cfId = $('select-cf-community').value;
+        const selected = (state.concilItems || []).filter((i) => i.checked && i.propertyId);
+        if (!g || selected.length === 0) return;
+        const total = selected.reduce((acc, i) => acc + Number(i.monto || 0), 0);
+        if (!confirm('¿Marcar estos ' + selected.length + ' pagos (' + fmtClp(total) + ') como ya cargados en ComunidadFeliz y guardar sus titulares en el Diccionario Maestro?')) return;
+        btnMarkLoaded.disabled = true;
+        btnMarkLoaded.textContent = 'Registrando...';
+        try {
+          const res = await apiPost({
+            action: 'cfMarkManualLoaded',
+            token: state.token,
+            edificioId: g.edificioId,
+            cfCommunityId: cfId,
+            learnSenders: $('chk-cf-learn').checked,
+            sourceLabel: 'Importado vía Excel/CSV Masivo CF',
+            items: selected,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error registrando carga.');
+          const okSet = new Set(res.hashes || []);
+          state.concilItems.forEach((it) => {
+            if (okSet.has(it.hash) || (it.checked && it.propertyId)) {
+              it.checked = false;
+              it.semaforo = 'DUPLICADO';
+              it.motivo = 'Registrado en CF_Log_Pagos (Excel / Manual CF)';
+            }
+          });
+          renderTabConciliacion();
+          const banner = $('concil-result-banner');
+          if (banner) { banner.textContent = res.message; banner.classList.remove('hidden'); }
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          btnMarkLoaded.disabled = false;
+          btnMarkLoaded.textContent = '✓ Marcar Cargados';
+        }
+      });
+    }
 
     $('btn-cf-submit-payments').addEventListener('click', async () => {
       const g = getCurrentGemelo();
@@ -6948,7 +7154,7 @@
         banner.classList.remove('hidden');
       } finally {
         btn.disabled = false;
-        btn.textContent = '✅ Cargar Seleccionados en CF';
+        btn.textContent = '✅ Cargar en CF (API)';
       }
     });
   }
