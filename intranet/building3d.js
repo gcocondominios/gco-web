@@ -45,6 +45,7 @@
   var elevatorShafts = [];
   var elevatorCabins = [];
   var redSecaPipes = [];
+  var trashChutes = [];
   var hydraulicPulses = [];
   var safetyRings = [];
   var pulsingLeds = [];
@@ -624,7 +625,7 @@
     g.add(led);
     pulsingLeds.push({ mesh: led, baseColor: 0x22c55e, phase: 0.4 });
 
-    g.add(createMicroLabel('Bombas (' + pumpCount + ') + ' + tankCount + ' Est.', 0, roomH + 0.65, 0, '#38bdf8'));
+    g.add(createMicroLabel('Bombas (' + pumpCount + ') + ' + tankCount + ' Est.', 0, opts.labelY || (roomH + 0.65), 0, '#38bdf8'));
     return g;
   }
 
@@ -714,6 +715,88 @@
     g.add(bolt);
 
     g.add(createMicroLabel('Tablero TGE', 0, 1.48, 0, '#f59e0b'));
+    return g;
+  }
+
+  // Trash Room & Chute Landing (Piso 1 in Aníbal Pinto, Piso -3 in Montemare)
+  function createTrashRoom3D(x, y, z, labelTxt, detailTxt) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var roomW = 1.25;
+    var roomH = 0.98;
+    var roomD = 1.42;
+    var boxGeo = new THREE.BoxGeometry(roomW, roomH, roomD);
+    var box = new THREE.Mesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({ color: 0x64748b, transparent: true, opacity: 0.34, depthWrite: false, roughness: 0.35 })
+    );
+    box.position.y = roomH / 2 + 0.02;
+    box.add(new THREE.LineSegments(
+      new THREE.EdgesGeometry(boxGeo),
+      new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.8 })
+    ));
+    box.userData = {
+      type: 'mep',
+      title: '🗑️ Sala de Basura y Shaft',
+      subtitle: labelTxt || 'Sala de Pre-carguío / Basura',
+      detail: detailTxt || 'Descarga vertical de ducto de basura + llave paso ducha',
+    };
+    g.add(box);
+    interactiveMeshes.push(box);
+
+    // 2 Waste bins inside room
+    [-0.26, 0.26].forEach(function (bx, idx) {
+      var bin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, 0.48, 0.42),
+        new THREE.MeshStandardMaterial({ color: idx === 0 ? 0x16a34a : 0x475569, roughness: 0.5 })
+      );
+      bin.position.set(bx, 0.26, 0.12);
+      g.add(bin);
+    });
+
+    g.add(createMicroLabel('Sala Basura', 0, roomH + 0.45, 0, '#94a3b8'));
+    return g;
+  }
+
+  // Electrical Meter Bank Room (Piso 1 of each tower in Aníbal Pinto, Piso -3 in Montemare)
+  function createMeterBankRoom3D(x, y, z, labelTxt, detailTxt) {
+    var g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    var roomW = 1.25;
+    var roomH = 1.02;
+    var roomD = 1.42;
+    var boxGeo = new THREE.BoxGeometry(roomW, roomH, roomD);
+    var box = new THREE.Mesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.25 })
+    );
+    box.position.y = roomH / 2 + 0.02;
+    box.add(new THREE.LineSegments(
+      new THREE.EdgesGeometry(boxGeo),
+      new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.82 })
+    ));
+    box.userData = {
+      type: 'mep',
+      title: '⚡ Sala Medidores Eléctricos',
+      subtitle: labelTxt || 'Tablero Concentrado de Medidores',
+      detail: detailTxt || 'Lectura y protecciones individuales por departamento + interruptores',
+    };
+    g.add(box);
+    interactiveMeshes.push(box);
+
+    // Modular bank of illuminated electricity meters
+    for (var m = 0; m < 4; m++) {
+      var meter = new THREE.Mesh(
+        new THREE.BoxGeometry(0.20, 0.28, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xd97706, emissiveIntensity: 0.45 })
+      );
+      meter.position.set(-0.32 + (m % 2) * 0.34, m < 2 ? 0.68 : 0.34, -0.15);
+      g.add(meter);
+    }
+
+    g.add(createMicroLabel('Medidores Elect.', 0, roomH + 0.45, 0, '#fbbf24'));
     return g;
   }
 
@@ -948,17 +1031,6 @@
           facing: 1,
         });
       }
-
-      if (northCap === 3) {
-        placements.push({
-          isServiceBlock: true,
-          label: 'Sala Basura · Sala Eléctrica · Bodegas',
-          x: wingSlotsX[2],
-          z: -(slabD * 0.23),
-          w: 2.0,
-          d: 1.6,
-        });
-      }
       return placements;
     }
 
@@ -1151,7 +1223,7 @@
 
       var siteBase = new THREE.Mesh(
         new THREE.BoxGeometry(lotW, 0.10, lotD),
-        new THREE.MeshStandardMaterial({ color: 0x0e241b, roughness: 0.9, transparent: true, opacity: 0.85 })
+        new THREE.MeshStandardMaterial({ color: 0x0e241b, roughness: 0.9, transparent: true, opacity: 0.68, depthWrite: false })
       );
       siteBase.position.set(0, -0.04, 0);
       siteBase.receiveShadow = true;
@@ -1271,43 +1343,45 @@
       targetGroup.add(quinchoG);
       targetGroup.add(createMicroLabel('Quincho y Terraza', posA - 1.5, 2.35, -8.3, '#f59e0b'));
 
-      // Plaza & Juegos Infantiles (NE corner) + Zona Seguridad Ring
+      // Plaza & Juegos Infantiles (NE corner, translucent top above subterranean Pump Room!)
       var plazaG = new THREE.Group();
       plazaG.position.set(17.5, 0.02, -8.8);
       plazaG.add(new THREE.Mesh(
         new THREE.BoxGeometry(6.8, 0.08, 4.2),
-        new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.9 })
+        new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.85, transparent: true, opacity: 0.45, depthWrite: false })
       ));
       var playHouse = new THREE.Mesh(
         new THREE.BoxGeometry(1.4, 1.1, 1.4),
-        new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85 })
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.88 })
       );
       playHouse.position.set(0.6, 0.58, 0.3);
       plazaG.add(playHouse);
       targetGroup.add(plazaG);
-      targetGroup.add(createMicroLabel('Juegos Infantiles', 17.5, 2.15, -8.8, '#22c55e'));
+      targetGroup.add(createMicroLabel('Juegos Infantiles', 17.5, 2.75, -8.8, '#22c55e'));
 
-      // Safety Meeting Zone rings + evacuation path lines in front of halls and plaza
+      // Safety Meeting Zone rings in front of halls and plaza
       targetMepGroup.add(createSafetyRingMesh(posA, 0.05, 6.2, 1.35, 'Punto Encuentro Torre A', 'Hall acceso Torre A → Vereda / Área Verde'));
       targetMepGroup.add(createSafetyRingMesh(posB, 0.05, 6.2, 1.35, 'Punto Encuentro Torre B', 'Hall acceso Torre B → Vereda / Área Verde'));
-      targetMepGroup.add(createSafetyRingMesh(16.0, 0.07, -8.6, 1.45, 'Zona Seguridad Juegos Infantiles', 'Área verde alejada de caída de fachadas'));
+      targetMepGroup.add(createSafetyRingMesh(15.2, 0.07, -8.6, 1.35, 'Zona Seguridad Juegos Infantiles', 'Área verde sobre subsuelo de estanques'));
 
-      // Central Technical Compound between Torre A and Torre B:
-      // 4 Hydraulic Pumps + 2 Water Tanks + Yellow Diesel Generator + ATS!
-      var centerX = (posA + posB) / 2;
+      // Real Aníbal Pinto Pump Room (4 Pumps + 2 Water Tanks) located UNDERNEATH Juegos Infantiles!
       targetMepGroup.add(createPumpRoom3D({
-        x: centerX,
-        y: 0.02,
-        z: 1.5,
-        w: 3.3,
-        d: 3.1,
-        h: 1.35,
+        x: 17.5,
+        y: -1.62,
+        z: -8.8,
+        w: 5.4,
+        d: 3.4,
+        h: 1.48,
+        labelY: 3.15,
         pumpCount: 4,
         tankCount: 2,
-        locationLabel: 'Sector Técnico Central · Entre Torre A y Torre B',
-        detail: '4 bombas hidráulicas + 2 estanques (Sanitización Bombas Concepción)',
+        locationLabel: 'Subsuelo bajo Juegos Infantiles (Sector Nororiente)',
+        detail: '4 bombas hidráulicas + 2 estanques subterráneos de Agua Potable',
       }));
-      targetMepGroup.add(createGenerator3D(centerX, 0.02, -2.0));
+
+      // Yellow Diesel Generator + ATS in Central Technical Sector between Torre A and Torre B
+      var centerX = (posA + posB) / 2;
+      targetMepGroup.add(createGenerator3D(centerX, 0.02, -0.4));
 
       // Perimeter parking ring matching Planta 1° nivel
       var stallSpots = [];
@@ -1482,6 +1556,7 @@
     elevatorShafts = [];
     elevatorCabins = [];
     redSecaPipes = [];
+    trashChutes = [];
     hydraulicPulses = [];
     safetyRings = [];
     pulsingLeds = [];
@@ -1790,13 +1865,18 @@
       floorMepG.visible = !!camState.showMep;
       var floorLbl = nv.codigoCorto || ('Piso ' + nv.nivel);
 
-      // Fire hose cabinets (Red Húmeda 25m) in protected hallway
+      // Fire hose cabinets (Red Húmeda 25m) in protected hallway + EXACT 1 Caja Escala per tower in Aníbal Pinto
       if (isAnibal) {
         floorMepG.add(createFireHoseCabinet3D(-1.35, slabH / 2 + 0.36, 0.02, floorLbl, sharedMats));
         floorMepG.add(createFireHoseCabinet3D(1.35, slabH / 2 + 0.36, 0.02, floorLbl, sharedMats));
-        // 2 Evacuation Stairs (adjacent to central elevator lobby on north side & west wing)
-        floorMepG.add(createStairFlight3D(1.22, slabH / 2, -slabD * 0.23, BASE_GAP * 0.92, sharedMats, floorLbl, 2));
-        floorMepG.add(createStairFlight3D(-slabW / 2 + 0.65, slabH / 2, 0.0, BASE_GAP * 0.92, sharedMats, floorLbl, 2));
+        // 1 central Caja Escala per tower (Ejes 16-19 next to 2 elevators)
+        floorMepG.add(createStairFlight3D(1.22, slabH / 2, -slabD * 0.23, BASE_GAP * 0.92, sharedMats, floorLbl, 1));
+        // Piso 1 of EACH tower (Torre A & Torre B): Sala de Basura + Tablero Medidores Eléctricos
+        if (item.rank === 1) {
+          var tTag = item.torre || floorLbl;
+          floorMepG.add(createTrashRoom3D(2.15, slabH / 2, -slabD * 0.23, tTag + ' · Piso 1', 'Sala de basura + descarga vertical de ducto (' + tTag + ')'));
+          floorMepG.add(createMeterBankRoom3D(3.55, slabH / 2, -slabD * 0.23, tTag + ' · Piso 1', 'Tablero de medidores eléctricos de ' + tTag));
+        }
       } else {
         floorMepG.add(createFireHoseCabinet3D(-1.25, slabH / 2 + 0.36, 0.02, floorLbl, sharedMats));
         floorMepG.add(createStairFlight3D(1.28, slabH / 2, -0.05, BASE_GAP * 0.92, sharedMats, floorLbl, 1));
@@ -1804,16 +1884,16 @@
       floorGroup.add(floorMepG);
       mepFloorGroups.push(floorMepG);
 
-      // Montemare P-3 Subterranean Technical Room: 3 Pumps + 2 Water Tanks + TGE + Conserjería + Multiuso + Red Inerte!
+      // Montemare P-3 Subterranean Technical Room: 3 Pumps + 2 Water Tanks + TGE + Medidores Eléctricos + Sala Basura + Conserjería!
       if (isMontemare && item.rank === -3) {
         var p3Mep = new THREE.Group();
         p3Mep.visible = !!camState.showMep;
 
         p3Mep.add(createPumpRoom3D({
-          x: -4.2,
+          x: -4.4,
           y: slabH / 2,
           z: 1.45,
-          w: 4.4,
+          w: 4.3,
           d: 2.35,
           h: 1.25,
           pumpCount: 3,
@@ -1822,27 +1902,29 @@
           detail: '3 bombas hidráulicas en bancada + 2 Estanques de Agua Potable',
         }));
 
-        p3Mep.add(createTgeCabinet3D(-0.8, slabH / 2, 1.9, 'Montemare · Piso -3 (Sala Eléctrica)', 'Corte general eléctrico (requiere zapatos y guantes dieléctricos)'));
+        p3Mep.add(createMeterBankRoom3D(-1.75, slabH / 2, 1.9, 'Montemare · Piso -3 (Sala Eléctrica)', 'Banco de medidores eléctricos del edificio'));
+        p3Mep.add(createTgeCabinet3D(-0.45, slabH / 2, 1.9, 'Montemare · Piso -3 (Sala Eléctrica)', 'Corte general eléctrico (requiere zapatos y guantes dieléctricos)'));
+        p3Mep.add(createTrashRoom3D(1.35, slabH / 2, 1.9, 'Montemare · Piso -3 (Sala Basura)', 'Sala de Basura + Llave paso ducha ducto de basura'));
 
         // Conserjeria + Red Inerte Bomberos + Sala Multiuso on P-3
         var consBox = new THREE.Mesh(
-          new THREE.BoxGeometry(2.6, 0.85, 1.5),
+          new THREE.BoxGeometry(2.5, 0.85, 1.45),
           new THREE.MeshStandardMaterial({ color: 0x34d399, transparent: true, opacity: 0.30, depthWrite: false })
         );
-        consBox.position.set(3.8, slabH / 2 + 0.44, 1.85);
+        consBox.position.set(3.85, slabH / 2 + 0.44, 1.85);
         consBox.add(new THREE.LineSegments(
-          new THREE.EdgesGeometry(new THREE.BoxGeometry(2.6, 0.85, 1.5)),
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(2.5, 0.85, 1.45)),
           new THREE.LineBasicMaterial({ color: 0x7ce089 })
         ));
         consBox.userData = {
           type: 'mep',
           title: '🏢 Conserjería, Hall y Red Inerte Bomberos',
           subtitle: 'Montemare · Piso -3 (Punto Reunión)',
-          detail: 'Tablero Red Inerte en muro acceso + Sala Multiuso + Sala Basura (llave ducha)',
+          detail: 'Tablero Red Inerte en muro acceso + Sala Multiuso',
         };
         p3Mep.add(consBox);
         interactiveMeshes.push(consBox);
-        p3Mep.add(createMicroLabel('Conserjeria / Red Inerte', 3.8, slabH / 2 + 1.48, 1.85, '#7ce089'));
+        p3Mep.add(createMicroLabel('Conserjeria / Red Inerte', 3.85, slabH / 2 + 1.48, 1.85, '#7ce089'));
 
         // Siamese Red Seca intake at Montemare P-3 vehicular access
         var mmSiam = new THREE.Mesh(
@@ -1947,6 +2029,22 @@
       mepGroup.add(redPipe);
       interactiveMeshes.push(redPipe);
       redSecaPipes.push({ mesh: redPipe, minRank: ts.minRank, maxRank: ts.maxRank + 0.4 });
+
+      // Vertical Trash Chute column (Ducto de Basura) dropping to Piso 1 / Piso -3 Sala Basura
+      var chute = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 1, 8),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.5, roughness: 0.4, transparent: true, opacity: 0.72 })
+      );
+      chute.position.set(isAnibal ? (ts.x + 2.15) : (ts.x + 1.35), 0, isAnibal ? (-slabDepthDefault * 0.23) : 1.75);
+      chute.userData = {
+        type: 'mep',
+        title: '🗑️ Ducto Vertical de Basura',
+        subtitle: (ts.label || 'Torre') + ' · Descarga en Sala de Basura',
+        detail: 'Shaft vertical con tolvas por piso y llave ducha contra incendios',
+      };
+      mepGroup.add(chute);
+      interactiveMeshes.push(chute);
+      trashChutes.push({ mesh: chute, minRank: ts.minRank, maxRank: ts.maxRank + 0.35 });
 
       var sCount = ts.shaftCount || 1;
       totalElevators += sCount;
@@ -2093,6 +2191,14 @@
       var h = Math.max(1, maxY - minY);
       rp.mesh.scale.y = h;
       rp.mesh.position.y = minY + h / 2;
+    });
+
+    trashChutes.forEach(function (tc) {
+      var minY = rankToY(tc.minRank, explodeFactor);
+      var maxY = rankToY(tc.maxRank, explodeFactor);
+      var h = Math.max(1, maxY - minY);
+      tc.mesh.scale.y = h;
+      tc.mesh.position.y = minY + h / 2;
     });
 
     hydraulicPulses.forEach(function (hp) {
