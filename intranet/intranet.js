@@ -4442,10 +4442,12 @@
           const ws = wb.Sheets[wb.SheetNames[0]];
           const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
 
+          const isUnitHdr = (h) => h === 'UNIDAD' || h === 'PROPIEDAD' || h === 'DEPARTAMENTO' || h === 'DEPTO' || (/\bUNIDAD\b/.test(h) && h.indexOf('COMUNIDAD') === -1);
+          const isFinHdr = (h) => /\b(RESIDENTE|COPROPIETARIO|COBRO|PAGADO|ABONOS|SALDO|DEUDA|MOROSIDAD|MESES|ESTADO|MONTO|FOLIO)\b/.test(h);
           let hdrIdx = -1;
           for (let i = 0; i < Math.min(25, rows.length); i++) {
             const cells = (rows[i] || []).map((c) => cfNormStrict(c));
-            if (cells.some((h) => h === 'UNIDAD' || h.indexOf('UNIDAD') !== -1 || h === 'PROPIEDAD')) {
+            if (cells.some(isUnitHdr) && cells.some(isFinHdr)) {
               hdrIdx = i;
               break;
             }
@@ -4469,7 +4471,7 @@
             return -1;
           };
 
-          const cUnidad = findCol(['UNIDAD', 'PROPIEDAD', 'DEPARTAMENTO', 'DEPTO']);
+          const cUnidad = findCol(['UNIDAD', 'PROPIEDAD', 'DEPARTAMENTO', 'DEPTO'], ['COMUNIDAD']);
           const cTorre = findCol(['TORRE']);
           const cRes = findCol(['RESIDENTE', 'COPROPIETARIO', 'PROPIETARIO', 'NOMBRE']);
           const cCobro = findCol(['TOTAL COBRADO', 'TOTAL A PAGAR', 'COBRO MES', 'COBRO', 'MONTO COBRADO'], ['EXTRA']);
@@ -4485,6 +4487,9 @@
           const cCorte = findCol(['CORTE DE SUMINISTRO', 'CORTE']);
 
           const isMorosidad = cDeudaVenc >= 0 || (cMeses >= 0 && cPagado < 0);
+          if (cCobro < 0 && cPagado < 0 && cSaldo < 0 && cDeudaVenc < 0 && cMontoUlt < 0) {
+            throw new Error('No se detectaron columnas financieras (Cobro, Pagado, Saldo o Deuda) en "' + file.name + '". Verifica que sea un Excel de Boletas/Recaudación o Morosidad de ComunidadFeliz.');
+          }
           const period = detectCfExcelPeriod(file.name, rows);
 
           const parsedRows = [];
@@ -5112,25 +5117,41 @@
       }
 
       // Cruce contra pagos ya registrados en Excel de Recaudación CF (para detectar qué YA está en CF vs qué FALTA)
-      if (matchedRec && semaforo !== 'CONFLICTO') {
+      const isPaidInCfExcel = (rec) => {
+        if (!rec) return false;
         const folioMatch = Boolean(
-          operacion && matchedRec.folioUltimoPago &&
-          cfNormStrict(operacion) === cfNormStrict(matchedRec.folioUltimoPago) &&
-          Math.abs(Number(matchedRec.montoUltimoPago || 0) - monto) <= 50
+          operacion && rec.folioUltimoPago &&
+          cfNormStrict(operacion) === cfNormStrict(rec.folioUltimoPago) &&
+          Math.abs(Number(rec.montoUltimoPago || 0) - monto) <= 50
         );
         const fMs = fecha ? Date.parse(fecha + 'T00:00:00') : NaN;
-        const uMs = matchedRec.fechaUltimoPago ? Date.parse(matchedRec.fechaUltimoPago + 'T00:00:00') : NaN;
+        const uMs = rec.fechaUltimoPago ? Date.parse(rec.fechaUltimoPago + 'T00:00:00') : NaN;
         const dateClose = !isNaN(fMs) && !isNaN(uMs) && Math.abs(fMs - uMs) <= 4 * 86400000;
-        const lastPaySameAmt = matchedRec.montoUltimoPago > 0 && Math.abs(matchedRec.montoUltimoPago - monto) <= 50;
-        const alreadySettledSameAmt = matchedRec.overdue <= 50 && matchedRec.pagadoMes > 0 && Math.abs(matchedRec.pagadoMes - monto) <= 50;
+        const lastPaySameAmt = rec.montoUltimoPago > 0 && Math.abs(rec.montoUltimoPago - monto) <= 50;
+        const alreadySettledSameAmt = rec.overdue <= 50 && rec.pagadoMes > 0 && Math.abs(rec.pagadoMes - monto) <= 50;
+        return folioMatch || (lastPaySameAmt && (dateClose || (rec.overdue <= 50 && rec.pagadoMes >= monto))) || alreadySettledSameAmt;
+      };
+      const markDuplicateFromExcel = (rec) => {
+        semaforo = 'DUPLICADO';
+        regla = 'YA_EN_EXCEL_CF';
+        const infoParts = [];
+        if (rec.fechaUltimoPago) infoParts.push(rec.fechaUltimoPago);
+        if (rec.folioUltimoPago) infoParts.push('Folio ' + rec.folioUltimoPago);
+        motivo = '✓ Ya registrado en Recaudación CF (' + rec.unidad + (infoParts.length ? ' · ' + infoParts.join(' · ') : ' · Saldo $0') + ')';
+      };
 
-        if (folioMatch || (lastPaySameAmt && (dateClose || (matchedRec.overdue <= 50 && matchedRec.pagadoMes >= monto))) || alreadySettledSameAmt) {
-          semaforo = 'DUPLICADO';
-          regla = 'YA_EN_EXCEL_CF';
-          const infoParts = [];
-          if (matchedRec.fechaUltimoPago) infoParts.push(matchedRec.fechaUltimoPago);
-          if (matchedRec.folioUltimoPago) infoParts.push('Folio ' + matchedRec.folioUltimoPago);
-          motivo = '✓ Ya registrado en Recaudación CF (' + matchedRec.unidad + (infoParts.length ? ' · ' + infoParts.join(' · ') : ' · Saldo $0') + ')';
+      if (matchedRec && semaforo !== 'CONFLICTO') {
+        if (isPaidInCfExcel(matchedRec)) {
+          markDuplicateFromExcel(matchedRec);
+        }
+      } else if (semaforo === 'CONFLICTO' && candidatasMulti.length > 0) {
+        for (let ci = 0; ci < candidatasMulti.length; ci++) {
+          const candRec = cfResolveUnitLocal(candidatasMulti[ci], unitByNorm);
+          if (isPaidInCfExcel(candRec)) {
+            matchedRec = candRec;
+            markDuplicateFromExcel(candRec);
+            break;
+          }
         }
       }
 
@@ -9246,12 +9267,19 @@
       const unitsByKey = Object.assign({}, prev.unitsByKey || {});
       const tagsSet = new Set(prev.tags || []);
       let period = prev.period || '';
+      const morosidadKeysInBatch = {};
       for (const f of files) {
         const parsed = await parseCfExcelFile(f, g);
         tagsSet.add(parsed.fileType === 'MOROSIDAD' ? 'Morosidad CF' : 'Recaudación CF');
         if (parsed.period) period = parsed.period;
         parsed.rows.forEach((r) => {
+          if (parsed.fileType === 'MOROSIDAD') morosidadKeysInBatch[r.unitNorm] = true;
           const ex = unitsByKey[r.unitNorm] || {};
+          const nextDeudaVencida = r.deudaVencida !== null
+            ? r.deudaVencida
+            : ((parsed.fileType !== 'MOROSIDAD' && r.saldoPendiente !== null && r.saldoPendiente <= 50 && !morosidadKeysInBatch[r.unitNorm])
+              ? 0
+              : (ex.deudaVencida !== undefined ? ex.deudaVencida : null));
           unitsByKey[r.unitNorm] = Object.assign({}, ex, {
             unidad: r.unidad || ex.unidad,
             unitNorm: r.unitNorm,
@@ -9260,7 +9288,7 @@
             deudaAnterior: r.deudaAnterior !== null ? r.deudaAnterior : (ex.deudaAnterior !== undefined ? ex.deudaAnterior : null),
             pagadoMes: r.pagadoMes !== null ? r.pagadoMes : (ex.pagadoMes !== undefined ? ex.pagadoMes : null),
             saldoPendiente: r.saldoPendiente !== null ? r.saldoPendiente : (ex.saldoPendiente !== undefined ? ex.saldoPendiente : null),
-            deudaVencida: r.deudaVencida !== null ? r.deudaVencida : (ex.deudaVencida !== undefined ? ex.deudaVencida : null),
+            deudaVencida: nextDeudaVencida,
             mesesMora: r.mesesMora !== null ? r.mesesMora : (ex.mesesMora !== undefined ? ex.mesesMora : null),
             corteSuministro: r.corteSuministro !== null ? r.corteSuministro : (ex.corteSuministro !== undefined ? ex.corteSuministro : null),
             fechaUltimoPago: r.fechaUltimoPago || ex.fechaUltimoPago || '',
