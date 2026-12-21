@@ -2365,13 +2365,48 @@
 
   function buildCommunityGGCCBaselinesIntranet(g, activePer) {
     const units = (g && g.finanzasGC && Array.isArray(g.finanzasGC.unidades)) ? g.finanzasGC.unidades : [];
+    const rawMeses = (g && g.finanzasGC && Array.isArray(g.finanzasGC.meses)) ? g.finanzasGC.meses : [];
+    const allPeriods = rawMeses.map((m) => String((m && m.periodo) || '')).filter(Boolean).sort();
+    const candidatePeriods = activePer
+      ? allPeriods.filter((p) => p <= activePer)
+      : allPeriods;
+    if (activePer && candidatePeriods.indexOf(activePer) === -1) candidatePeriods.push(activePer);
+    candidatePeriods.sort();
+
+    const minValidUnits = Math.max(10, Math.floor(units.length * 0.5));
+    let refPer = activePer || (candidatePeriods.length ? candidatePeriods[candidatePeriods.length - 1] : '');
+    for (let i = candidatePeriods.length - 1; i >= 0; i--) {
+      const p = candidatePeriods[i];
+      let validCnt = 0;
+      for (let j = 0; j < units.length; j++) {
+        const hp = units[j] && units[j].historial && units[j].historial[p];
+        const tmP = Number(hp ? hVal(hp, 'totalMes', 'tm') : 0);
+        if (tmP >= 25000 && tmP <= 600000) validCnt++;
+      }
+      if (validCnt >= minValidUnits) {
+        refPer = p;
+        break;
+      }
+    }
+
+    const cleanUnits = [];
+    const allValidUnits = [];
+    units.forEach((u) => {
+      const h = (u.historial && refPer && u.historial[refPer]) ? u.historial[refPer] : null;
+      if (!h) return;
+      const tm = Number(hVal(h, 'totalMes', 'tm') || 0);
+      if (tm < 25000 || tm > 600000) return;
+      const sp = Number(hVal(h, 'saldoPendiente', 'sp') || 0);
+      const mm = Number(hVal(h, 'mesesMora', 'mm') || 0);
+      allValidUnits.push({ u, tm });
+      if (sp <= tm || mm === 0) cleanUnits.push({ u, tm });
+    });
+
+    const sourceList = cleanUnits.length >= 10 ? cleanUnits : allValidUnits;
     let sumAll = 0;
     let cntAll = 0;
     const colSums = {};
-    units.forEach((u) => {
-      const h = (u.historial && activePer && u.historial[activePer]) ? u.historial[activePer] : null;
-      const tm = Number(h ? hVal(h, 'totalMes', 'tm') : 0);
-      if (tm < 25000 || tm > 600000) return;
+    sourceList.forEach(({ u, tm }) => {
       sumAll += tm;
       cntAll += 1;
       const num = getUnitNumFromCode(u.unidad);
@@ -2389,18 +2424,39 @@
     Object.keys(colSums).forEach((col) => {
       byColumn[col] = Math.round(colSums[col].sum / colSums[col].count);
     });
-    return { communityAvg: fallbackCom, byColumn };
+    return { communityAvg: fallbackCom, byColumn, refPer };
   }
 
   function evaluateUnitLegalStatusIntranet(g, finUnit, activePer, baselines) {
-    const h = (finUnit && finUnit.historial && activePer && finUnit.historial[activePer]) ? finUnit.historial[activePer] : null;
+    const hist = (finUnit && finUnit.historial) || {};
+    const h = (activePer && hist[activePer]) ? hist[activePer] : null;
     const tm = Number(h ? hVal(h, 'totalMes', 'tm') : 0);
     const sp = h ? Number(hVal(h, 'saldoPendiente', 'sp') || 0) : Math.max(0, -Number((finUnit && finUnit.balanceActual) || 0));
     const ca = h ? Number(hVal(h, 'capitalAtrasado', 'ca') || 0) : 0;
     const moraCF = h ? Number(hVal(h, 'mesesMora', 'mm') || 0) : (sp > 5000 ? 1 : 0);
     const pg = h ? Number(hVal(h, 'pagado', 'pg') || 0) : 0;
 
-    let ggccMensual = (tm >= 25000 && tm <= 600000) ? tm : 0;
+    const minReasonableTm = (baselines && baselines.communityAvg) ? baselines.communityAvg * 0.4 : 0;
+    const isTmValid = (val) => val >= 25000 && val <= 600000 && (!minReasonableTm || val >= minReasonableTm);
+
+    let ggccMensual = 0;
+    if (isTmValid(tm) && (!baselines || !baselines.refPer || baselines.refPer === activePer)) {
+      ggccMensual = tm;
+    }
+    if (ggccMensual <= 0 && baselines && baselines.refPer && hist[baselines.refPer]) {
+      const tmRef = Number(hVal(hist[baselines.refPer], 'totalMes', 'tm') || 0);
+      if (isTmValid(tmRef)) ggccMensual = tmRef;
+    }
+    if (ggccMensual <= 0) {
+      const histPers = Object.keys(hist).sort().reverse();
+      for (let i = 0; i < histPers.length; i++) {
+        const tmH = Number(hVal(hist[histPers[i]], 'totalMes', 'tm') || 0);
+        if (isTmValid(tmH)) {
+          ggccMensual = tmH;
+          break;
+        }
+      }
+    }
     const num = getUnitNumFromCode(finUnit && finUnit.unidad);
     if (ggccMensual <= 0 && num >= 100 && baselines && baselines.byColumn) {
       const col = String(num % 100).padStart(2, '0');
@@ -2408,7 +2464,7 @@
     }
     if (ggccMensual <= 0) ggccMensual = (baselines && baselines.communityAvg) || 100000;
 
-    const baseCapitalCorte = ca > 0 ? ca : sp;
+    const baseCapitalCorte = sp <= 0 ? 0 : (ca > 0 ? Math.min(ca, sp) : sp);
     const umbralCorte3GGCC = Math.round(ggccMensual * 3);
     const mesesRealesEquivalentes = ggccMensual > 0 ? Math.round((baseCapitalCorte / ggccMensual) * 10) / 10 : 0;
     const cumpleCorteMonto = baseCapitalCorte > 0 && baseCapitalCorte >= umbralCorte3GGCC;
@@ -3788,7 +3844,7 @@
       if (sp <= 500 && mm <= 0) return;
       const legal = evaluateUnitLegalStatusIntranet(g, u, lastPer, baselines);
       const rec = { unidad: u.unidad, deuda: sp, meses: Math.max(1, mm), legal };
-      if (rec.meses >= 3 || legal.cumpleCorteMonto) mora3Plus.push(rec);
+      if (legal.cumpleCorteMonto) mora3Plus.push(rec);
       else mora12.push(rec);
     });
     mora12.sort((a, b) => b.deuda - a.deuda);
@@ -3828,7 +3884,11 @@
             ? '<p class="muted-text" style="font-size:0.82rem;">Sin unidades en mora temprana.</p>'
             : '<div class="ops-list" style="max-height:190px;">' + mora12.slice(0, 12).map((u, idx) => (
                 '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + u.meses + 'm (' + fmtClp(u.deuda) + ')</span>' +
+                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + u.meses + 'm (' + fmtClp(u.deuda) + ')' +
+                    ((u.legal && u.legal.alertaErroneaCF)
+                      ? ' <span class="badge-pill badge-warn" title="ComunidadFeliz marca 3+ meses pero la deuda real equivale a menos de 3 cuotas de GGCC">⚠️ ' + u.legal.mesesRealesEquivalentes + ' GGCC (&lt;3)</span>'
+                      : '') +
+                  '</span>' +
                   '<button type="button" class="btn-ghost btn-sm conv-soft-btn" data-m12="' + idx + '">🤝 Aviso</button>' +
                 '</div>'
               )).join('') + '</div>') +
@@ -3850,7 +3910,7 @@
                       ? '<span class="badge-pill badge-warn">⚠️ ' + lg.mesesRealesEquivalentes + ' GGCC (&lt;3)</span>'
                       : '<span class="badge-pill badge-crit">⚖️ Corte Legal</span>'));
                 return '<div class="ops-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
-                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + fmtClp(u.deuda) + ' ' + shieldBadge + '</span>' +
+                  '<span><strong>' + esc(u.unidad) + '</strong> · ' + fmtClp(u.deuda) + ' <span class="muted-text" style="font-size:0.75rem;">(' + (lg.mesesRealesEquivalentes || 0) + ' cuotas)</span> ' + shieldBadge + '</span>' +
                   '<div class="row-actions">' +
                     '<button type="button" class="btn-ghost btn-sm conv-360-btn" data-u="' + esc(u.unidad) + '">🔍 360°</button>' +
                     '<button type="button" class="btn-ghost btn-sm conv-hard-btn" data-m3="' + idx + '">⚖️ Carta</button>' +
@@ -4631,7 +4691,7 @@
       totalPag += Number(hVal(h, 'pagado', 'pg') || 0);
       totalSaldo += sp;
       if (mm <= 0 && sp <= 500) cntAlDia++;
-      else if (mm === 1) cntM1++;
+      else if (mm <= 1) cntM1++;
       else if (mm === 2) cntM2++;
       else cntM3++;
     });
