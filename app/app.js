@@ -5089,7 +5089,7 @@
     if (t.includes('escala') || t.includes('escalera')) return 'stairs';
     if (t.includes('porton') || t.includes('prt')) return 'garage';
     if (t.includes('jardin') || t.includes('riego')) return 'local_florist';
-    if (t.includes('quincho') || t.includes('evento') || t.includes('asado')) return 'outdoor_grill';
+    if (t.includes('quincho') || t.includes('cooking') || t.includes('cook-') || t.includes('evento') || t.includes('asado')) return 'outdoor_grill';
     if (t.includes('gimnasio') || t.includes('gym')) return 'fitness_center';
     if (t.includes('camara') || t.includes('cctv')) return 'videocam';
     if (t.includes('lavander')) return 'local_laundry_service';
@@ -5501,7 +5501,7 @@
       { label: 'Ascensores', keys: ['ascensor', 'elevador'] },
       { label: 'Estacionamientos y Portón', keys: ['estacionamiento', 'porton'] },
       { label: 'Sala de Basura', keys: ['basura', 'shaft'] },
-      { label: 'Quincho / Áreas Comunes', keys: ['quincho'] },
+      { label: 'Quincho / Áreas Comunes', keys: ['quincho', 'cooking'] },
       { label: 'Jardines y Perímetro', keys: ['jardin', 'perimetro'] },
     ].forEach(function (gen) {
       if (seen[gen.label.toLowerCase()]) return;
