@@ -517,6 +517,9 @@
       if (prof.direccion && g.fichaLegal && !g.fichaLegal.direccion) {
         g.fichaLegal.direccion = String(prof.direccion).trim();
       }
+      if (prof.plataformaFinanciera && g.fichaLegal && !g.fichaLegal.plataformaFinanciera) {
+        g.fichaLegal.plataformaFinanciera = String(prof.plataformaFinanciera).trim();
+      }
     });
     Object.keys(state.gemelosById).forEach((id) => {
       const g = state.gemelosById[id];
@@ -527,8 +530,25 @@
         if (prof.direccion && g.fichaLegal && !g.fichaLegal.direccion) {
           g.fichaLegal.direccion = String(prof.direccion).trim();
         }
+        if (prof.plataformaFinanciera && g.fichaLegal && !g.fichaLegal.plataformaFinanciera) {
+          g.fichaLegal.plataformaFinanciera = String(prof.plataformaFinanciera).trim();
+        }
       }
     });
+  }
+
+  function getBuildingPlatform(g) {
+    if (!g) return 'ComunidadFeliz';
+    const fromFicha = g.fichaLegal && g.fichaLegal.plataformaFinanciera;
+    if (fromFicha) return String(fromFicha).trim();
+    const comList = (state.adminSnapshot && Array.isArray(state.adminSnapshot.comunidades)) ? state.adminSnapshot.comunidades : [];
+    const prof = comList.find((c) => norm(c.edificioId) === norm(g.edificioId));
+    return String((prof && prof.plataformaFinanciera) || 'ComunidadFeliz').trim();
+  }
+
+  function isNonCfPlatform(g) {
+    const p = norm(getBuildingPlatform(g));
+    return Boolean(p && /kastor|tcel|edifito|otra/.test(p) && p.indexOf('comunidadfeliz') === -1 && p.indexOf('comunidad feliz') === -1);
   }
 
   function createEmptyGemelo(edificioId, nombre) {
@@ -5333,26 +5353,35 @@
     }
 
     const selCom = $('select-cf-community');
-    const savedCfId = String((g.fichaLegal && g.fichaLegal.cfCommunityId) || (g.finanzasGC && g.finanzasGC.cfCommunityId) || '');
-    const listCom = state.cfCommunities || [];
-    if (listCom.length > 0) {
-      selCom.innerHTML = '<option value="">Selecciona comunidad en ComunidadFeliz...</option>' +
-        listCom.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.name) + ' (CF ID ' + esc(c.id) + (c.rut ? ' · ' + c.rut : '') + ')</option>').join('');
-      if (savedCfId) selCom.value = savedCfId;
-      else {
-        const autoMatch = listCom.find((c) => norm(c.name).indexOf(norm(g.nombre).replace('edificio ', '').replace('condominio ', '')) !== -1);
-        if (autoMatch) selCom.value = String(autoMatch.id);
-      }
-    } else if (savedCfId) {
-      selCom.innerHTML = '<option value="' + esc(savedCfId) + '">Comunidad CF ID ' + esc(savedCfId) + '</option>';
-      selCom.value = savedCfId;
+    const nonCf = isNonCfPlatform(g);
+    const platName = getBuildingPlatform(g);
+    if (nonCf) {
+      selCom.innerHTML = '<option value="">No aplica — opera con ' + esc(platName) + ' (sin API CF)</option>';
+      selCom.disabled = true;
+      noteEl.textContent = '⚡ Esta comunidad opera con ' + platName + ' (sin API ComunidadFeliz). Usa el Modo Local / Excel + Doble Candado; apenas tengas sus primeros Excels de ' + platName + ' adaptaremos el importador y exportador masivo.';
     } else {
-      selCom.innerHTML = '<option value="">Conecta ComunidadFeliz para listar comunidades...</option>';
-    }
+      selCom.disabled = false;
+      const savedCfId = String((g.fichaLegal && g.fichaLegal.cfCommunityId) || (g.finanzasGC && g.finanzasGC.cfCommunityId) || '');
+      const listCom = state.cfCommunities || [];
+      if (listCom.length > 0) {
+        selCom.innerHTML = '<option value="">Selecciona comunidad en ComunidadFeliz...</option>' +
+          listCom.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.name) + ' (CF ID ' + esc(c.id) + (c.rut ? ' · ' + c.rut : '') + ')</option>').join('');
+        if (savedCfId) selCom.value = savedCfId;
+        else {
+          const autoMatch = listCom.find((c) => norm(c.name).indexOf(norm(g.nombre).replace('edificio ', '').replace('condominio ', '')) !== -1);
+          if (autoMatch) selCom.value = String(autoMatch.id);
+        }
+      } else if (savedCfId) {
+        selCom.innerHTML = '<option value="' + esc(savedCfId) + '">Comunidad CF ID ' + esc(savedCfId) + '</option>';
+        selCom.value = savedCfId;
+      } else {
+        selCom.innerHTML = '<option value="">Conecta ComunidadFeliz para listar comunidades...</option>';
+      }
 
-    noteEl.textContent = st.connected
-      ? 'Sesión vinculada mediante refresh_token seguro en Apps Script (PropertiesService). No se guardan contraseñas ni datos personales en el repositorio público.'
-      : 'Haz clic en "Conectar ComunidadFeliz" para vincular tu administrador una sola vez (solo refresh_token seguro en tu servidor Google Apps Script).';
+      noteEl.textContent = st.connected
+        ? 'Sesión vinculada mediante refresh_token seguro en Apps Script (PropertiesService). No se guardan contraseñas ni datos personales en el repositorio público.'
+        : 'Haz clic en "Conectar ComunidadFeliz" para vincular tu administrador una sola vez (solo refresh_token seguro en tu servidor Google Apps Script).';
+    }
 
     const dictNoteEl = $('cf-dict-control-note');
     if (dictNoteEl) {
@@ -8492,6 +8521,7 @@
             '<label class="field"><span>Comuna</span><input name="comuna" value="Concepción" required></label>' +
             '<label class="field"><span>RUT Comunidad (opcional)</span><input name="rutComunidad" placeholder="Ej. 53.123.456-7"></label>' +
             '<label class="field"><span>Total Unidades</span><input name="totalUnidades" type="number" min="0" placeholder="Ej. 80"></label>' +
+            '<label class="field"><span>Plataforma Financiera</span><select name="plataformaFinanciera"><option value="ComunidadFeliz">ComunidadFeliz</option><option value="Kastor">Kastor</option><option value="Kastor / TCEL">Kastor / TCEL</option><option value="Otra">Otra</option></select></label>' +
           '</div>' +
           '<label class="field"><span>Nombre Oficial</span><input name="nombre" placeholder="Ej. Edificio Costa Mar" required></label>' +
           '<label class="field"><span>Dirección</span><input name="direccion" placeholder="Calle / N° / Sector"></label>' +
@@ -8509,12 +8539,13 @@
         const dir = f.direccion.value.trim();
         const rut = f.rutComunidad.value.trim();
         const tot = Number(f.totalUnidades.value || 0);
+        const plat = (f.plataformaFinanciera && f.plataformaFinanciera.value) || 'ComunidadFeliz';
         if (!id || !nom) return;
 
         if (!state.backendSupportsIntranet) {
           const ng = createEmptyGemelo(id, nom);
           ng.comuna = com;
-          ng.fichaLegal = { direccion: dir, rutComunidad: rut, totalUnidades: tot };
+          ng.fichaLegal = { direccion: dir, rutComunidad: rut, totalUnidades: tot, plataformaFinanciera: plat };
           ng._localOnly = true;
           state.gemelosById[id] = ng;
           persistLocalGemelo(ng);
@@ -8537,6 +8568,7 @@
             direccion: dir,
             rutComunidad: rut,
             totalUnidades: tot,
+            plataformaFinanciera: plat,
             crearEquiposBase: Boolean(f.crearEquiposBase && f.crearEquiposBase.checked),
             crearCarpetaDrive: Boolean(f.crearCarpetaDrive && f.crearCarpetaDrive.checked),
           });
