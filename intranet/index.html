@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261222a">
+  <link rel="stylesheet" href="intranet.css?v=20261223a">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -112,6 +112,7 @@
       <div class="topbar-right">
         <span id="cloud-sync-pill" class="badge-pill badge-muted" title="Sincronización automática en la nube (Google Sheets)">☁️ Nube OK</span>
         <button type="button" id="btn-cloud-backup" class="btn-ghost btn-sm" title="Ver y crear respaldos completos en Google Drive (celular y notebook)">☁️ Respaldos</button>
+        <button type="button" id="btn-ai-assistant" class="btn-ghost btn-sm" title="Asistente IA documental entrenado con las carpetas y documentos de tus comunidades">🤖 Consultar IA</button>
         <button type="button" id="btn-global-search" class="btn-ghost btn-sm" title="Buscador global de unidades, equipos y contactos (Ctrl+K)">🔍 Buscar (Ctrl+K)</button>
         <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">GCO App ↗</a>
         <a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Finanzas ↗</a>
@@ -938,6 +939,6 @@
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
   <script src="building3d.js?v=20261215k"></script>
-  <script src="intranet.js?v=20261222a"></script>
+  <script src="intranet.js?v=20261223a"></script>
 </body>
 </html>

@@ -120,6 +120,7 @@
     dirSearch: '',
     checkpointMonth: new Date().toISOString().slice(0, 7),
     preEmisionMonth: new Date().toISOString().slice(0, 7),
+    aiChatHistory: {},
   };
 
   const CARTERA_CHECKPOINT_ITEMS = [
@@ -4522,8 +4523,8 @@
           const ws = wb.Sheets[wb.SheetNames[0]];
           const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
 
-          const isUnitHdr = (h) => h === 'UNIDAD' || h === 'PROPIEDAD' || h === 'DEPARTAMENTO' || h === 'DEPTO' || (/\bUNIDAD\b/.test(h) && h.indexOf('COMUNIDAD') === -1);
-          const isFinHdr = (h) => /\b(RESIDENTE|COPROPIETARIO|COBRO|PAGADO|ABONOS|SALDO|DEUDA|MOROSIDAD|MESES|ESTADO|MONTO|FOLIO)\b/.test(h);
+          const isUnitHdr = (h) => h === 'UNIDAD' || h === 'UNIDADES' || h === 'PROPIEDAD' || h === 'DEPARTAMENTO' || h === 'DEPTO' || (/\b(UNIDAD|UNIDADES)\b/.test(h) && h.indexOf('COMUNIDAD') === -1);
+          const isFinHdr = (h) => /\b(RESIDENTE|COPROPIETARIO|COBRO|PAGADO|ABONOS|SALDO|DEUDA|MOROSIDAD|MESES|ESTADO|MONTO|FOLIO|FORMA PAGO|FECHA PAGO|TOTAL|ROL)\b/.test(h);
           let hdrIdx = -1;
           for (let i = 0; i < Math.min(25, rows.length); i++) {
             const cells = (rows[i] || []).map((c) => cfNormStrict(c));
@@ -4551,7 +4552,7 @@
             return -1;
           };
 
-          const cUnidad = findCol(['UNIDAD', 'PROPIEDAD', 'DEPARTAMENTO', 'DEPTO'], ['COMUNIDAD']);
+          const cUnidad = findCol(['UNIDAD', 'UNIDADES', 'PROPIEDAD', 'DEPARTAMENTO', 'DEPTO'], ['COMUNIDAD', 'TOTAL UNIDADES']);
           const cTorre = findCol(['TORRE']);
           const cRes = findCol(['RESIDENTE', 'COPROPIETARIO', 'PROPIETARIO', 'NOMBRE']);
           const cCobro = findCol(['TOTAL COBRADO', 'TOTAL A PAGAR', 'COBRO MES', 'COBRO', 'MONTO COBRADO'], ['EXTRA']);
@@ -4561,25 +4562,91 @@
           const cFechaUlt = findCol(['FECHA ULTIMO PAGO', 'FECHA ULT PAGO', 'FECHA PAGO']);
           const cMontoUlt = findCol(['MONTO ULTIMO PAGO', 'MONTO ULT PAGO', 'MONTO PAGO']);
           const cFolioUlt = findCol(['FOLIO ULTIMO PAGO', 'FOLIO ULT PAGO', 'FOLIO']);
-          const cForma = findCol(['FORMA DE PAGO', 'MEDIO DE PAGO']);
+          const cForma = findCol(['FORMA DE PAGO', 'FORMA PAGO', 'MEDIO DE PAGO']);
           const cDeudaVenc = findCol(['DEUDA VENCIDA', 'TOTAL DEUDA', 'DEUDA CAPITAL', 'MOROSIDAD']);
           const cMeses = findCol(['MESES MORA', 'MESES ADEUDADOS', 'CANTIDAD MESES', 'MESES']);
           const cCorte = findCol(['CORTE DE SUMINISTRO', 'CORTE']);
+          const cTotalKastor = headers.lastIndexOf('TOTAL');
+          const isKastorPagos = cUnidad >= 0 && cFechaUlt >= 0 && cForma >= 0 && cSaldo < 0 && cDeudaVenc < 0 && cTotalKastor >= 0;
+          const isKastorUsuarios = !isKastorPagos && cUnidad >= 0 && cRes >= 0 && headers.indexOf('RUT') !== -1 && headers.indexOf('ROL') !== -1;
 
-          const isMorosidad = cDeudaVenc >= 0 || (cMeses >= 0 && cPagado < 0);
-          if (cCobro < 0 && cPagado < 0 && cSaldo < 0 && cDeudaVenc < 0 && cMontoUlt < 0) {
-            throw new Error('No se detectaron columnas financieras (Cobro, Pagado, Saldo o Deuda) en "' + file.name + '". Verifica que sea un Excel de Boletas/Recaudación o Morosidad de ComunidadFeliz.');
+          const isMorosidad = !isKastorPagos && !isKastorUsuarios && (cDeudaVenc >= 0 || (cMeses >= 0 && cPagado < 0));
+          if (!isKastorPagos && !isKastorUsuarios && cCobro < 0 && cPagado < 0 && cSaldo < 0 && cDeudaVenc < 0 && cMontoUlt < 0) {
+            throw new Error('No se detectaron columnas financieras (Cobro, Pagado, Saldo o Deuda) en "' + file.name + '". Verifica que sea un Excel de Boletas/Recaudación/Morosidad de CF o Pagos/Usuarios de Kastor.');
           }
           const period = detectCfExcelPeriod(file.name, rows);
 
           const parsedRows = [];
+          const kastorByUnit = {};
           for (let r = hdrIdx + 1; r < rows.length; r++) {
             const row = rows[r] || [];
             const rawU = String(row[cUnidad] || '').trim();
-            if (!rawU || /^total/i.test(rawU) || /^subtotal/i.test(rawU)) continue;
+            if (!rawU || rawU === '--' || /^total/i.test(rawU) || /^subtotal/i.test(rawU)) continue;
             const rawT = cTorre >= 0 ? String(row[cTorre] || '').trim() : '';
             const unidad = normalizeCfExcelUnitName(g, rawU, rawT);
             if (!unidad) continue;
+            const unitNorm = extractUnitFinKey(unidad);
+
+            if (isKastorPagos) {
+              const fe = cfParseBankDate(row[cFechaUlt]);
+              const mnt = Math.max(0, cfParseClpAmount(row[cTotalKastor]));
+              const fol = cFolioUlt >= 0 ? String(row[cFolioUlt] || '').replace(/\.0$/, '').trim() : '';
+              const frm = cForma >= 0 ? String(row[cForma] || '').trim() : '';
+              const resName = cRes >= 0 ? String(row[cRes] || '').trim() : '';
+              if (!mnt && !fe) continue;
+              if (!kastorByUnit[unitNorm]) {
+                kastorByUnit[unitNorm] = {
+                  unidad: unidad,
+                  unitNorm: unitNorm,
+                  residente: resName,
+                  cobroMes: null,
+                  deudaAnterior: null,
+                  pagadoMes: null,
+                  saldoPendiente: null,
+                  deudaVencida: null,
+                  mesesMora: null,
+                  corteSuministro: null,
+                  fechaUltimoPago: '',
+                  montoUltimoPago: 0,
+                  folioUltimoPago: '',
+                  formaPago: '',
+                  payments: [],
+                };
+              }
+              const kRec = kastorByUnit[unitNorm];
+              if (!kRec.residente && resName) kRec.residente = resName;
+              kRec.payments.push({ fecha: fe, monto: mnt, folio: fol, formaPago: frm });
+              if (fe >= kRec.fechaUltimoPago) {
+                kRec.fechaUltimoPago = fe;
+                kRec.montoUltimoPago = mnt;
+                kRec.folioUltimoPago = fol;
+                kRec.formaPago = frm;
+              }
+              continue;
+            }
+
+            if (isKastorUsuarios) {
+              const resNameU = cRes >= 0 ? String(row[cRes] || '').trim() : '';
+              if (!resNameU) continue;
+              parsedRows.push({
+                unidad: unidad,
+                unitNorm: unitNorm,
+                residente: resNameU,
+                cobroMes: null,
+                deudaAnterior: null,
+                pagadoMes: null,
+                saldoPendiente: null,
+                deudaVencida: null,
+                mesesMora: null,
+                corteSuministro: null,
+                fechaUltimoPago: '',
+                montoUltimoPago: 0,
+                folioUltimoPago: '',
+                formaPago: '',
+                payments: [],
+              });
+              continue;
+            }
 
             const cobroVal = cCobro >= 0 ? Math.max(0, cfParseClpAmount(row[cCobro])) : null;
             const pagadoVal = cPagado >= 0 ? Math.max(0, cfParseClpAmount(row[cPagado])) : null;
@@ -4590,7 +4657,7 @@
 
             const rec = {
               unidad: unidad,
-              unitNorm: extractUnitFinKey(unidad),
+              unitNorm: unitNorm,
               residente: cRes >= 0 ? String(row[cRes] || '').trim() : '',
               cobroMes: cobroVal,
               deudaAnterior: cDeudaAnt >= 0 ? Math.max(0, cfParseClpAmount(row[cDeudaAnt])) : null,
@@ -4603,18 +4670,20 @@
               montoUltimoPago: cMontoUlt >= 0 ? Math.max(0, cfParseClpAmount(row[cMontoUlt])) : 0,
               folioUltimoPago: cFolioUlt >= 0 ? String(row[cFolioUlt] || '').replace(/\.0$/, '').trim() : '',
               formaPago: cForma >= 0 ? String(row[cForma] || '').trim() : '',
+              payments: [],
             };
             parsedRows.push(rec);
           }
 
-          if (parsedRows.length === 0) {
+          const finalRows = isKastorPagos ? Object.values(kastorByUnit) : parsedRows;
+          if (finalRows.length === 0) {
             throw new Error('El archivo "' + file.name + '" no contiene filas de unidades válidas.');
           }
           resolve({
             fileName: file.name,
-            fileType: isMorosidad ? 'MOROSIDAD' : 'RECAUDACION',
+            fileType: isKastorPagos ? 'KASTOR_PAGOS' : (isKastorUsuarios ? 'KASTOR_USUARIOS' : (isMorosidad ? 'MOROSIDAD' : 'RECAUDACION')),
             period: period,
-            rows: parsedRows,
+            rows: finalRows,
           });
         } catch (err) {
           reject(err);
@@ -4796,6 +4865,7 @@
         fechaUltimoPago: '',
         montoUltimoPago: 0,
         folioUltimoPago: '',
+        payments: [],
         exactDebtAmounts: [],
       };
       unitByKey[uk] = rec;
@@ -4843,6 +4913,9 @@
         if (ex.fechaUltimoPago) rec.fechaUltimoPago = ex.fechaUltimoPago;
         if (ex.montoUltimoPago) rec.montoUltimoPago = ex.montoUltimoPago;
         if (ex.folioUltimoPago) rec.folioUltimoPago = ex.folioUltimoPago;
+        if (Array.isArray(ex.payments) && ex.payments.length > 0) {
+          rec.payments = ex.payments.slice();
+        }
 
         rec.exactDebtAmounts = [];
         [rec.overdue, rec.cobroMes, rec.totalCobrado, ex.deudaVencida, (ex.cobroMes || 0) + (ex.deudaAnterior || 0)].forEach((amt) => {
@@ -5029,9 +5102,12 @@
         glosaNorm.indexOf('OTROSPAGOS') !== -1 || glosaNorm.indexOf('KUSHKI') !== -1 ||
         glosaNorm.indexOf('WEBPAY') !== -1 || glosaNorm.indexOf('TRANSBANK') !== -1
       ) {
+        const isOtrosPagos = glosaNorm.indexOf('OTROSPAGOS') !== -1 || glosaNorm.indexOf('76693218') !== -1;
         return Object.assign({}, baseItem, {
-          semaforo: 'IGNORAR', reglaAplicada: 'PASARELA_CF',
-          motivo: 'Recaudación en línea ComunidadFeliz (entra automática en CF)',
+          semaforo: 'IGNORAR', reglaAplicada: isOtrosPagos ? 'PASARELA_OTROSPAGOS' : 'PASARELA_CF',
+          motivo: isOtrosPagos
+            ? 'Recaudación en línea OtrosPagos.com (entra automática en Kastor)'
+            : 'Recaudación en línea ComunidadFeliz (entra automática en CF)',
           propertyId: null, unitKey: '', unidad: '', residenteCF: '', deudaUnidad: 0, diferenciaDeuda: null,
           candidatasMultiUnidad: [], checked: false,
         });
@@ -5196,15 +5272,29 @@
         motivo = 'Solo coincide monto exacto con ' + matchedRec.unidad + ' (confirmar titular)';
       }
 
-      // Cruce contra pagos ya registrados en Excel de Recaudación CF (para detectar qué YA está en CF vs qué FALTA)
+      // Cruce contra pagos ya registrados en Excel de Recaudación CF o Pagos Kastor (para detectar qué YA está cargado vs qué FALTA)
+      let matchedExcelPay = null;
       const isPaidInCfExcel = (rec) => {
         if (!rec) return false;
+        const fMs = fecha ? Date.parse(fecha + 'T00:00:00') : NaN;
+        if (Array.isArray(rec.payments) && rec.payments.length > 0) {
+          for (let pi = 0; pi < rec.payments.length; pi++) {
+            const p = rec.payments[pi];
+            if (!p || Math.abs(Number(p.monto || 0) - monto) > 50) continue;
+            const pMs = p.fecha ? Date.parse(p.fecha + 'T00:00:00') : NaN;
+            const pDateOk = !isNaN(fMs) && !isNaN(pMs) && Math.abs(fMs - pMs) <= 4 * 86400000;
+            const pFolioOk = Boolean(operacion && p.folio && cfNormStrict(operacion) === cfNormStrict(p.folio));
+            if (pDateOk || pFolioOk) {
+              matchedExcelPay = p;
+              return true;
+            }
+          }
+        }
         const folioMatch = Boolean(
           operacion && rec.folioUltimoPago &&
           cfNormStrict(operacion) === cfNormStrict(rec.folioUltimoPago) &&
           Math.abs(Number(rec.montoUltimoPago || 0) - monto) <= 50
         );
-        const fMs = fecha ? Date.parse(fecha + 'T00:00:00') : NaN;
         const uMs = rec.fechaUltimoPago ? Date.parse(rec.fechaUltimoPago + 'T00:00:00') : NaN;
         const dateClose = !isNaN(fMs) && !isNaN(uMs) && Math.abs(fMs - uMs) <= 4 * 86400000;
         const lastPaySameAmt = rec.montoUltimoPago > 0 && Math.abs(rec.montoUltimoPago - monto) <= 50;
@@ -5213,11 +5303,13 @@
       };
       const markDuplicateFromExcel = (rec) => {
         semaforo = 'DUPLICADO';
-        regla = 'YA_EN_EXCEL_CF';
+        regla = matchedExcelPay ? 'YA_EN_PAGOS_KASTOR' : 'YA_EN_EXCEL_CF';
         const infoParts = [];
-        if (rec.fechaUltimoPago) infoParts.push(rec.fechaUltimoPago);
-        if (rec.folioUltimoPago) infoParts.push('Folio ' + rec.folioUltimoPago);
-        motivo = '✓ Ya registrado en Recaudación CF (' + rec.unidad + (infoParts.length ? ' · ' + infoParts.join(' · ') : ' · Saldo $0') + ')';
+        const feShow = (matchedExcelPay && matchedExcelPay.fecha) || rec.fechaUltimoPago;
+        const folShow = (matchedExcelPay && matchedExcelPay.folio) || rec.folioUltimoPago;
+        if (feShow) infoParts.push(feShow);
+        if (folShow) infoParts.push('Folio ' + folShow);
+        motivo = '✓ Ya registrado en ' + (matchedExcelPay ? 'Pagos Kastor/CF' : 'Recaudación CF') + ' (' + rec.unidad + (infoParts.length ? ' · ' + infoParts.join(' · ') : ' · Saldo $0') + ')';
       };
 
       if (matchedRec && semaforo !== 'CONFLICTO') {
@@ -6748,6 +6840,194 @@
       }
     };
     renderStatus();
+  }
+
+  function formatAiAnswerHtml(rawText) {
+    const safe = esc(String(rawText || ''));
+    const lines = safe.split(/\r?\n/);
+    let inUl = false;
+    const out = [];
+    lines.forEach((ln) => {
+      const t = ln.trim();
+      const fmtInline = (s) => s
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+      if (/^[-*•]\s+/.test(t)) {
+        if (!inUl) { out.push('<ul>'); inUl = true; }
+        out.push('<li>' + fmtInline(t.replace(/^[-*•]\s+/, '')) + '</li>');
+      } else {
+        if (inUl) { out.push('</ul>'); inUl = false; }
+        if (t) out.push('<p style="margin:4px 0;">' + fmtInline(t) + '</p>');
+      }
+    });
+    if (inUl) out.push('</ul>');
+    return out.join('');
+  }
+
+  async function openAiKnowledgeModal(defaultGemelo) {
+    if (!state.backendSupportsIntranet) {
+      alert('Publica backend/Code.gs en Apps Script para activar Cerebro GCO IA.');
+      return;
+    }
+    const coms = getCommunityList();
+    const initialScope = (defaultGemelo && defaultGemelo.edificioId) ? defaultGemelo.edificioId : 'ALL';
+    if (!state.aiChatHistory) state.aiChatHistory = {};
+
+    const scopeOptions = '<option value="ALL"' + (initialScope === 'ALL' ? ' selected' : '') + '>🌐 Toda la Cartera (' + coms.length + ' comunidades)</option>' +
+      coms.map((c) => '<option value="' + esc(c.edificioId) + '"' + (c.edificioId === initialScope ? ' selected' : '') + '>' + esc(c.nombre || c.edificioId) + ' (' + esc(c.edificioId) + ')</option>').join('');
+
+    openModal(
+      '🤖 Cerebro GCO IA — Asistente Documental',
+      '<div class="ai-chat-toolbar">' +
+        '<select id="ai-scope-select" style="flex:1;min-width:200px;">' + scopeOptions + '</select>' +
+        '<span id="ai-kb-pill" class="badge-pill badge-muted">Consultando índice...</span>' +
+        '<button type="button" id="btn-ai-index-docs" class="btn-ghost btn-sm" title="Lee y resume los documentos nuevos o modificados de Google Drive">🔄 Aprender docs de Drive</button>' +
+      '</div>' +
+      '<div class="ai-chips">' +
+        '<button type="button" class="ai-chip" data-q="¿Qué dice el reglamento sobre mascotas, ruidos, horarios y multas?">📜 Reglamento y multas</button>' +
+        '<button type="button" class="ai-chip" data-q="Resume la póliza de seguros vigente: coberturas, deducibles, cuotas pendientes y riesgos de garantía.">🛡️ Póliza y deducibles</button>' +
+        '<button type="button" class="ai-chip" data-q="¿Cuáles son los principales riesgos técnicos, certificaciones vencidas y vencimientos próximos?">⚠️ Riesgos y vencimientos</button>' +
+        '<button type="button" class="ai-chip" data-q="Resume los últimos acuerdos de asamblea/comité, cuentas bancarias oficiales y canales de pago.">🏛️ Acuerdos y cuentas</button>' +
+      '</div>' +
+      '<div id="ai-chat-box" class="ai-chat-box"></div>' +
+      '<div class="ai-input-row">' +
+        '<textarea id="ai-question-input" placeholder="Pregunta sobre reglamentos, pólizas, actas, vencimientos, acuerdos o cuentas..." rows="2"></textarea>' +
+        '<button type="button" id="btn-ai-send" class="btn-emerald">Preguntar</button>' +
+      '</div>' +
+      '<p id="ai-index-msg" class="muted-text" style="margin:8px 0 0;font-size:0.76rem;"></p>'
+    );
+
+    const selScope = $('ai-scope-select');
+    const pill = $('ai-kb-pill');
+    const btnIndex = $('btn-ai-index-docs');
+    const chatBox = $('ai-chat-box');
+    const inpQ = $('ai-question-input');
+    const btnSend = $('btn-ai-send');
+    const msgEl = $('ai-index-msg');
+
+    const renderChat = () => {
+      const sc = selScope.value;
+      const hist = state.aiChatHistory[sc] || [];
+      if (!hist.length) {
+        chatBox.innerHTML = '<div class="muted-text" style="font-size:0.82rem;margin:auto;text-align:center;max-width:440px;">Haz una consulta sobre <strong>' + esc(selScope.options[selScope.selectedIndex].text) + '</strong>.<br>Las respuestas citan únicamente los documentos aprendidos de Google Drive y los datos de tu Intranet.</div>';
+        return;
+      }
+      chatBox.innerHTML = hist.map((m) => {
+        if (m.role === 'user') return '<div class="ai-msg-user">' + esc(m.text) + '</div>';
+        const srcHtml = Array.isArray(m.sources) && m.sources.length
+          ? '<div class="ai-sources">' + m.sources.slice(0, 6).map((s) =>
+              s.url
+                ? ('<a class="ai-source-pill" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc((s.edificioNombre ? s.edificioNombre + ' · ' : '') + (s.folder || '')) + '">📄 ' + esc(s.name) + '</a>')
+                : ('<span class="ai-source-pill">📄 ' + esc(s.name) + '</span>')
+            ).join('') + '</div>'
+          : '';
+        return '<div class="ai-msg-bot">' + formatAiAnswerHtml(m.text) + srcHtml + '</div>';
+      }).join('');
+      chatBox.scrollTop = chatBox.scrollHeight;
+    };
+
+    const loadKbStatus = async () => {
+      const sc = selScope.value;
+      pill.textContent = 'Consultando índice...';
+      pill.className = 'badge-pill badge-muted';
+      btnIndex.disabled = sc === 'ALL';
+      try {
+        const res = await apiPost({ action: 'aiKbStatus', token: state.token, edificioId: sc });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Sin respuesta');
+        const idxCnt = Number(res.indexedCount || 0);
+        const pendCnt = Number(res.pendingCount || 0);
+        pill.textContent = '📚 ' + idxCnt + ' aprendidos · ' + pendCnt + ' pendientes';
+        pill.className = idxCnt > 0 ? 'badge-pill' : 'badge-pill badge-warn';
+      } catch (err) {
+        pill.textContent = 'Error índice';
+        msgEl.textContent = 'Aviso: ' + err.message;
+      }
+    };
+
+    const askQuestion = async (forcedQ) => {
+      const q = String(forcedQ !== undefined ? forcedQ : inpQ.value || '').trim();
+      if (!q) return;
+      const sc = selScope.value;
+      if (!state.aiChatHistory[sc]) state.aiChatHistory[sc] = [];
+      state.aiChatHistory[sc].push({ role: 'user', text: q });
+      inpQ.value = '';
+      renderChat();
+
+      const waitDiv = document.createElement('div');
+      waitDiv.className = 'ai-msg-bot muted-text';
+      waitDiv.textContent = '⏳ Analizando documentos aprendidos y datos de la comunidad...';
+      chatBox.appendChild(waitDiv);
+      chatBox.scrollTop = chatBox.scrollHeight;
+
+      btnSend.disabled = true;
+      btnSend.textContent = '...';
+      try {
+        const res = await apiPost({
+          action: 'aiAskCommunity',
+          token: state.token,
+          edificioId: sc,
+          question: q,
+          history: state.aiChatHistory[sc].slice(-5, -1),
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo obtener respuesta de IA.');
+        state.aiChatHistory[sc].push({
+          role: 'assistant',
+          text: res.answer || '',
+          sources: res.sources || [],
+        });
+        msgEl.textContent = 'Fuentes consultadas: ' + (res.usedDocsCount || 0) + ' de ' + (res.indexedCount || 0) + ' documento(s) aprendido(s).';
+      } catch (err) {
+        state.aiChatHistory[sc].push({
+          role: 'assistant',
+          text: '⚠️ Error consultando IA: ' + err.message,
+          sources: [],
+        });
+      } finally {
+        btnSend.disabled = false;
+        btnSend.textContent = 'Preguntar';
+        renderChat();
+      }
+    };
+
+    btnIndex.addEventListener('click', async () => {
+      const sc = selScope.value;
+      if (sc === 'ALL') return;
+      btnIndex.disabled = true;
+      btnIndex.textContent = '⏳ Leyendo Drive...';
+      msgEl.textContent = 'Extrayendo y resumiendo hasta 5 documentos prioritarios (Reglamentos, Pólizas, Actas)...';
+      try {
+        const res = await apiPost({ action: 'aiIndexCommunityDocs', token: state.token, edificioId: sc, maxBatch: 5 });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Error indexando documentos.');
+        const names = (res.processedNames || []).join(', ');
+        const errs = (res.errors || []).length ? (' · Avisos: ' + res.errors.join(' | ')) : '';
+        msgEl.textContent = '✓ ' + (res.indexedNow || 0) + ' documento(s) aprendido(s)' + (names ? ': ' + names : '') + ' · Quedan ' + (res.pendingCount || 0) + ' pendientes.' + errs;
+        await loadKbStatus();
+      } catch (err) {
+        msgEl.textContent = '⚠️ ' + err.message;
+      } finally {
+        btnIndex.disabled = selScope.value === 'ALL';
+        btnIndex.textContent = '🔄 Aprender docs de Drive';
+      }
+    });
+
+    selScope.addEventListener('change', () => {
+      msgEl.textContent = '';
+      renderChat();
+      loadKbStatus();
+    });
+    btnSend.addEventListener('click', () => askQuestion());
+    inpQ.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        askQuestion();
+      }
+    });
+    document.querySelectorAll('.ai-chip').forEach((chip) => {
+      chip.addEventListener('click', () => askQuestion(chip.getAttribute('data-q')));
+    });
+
+    renderChat();
+    loadKbStatus();
   }
 
   async function openCloudBackupModal() {
@@ -9058,6 +9338,8 @@
     if (btnCloudBackup) btnCloudBackup.addEventListener('click', openCloudBackupModal);
     const btnCarteraBackup = $('btn-cartera-backup');
     if (btnCarteraBackup) btnCarteraBackup.addEventListener('click', openCloudBackupModal);
+    const btnAiAssistant = $('btn-ai-assistant');
+    if (btnAiAssistant) btnAiAssistant.addEventListener('click', () => openAiKnowledgeModal(getCurrentGemelo()));
 
     const btnComunicados = $('btn-open-comunicados');
     if (btnComunicados) btnComunicados.addEventListener('click', () => openComunicadosModal(getCurrentGemelo()));
@@ -9360,16 +9642,35 @@
       const tagsSet = new Set(prev.tags || []);
       let period = prev.period || '';
       const morosidadKeysInBatch = {};
+      let hasBalanceFile = false;
       for (const f of files) {
         const parsed = await parseCfExcelFile(f, g);
-        tagsSet.add(parsed.fileType === 'MOROSIDAD' ? 'Morosidad CF' : 'Recaudación CF');
+        const tagLbl = parsed.fileType === 'MOROSIDAD'
+          ? 'Morosidad CF'
+          : (parsed.fileType === 'KASTOR_PAGOS'
+            ? 'Pagos Kastor'
+            : (parsed.fileType === 'KASTOR_USUARIOS' ? 'Nómina Kastor' : 'Recaudación CF'));
+        tagsSet.add(tagLbl);
+        if (parsed.fileType === 'MOROSIDAD' || parsed.fileType === 'RECAUDACION') hasBalanceFile = true;
         if (parsed.period) period = parsed.period;
         parsed.rows.forEach((r) => {
           if (parsed.fileType === 'MOROSIDAD') morosidadKeysInBatch[r.unitNorm] = true;
           const ex = unitsByKey[r.unitNorm] || {};
+          const mergedPays = Array.isArray(ex.payments) ? ex.payments.slice() : [];
+          if (Array.isArray(r.payments) && r.payments.length > 0) {
+            const seenP = {};
+            mergedPays.forEach((p) => { seenP[(p.fecha || '') + '|' + (p.monto || 0) + '|' + (p.folio || '')] = true; });
+            r.payments.forEach((p) => {
+              const pk = (p.fecha || '') + '|' + (p.monto || 0) + '|' + (p.folio || '');
+              if (!seenP[pk]) {
+                seenP[pk] = true;
+                mergedPays.push(p);
+              }
+            });
+          }
           const nextDeudaVencida = r.deudaVencida !== null
             ? r.deudaVencida
-            : ((parsed.fileType !== 'MOROSIDAD' && r.saldoPendiente !== null && r.saldoPendiente <= 50 && !morosidadKeysInBatch[r.unitNorm])
+            : ((parsed.fileType === 'RECAUDACION' && r.saldoPendiente !== null && r.saldoPendiente <= 50 && !morosidadKeysInBatch[r.unitNorm])
               ? 0
               : (ex.deudaVencida !== undefined ? ex.deudaVencida : null));
           unitsByKey[r.unitNorm] = Object.assign({}, ex, {
@@ -9387,6 +9688,7 @@
             montoUltimoPago: r.montoUltimoPago > 0 ? r.montoUltimoPago : (ex.montoUltimoPago || 0),
             folioUltimoPago: r.folioUltimoPago || ex.folioUltimoPago || '',
             formaPago: r.formaPago || ex.formaPago || '',
+            payments: mergedPays,
           });
         });
       }
@@ -9398,7 +9700,7 @@
         units: unitsArr,
       };
       state.cfExcelByEdificio[g.edificioId] = snap;
-      if (autoSyncFinanzas) {
+      if (autoSyncFinanzas && hasBalanceFile) {
         await applyCfExcelToGemeloFinanzas(g, snap);
       }
       if (Array.isArray(state.lastCartolaMovimientos) && state.lastCartolaMovimientos.length > 0 && state.lastCartolaEdificioId === g.edificioId) {

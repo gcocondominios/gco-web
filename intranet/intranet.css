@@ -1588,3 +1588,102 @@ input[type="checkbox"], input[type="radio"] {
   .topbar, .tabs-bar, .building-hero, #asamblea-dots, .asamblea-top .row-actions, .status-banner, .no-print, #btn-asamblea-config { display: none !important; }
   .asamblea-shell { border: none; background: #fff !important; color: #111 !important; padding: 0; }
 }
+
+/* Cerebro GCO IA — Asistente Documental */
+.ai-chat-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ai-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.ai-chip {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.ai-chip:hover {
+  background: rgba(16, 185, 129, 0.25);
+}
+.ai-chat-box {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 12px;
+  min-height: 220px;
+  max-height: 390px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ai-msg-user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #ecfdf5;
+  padding: 8px 12px;
+  border-radius: 12px 12px 2px 12px;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+.ai-msg-bot {
+  align-self: flex-start;
+  max-width: 96%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+  padding: 10px 12px;
+  border-radius: 12px 12px 12px 2px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.ai-msg-bot ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.ai-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ai-source-pill {
+  font-size: 0.72rem;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  border-radius: 999px;
+  padding: 2px 8px;
+  text-decoration: none;
+}
+.ai-source-pill:hover {
+  background: rgba(59, 130, 246, 0.24);
+}
+.ai-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.ai-input-row textarea {
+  flex: 1;
+  min-height: 44px;
+  max-height: 110px;
+  resize: vertical;
+}
