@@ -2111,6 +2111,18 @@
         ? '<span class="badge-pill badge-warn">Borrador local</span>'
         : (pisos > 0 ? '<span class="badge-pill">Gemelo activo</span>' : '<span class="badge-pill badge-muted">Sin ficha gemelo</span>');
 
+      const fin = g.finanzasGC || {};
+      const egrHistN = (fin.egresosHistorico && Array.isArray(fin.egresosHistorico.meses)) ? fin.egresosHistorico.meses.length : 0;
+      const medN = (fin.medidores && Array.isArray(fin.medidores.meses)) ? fin.medidores.meses.length : 0;
+      const hasPpto27 = Boolean(fin.presupuesto2027 && fin.presupuesto2027.totalAnual > 0);
+      const unitsFinN = Array.isArray(fin.unidades) ? fin.unidades.length : 0;
+      const ggccBadges = [];
+      if (egrHistN > 0) ggccBadges.push('<span class="comm-ggcc-pill">📊 ' + egrHistN + 'm egresos</span>');
+      else if (Array.isArray(fin.meses) && fin.meses.length > 0) ggccBadges.push('<span class="comm-ggcc-pill">💰 ' + fin.meses.length + 'm GGCC</span>');
+      if (medN > 0) ggccBadges.push('<span class="comm-ggcc-pill">🔥 ' + medN + 'm medidores</span>');
+      if (unitsFinN > 0 && Number(fin.sumaProrrateoPct || 0) >= 99) ggccBadges.push('<span class="comm-ggcc-pill">📐 ' + unitsFinN + ' alícuotas</span>');
+      if (hasPpto27) ggccBadges.push('<span class="comm-ggcc-pill ppto">📅 Ppto 2027</span>');
+
       return (
         '<div class="comm-item" data-open-id="' + esc(it.id) + '">' +
           '<div class="comm-item-top">' +
@@ -2126,6 +2138,7 @@
             (recPct !== null && recPct > 0 ? '<span style="color:var(--emerald);">💰 ' + recPct + '% rec.</span>' : '') +
             (audPending > 0 ? '<span style="color:var(--amber);">🧾 ' + audPending + ' fact.</span>' : '') +
           '</div>' +
+          (ggccBadges.length ? '<div class="comm-ggcc-badges">' + ggccBadges.join('') + '</div>' : '') +
         '</div>'
       );
     }).join('');
@@ -4956,11 +4969,190 @@
     return newPeriods.length;
   }
 
+  function renderPresupuesto2027Panel(g) {
+    const card = $('finanzas-presupuesto-card');
+    const wrap = $('finanzas-presupuesto-wrap');
+    const sub = $('presupuesto-subtitle');
+    if (!card || !wrap) return;
+    const fin = g && g.finanzasGC;
+    const ppto = fin && fin.presupuesto2027;
+    if (!ppto || !Array.isArray(ppto.meses) || !ppto.meses.length) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    if (sub) sub.textContent = ppto.fuente || 'Proyección mensual y simulador por unidad';
+
+    const prom2026 = (fin.egresosHistorico && fin.egresosHistorico.anual && fin.egresosHistorico.anual['2026'] && fin.egresosHistorico.anual['2026'].promGC) || 0;
+    const deltaVs26 = (prom2026 > 0 && ppto.promedioMensual > 0) ? Math.round(((ppto.promedioMensual - prom2026) / prom2026) * 1000) / 10 : null;
+    const promTotalMes = Math.round((ppto.totalConFondosAnual || ppto.totalAnual) / 12);
+    const fondosTot = (ppto.fondoReservaAnual || 0) + (ppto.otrosFondosAnual || 0);
+
+    // SVG monthly bar chart
+    const w = 720, h = 215, padL = 58, padR = 16, padT = 18, padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxV = Math.max(1, prom2026, ...ppto.meses.map((m) => Number(m.total || 0))) * 1.1;
+    const step = plotW / ppto.meses.length;
+    const bw = Math.max(12, Math.min(34, step - 8));
+    let bars = '';
+    ppto.meses.forEach((m, i) => {
+      const x = padL + i * step + (step - bw) / 2;
+      const bH = (Number(m.base || 0) / maxV) * plotH;
+      const fH = (Number(m.fondos || 0) / maxV) * plotH;
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + (padT + plotH - bH).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bH.toFixed(1) + '" rx="2" fill="#2E7D32"><title>' + esc(m.p + ' Base: ' + fmtClp(m.base)) + '</title></rect>';
+      if (fH > 0.5) {
+        bars += '<rect x="' + x.toFixed(1) + '" y="' + (padT + plotH - bH - fH).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + fH.toFixed(1) + '" rx="2" fill="#38BDF8"><title>' + esc(m.p + ' Fondos: ' + fmtClp(m.fondos)) + '</title></rect>';
+      }
+      bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="9.5">' + esc(HIST_MONTHS_SHORT[Number(m.p.slice(5, 7))] || m.p.slice(5)) + '</text>';
+    });
+    const ref26Line = prom2026 > 0
+      ? '<line x1="' + padL + '" y1="' + (padT + plotH - (prom2026 / maxV) * plotH).toFixed(1) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH - (prom2026 / maxV) * plotH).toFixed(1) + '" stroke="#F59E0B" stroke-width="1.8" stroke-dasharray="5 3"/>' +
+        '<text x="' + (w - padR - 4) + '" y="' + Math.max(padT + 10, padT + plotH - (prom2026 / maxV) * plotH - 4).toFixed(1) + '" text-anchor="end" fill="#F59E0B" font-size="9.5" font-weight="700">Prom. real 2026: ' + fmtClp(prom2026) + '</text>'
+      : '';
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.32)"/>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">$' + (Math.round(maxV / 100000) / 10) + 'M</text>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + plotH + 3) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">$0</text>';
+
+    const cats = Array.isArray(ppto.categorias) ? ppto.categorias : [];
+    const maxCat = Math.max(1, ...cats.map((c) => c.anual));
+    const units = Array.isArray(fin.unidades) ? fin.unidades.filter((u) => Number(u.prorrateoPct || 0) > 0) : [];
+    const proys = Array.isArray(ppto.proyectos) ? ppto.proyectos : [];
+
+    wrap.innerHTML =
+      '<div class="kpi-strip" style="margin-bottom:12px;">' +
+        '<div class="kpi-box"><div class="kpi-label">Ppto. Base Anual 2027</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(ppto.totalAnual) + '</div><div class="kpi-sub">Sin fondos legales</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Prom. Mensual Base</div><div class="kpi-val" style="font-size:1.25rem;color:var(--emerald);">' + fmtClp(ppto.promedioMensual) + '</div><div class="kpi-sub">' + (deltaVs26 !== null ? ('Vs. real 2026: ' + (deltaVs26 >= 0 ? '+' : '') + deltaVs26 + '%') : 'Base proyectada 2027') + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Fondos Proyectados</div><div class="kpi-val" style="font-size:1.25rem;color:#38BDF8;">' + fmtClp(fondosTot) + '</div><div class="kpi-sub">Reserva 5%: ' + fmtClp(ppto.fondoReservaAnual || 0) + (ppto.otrosFondosAnual > 0 ? (' · Otros: ' + fmtClp(ppto.otrosFondosAnual)) : '') + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Total Mensual c/ Fondos</div><div class="kpi-val" style="font-size:1.25rem;color:var(--amber);">' + fmtClp(promTotalMes) + '</div><div class="kpi-sub">Anual total: ' + fmtClp(ppto.totalConFondosAnual || ppto.totalAnual) + '</div></div>' +
+      '</div>' +
+      '<div class="hist-chart-shell">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + grid + bars + ref26Line + '</svg>' +
+        '<div class="chart-legend">' +
+          '<span><i class="dot" style="background:#2E7D32"></i> Presupuesto Base Operacional</span>' +
+          '<span><i class="dot" style="background:#38BDF8"></i> Fondos (Reserva 5% + Vacaciones/Otros)</span>' +
+          (prom2026 > 0 ? '<span><i class="dot" style="background:#F59E0B"></i> Promedio Real 2026</span>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="two-col-grid">' +
+        '<div class="ppto-sim-box">' +
+          '<h3 style="margin:0 0 8px;font-size:0.92rem;">🧮 Simulador GGCC por Unidad (2027)</h3>' +
+          '<div class="ppto-sim-controls">' +
+            (units.length
+              ? '<select id="ppto-sim-unit" class="select-quick" style="min-width:150px;"><option value="">-- Elegir unidad --</option>' + units.map((u) => '<option value="' + esc(u.unidad) + '" data-pr="' + Number(u.prorrateoPct || 0) + '">' + esc(u.unidad) + ' (' + Number(u.prorrateoPct || 0).toFixed(3) + '%)</option>').join('') + '</select>'
+              : '') +
+            '<label class="field-inline" style="font-size:0.8rem;"><span>Prorrateo %:</span><input type="number" id="ppto-sim-pct" step="0.001" min="0" max="100" value="' + (units[0] ? Number(units[0].prorrateoPct || 0).toFixed(3) : '1.000') + '" style="width:92px;padding:5px 7px;"></label>' +
+          '</div>' +
+          '<div id="ppto-sim-out" class="med-unit-stats"></div>' +
+          (cats.length
+            ? '<div style="margin-top:10px;">' + cats.slice(0, 6).map((c) => '<div class="egresos-bar-row" style="margin-bottom:5px;padding:5px 8px;"><div class="egresos-bar-head"><span>' + esc(c.categoria) + '</span><span>' + fmtClp(c.promMes) + '/m <span class="muted-text" style="font-size:0.72rem;">(' + c.pct + '%)</span></span></div><div class="egresos-bar-track"><div class="egresos-bar-fill" style="width:' + Math.max(4, Math.round((c.anual / maxCat) * 100)) + '%"></div></div></div>').join('') + '</div>'
+            : '') +
+        '</div>' +
+        '<div class="ppto-sim-box">' +
+          '<h3 style="margin:0 0 8px;font-size:0.92rem;">📋 Proyectos y Focos Presupuestados 2027 (' + proys.length + ')</h3>' +
+          (proys.length
+            ? '<div class="ppto-proy-list">' + proys.map((p, idx) => '<div class="ppto-proy-item"><span class="badge-pill badge-muted">' + (idx + 1) + '</span><span>' + esc(p) + '</span></div>').join('') + '</div>'
+            : '<p class="muted-text" style="font-size:0.82rem;">Sin proyectos listados.</p>') +
+        '</div>' +
+      '</div>';
+
+    const selU = $('ppto-sim-unit');
+    const inpP = $('ppto-sim-pct');
+    const outEl = $('ppto-sim-out');
+    const calcSim = () => {
+      const pct = Math.max(0, Number(inpP.value || 0)) / 100;
+      const baseU = Math.round(ppto.promedioMensual * pct);
+      const fndU = Math.round((fondosTot / 12) * pct);
+      const totU = baseU + fndU;
+      outEl.innerHTML =
+        '<div class="med-unit-stat"><span>Base Mensual Est.</span><strong>' + fmtClp(baseU) + '</strong></div>' +
+        '<div class="med-unit-stat"><span>Fondos Est.</span><strong style="color:#38BDF8;">' + fmtClp(fndU) + '</strong></div>' +
+        '<div class="med-unit-stat"><span>Total GGCC Est.</span><strong style="color:var(--emerald);">' + fmtClp(totU) + '</strong></div>' +
+        '<div class="med-unit-stat"><span>Anual Est. (12m)</span><strong style="color:var(--amber);">' + fmtClp(totU * 12) + '</strong></div>';
+    };
+    if (selU) {
+      selU.addEventListener('change', () => {
+        const opt = selU.options[selU.selectedIndex];
+        const pr = opt && opt.getAttribute('data-pr');
+        if (pr) { inpP.value = Number(pr).toFixed(3); calcSim(); }
+      });
+    }
+    if (inpP) inpP.addEventListener('input', calcSim);
+    calcSim();
+  }
+
+  function parseCfEgresosWorkbook(wb, filename) {
+    const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    const yrM = String(filename || '').match(/(20\d{2})/);
+    let yr = yrM ? yrM[1] : '';
+    const foundSheets = wb.SheetNames.filter((s) => MONTHS.indexOf(norm(s)) !== -1);
+    if (!foundSheets.length) return [];
+    if (!yr) {
+      const ws0 = XLSX.utils.sheet_to_json(wb.Sheets[foundSheets[0]], { header: 1, defval: '' });
+      for (let i = 0; i < Math.min(5, ws0.length); i++) {
+        const ym = String(ws0[i].join(' ')).match(/(20\d{2})/);
+        if (ym) { yr = ym[1]; break; }
+      }
+    }
+    if (!yr) yr = String(new Date().getFullYear());
+    const mapCat = (c) => {
+      const k = cfNormStrict(c);
+      if (k.includes('REMUNERACION') || k.includes('LEYES SOCIALES') || k.includes('ADMINISTRACION') || k.includes('HONORARIO')) return 'adm';
+      if (k.includes('CONSUMO') && !k.includes('INDIVIDUAL')) return 'uso';
+      if (k.includes('MANTENCION') || k.includes('SEGURO') || k.includes('INSUMO')) return 'mant';
+      if (k.includes('REPARACION') || k.includes('REPUESTO')) return 'rep';
+      if (k.includes('GAS CARGO') || (/\bGAS\b/.test(k) && !k.includes('GASTO'))) return 'gas30';
+      return 'gen';
+    };
+    const out = [];
+    foundSheets.forEach((sn) => {
+      const mi = MONTHS.indexOf(norm(sn));
+      const ym = yr + '-' + String(mi + 1).padStart(2, '0');
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+      const rec = { p: ym, gc: 0, fnd: 0, adm: 0, mant: 0, gas30: 0, rep: 0, uso: 0, gen: 0, cge: 0, agua: 0, comb: 0, asc: 0, seg: 0, hon: 0, suel: 0, picos: [] };
+      const picos = [];
+      let hdrIdx = -1;
+      for (let i = 0; i < Math.min(10, rows.length); i++) {
+        const line = cfNormStrict(rows[i].join(' '));
+        if (line.includes('PROVEEDOR') && line.includes('CATEGORIA')) { hdrIdx = i; break; }
+      }
+      if (hdrIdx < 0) return;
+      for (let i = hdrIdx + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        const prov = String(r[2] || '').trim();
+        const desc = String(r[4] || '').trim();
+        const cat = String(r[5] || '').trim();
+        const val = Math.round(Number(r[10] || 0) || Number(r[13] || 0));
+        if (!cat || val <= 0) continue;
+        rec[mapCat(cat)] += val;
+        rec.gc += val;
+        const pn = cfNormStrict(prov);
+        const ck = cfNormStrict(cat);
+        if (pn.includes('CGE')) rec.cge += val;
+        else if (pn.includes('ESSBIO')) rec.agua += val;
+        else if (pn.includes('JGR') && ck.includes('MANTENCION')) rec.asc += val;
+        if (ck.includes('SEGURO')) rec.seg += val;
+        if (ck.includes('ADMINISTRACION')) rec.hon += val;
+        if (ck.includes('REMUNERACION')) rec.suel += val;
+        if (val >= 450000 && !ck.includes('REMUNERACION') && !ck.includes('ADMINISTRACION') && !ck.includes('SEGURO') && !pn.includes('CGE')) {
+          picos.push({ s: (prov + ' · ' + desc).replace(/\s+/g, ' ').slice(0, 62), m: val });
+        }
+      }
+      picos.sort((a, b) => b.m - a.m);
+      rec.picos = picos.slice(0, 3);
+      if (rec.gc > 0) out.push(rec);
+    });
+    return out;
+  }
+
   function renderTabFinanzas() {
     const g = getCurrentGemelo();
     renderControlLiveFinanzas(g);
     renderPreEmisionPanel(g);
     renderConveniosPanel(g);
+    renderPresupuesto2027Panel(g);
     renderMedidoresPanel(g);
     const ctrlFin = findControlDataForGemelo(g);
     const fin = g.finanzasGC;
@@ -10711,10 +10903,15 @@
           for (const f of files) {
             const buf = await f.arrayBuffer();
             const wb = XLSX.read(buf, { type: 'array' });
-            const item = parseKastorMinutaWorkbook(wb, f.name);
-            if (item) parsed.push(item);
+            const cfItems = parseCfEgresosWorkbook(wb, f.name);
+            if (cfItems.length) {
+              cfItems.forEach((it) => parsed.push(it));
+            } else {
+              const item = parseKastorMinutaWorkbook(wb, f.name);
+              if (item) parsed.push(item);
+            }
           }
-          if (!parsed.length) throw new Error('No se detectaron minutas Kastor válidas (ej. Minuta_Comunidad_..._202611.xlsx).');
+          if (!parsed.length) throw new Error('No se detectaron Excel de Egresos CF (ej. Egresos_del_2026.xlsx) ni minutas Kastor válidas.');
           const totalM = mergeKastorMinutasIntoGemelo(g, parsed);
           persistLocalGemelo(g);
           renderTabFinanzas();

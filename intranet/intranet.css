@@ -1807,3 +1807,52 @@ input[type="checkbox"], input[type="radio"] {
     flex: 1 1 44%;
   }
 }
+
+/* === Presupuesto 2027, Simulador GGCC y Badges Cartera === */
+.ppto-proy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ppto-proy-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(11, 26, 19, 0.55);
+  border: 1px solid var(--border);
+  font-size: 0.81rem;
+}
+.ppto-sim-box {
+  padding: 12px;
+  border-radius: 11px;
+  background: rgba(7, 13, 20, 0.58);
+  border: 1px solid rgba(124, 224, 137, 0.25);
+}
+.ppto-sim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.comm-ggcc-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.comm-ggcc-pill {
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(124, 224, 137, 0.1);
+  border: 1px solid rgba(124, 224, 137, 0.24);
+  color: #D7F5DC;
+}
+.comm-ggcc-pill.ppto {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #BAE6FD;
+}

@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261225b">
+  <link rel="stylesheet" href="intranet.css?v=20261225c">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -453,14 +453,24 @@
               <p>Desglose histórico por categoría, comparativo anual (2024–2026) y pulso vivo de GCO Control</p>
             </div>
             <div class="row-actions" style="flex-wrap:wrap;gap:6px;">
-              <label class="btn-ghost btn-sm" style="cursor:pointer;" title="Importar una o varias Minutas mensuales Kastor (.xlsx/.xls) para actualizar los gráficos históricos">
-                📥 Importar Minutas Kastor
+              <label class="btn-ghost btn-sm" style="cursor:pointer;" title="Importar Excel Egresos ComunidadFeliz (Egresos_del_2026/2027) o Minutas mensuales Kastor (.xlsx/.xls)">
+                📥 Importar Egresos CF / Minutas Kastor
                 <input type="file" id="input-fin-kastor-minutas" accept=".xlsx,.xls" multiple class="hidden">
               </label>
             </div>
           </div>
           <div id="fin-kastor-minuta-msg" class="muted-text hidden" style="font-size:0.8rem;margin:-4px 0 10px;"></div>
           <div id="finanzas-egresos-wrap"></div>
+        </div>
+
+        <div id="finanzas-presupuesto-card" class="panel-card hidden" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h2>📅 Presupuesto 2027, Simulador GGCC por Unidad y Proyectos</h2>
+              <p id="presupuesto-subtitle">Proyección mensual, comparación vs. real 2026, simulador por prorrateo y cartera de proyectos</p>
+            </div>
+          </div>
+          <div id="finanzas-presupuesto-wrap"></div>
         </div>
 
         <div id="finanzas-medidores-card" class="panel-card hidden" style="margin-bottom:16px;">
@@ -962,7 +972,7 @@
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
-  <script src="building3d.js?v=20261225b"></script>
-  <script src="intranet.js?v=20261225b"></script>
+  <script src="building3d.js?v=20261225c"></script>
+  <script src="intranet.js?v=20261225c"></script>
 </body>
 </html>
