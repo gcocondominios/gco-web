@@ -1501,6 +1501,166 @@
       [[-8.5, -5.2], [0, -5.2], [8.5, -5.2], [-4.5, 5.4], [4.5, 5.4]].forEach(function (pt) {
         targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
       });
+    } else if (isVistaPlaza) {
+      // Edificio Vista Plaza — Av. O'Higgins 1764, Obispo San Miguel & Pasaje Arauco (Plano L-2)
+      var vpLot = new THREE.Mesh(
+        new THREE.BoxGeometry(25, 0.08, 18),
+        new THREE.MeshStandardMaterial({ color: 0x0d231a, roughness: 0.9, transparent: true, opacity: 0.72 })
+      );
+      vpLot.position.set(0, -0.05, 0.4);
+      vpLot.receiveShadow = true;
+      targetGroup.add(vpLot);
+
+      // Av. O'Higgins (north front)
+      var vpNorth = new THREE.Mesh(
+        new THREE.PlaneGeometry(25, 2.8),
+        new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
+      );
+      vpNorth.rotation.x = -Math.PI / 2;
+      vpNorth.position.set(0, -0.01, -7.2);
+      targetGroup.add(vpNorth);
+      targetGroup.add(createMicroLabel("Av. O'Higgins 1764", 0, 1.35, -7.2, '#94a3b8'));
+
+      // Calle Obispo San Miguel (west side, vehicular access to P-1)
+      var vpWest = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.6, 18),
+        new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
+      );
+      vpWest.rotation.x = -Math.PI / 2;
+      vpWest.position.set(-11.2, -0.01, 0.4);
+      targetGroup.add(vpWest);
+      targetGroup.add(createMicroLabel('Obispo San Miguel (Acceso P-1)', -11.2, 1.35, 0.4, '#94a3b8'));
+
+      // Pasaje Arauco (east side) + Highlighted conifer tree (municipal pruning letter 22/10/2026)
+      var vpEast = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.2, 18),
+        new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9 })
+      );
+      vpEast.rotation.x = -Math.PI / 2;
+      vpEast.position.set(11.3, -0.01, 0.4);
+      targetGroup.add(vpEast);
+      targetGroup.add(createMicroLabel('Pasaje Arauco', 11.3, 1.35, 2.2, '#cbd5e1'));
+
+      var araucoTree = createTreeMesh(10.8, 0.02, -3.2, 1.55);
+      araucoTree.userData = {
+        type: 'mep',
+        title: '🌲 Árbol Conífero Pasaje Arauco (Alerta)',
+        subtitle: 'Solicitud poda/corte municipal 22/10/2026',
+        detail: 'Inclinado hacia acceso subterráneo y próximo a tendido eléctrico',
+      };
+      targetGroup.add(araucoTree);
+      interactiveMeshes.push(araucoTree);
+      targetGroup.add(createMicroLabel('Arbol Poda Mun.', 10.8, 3.6, -3.2, '#f59e0b'));
+
+      // Piscina Exterior (front-east courtyard)
+      var poolDeck = new THREE.Mesh(
+        new THREE.BoxGeometry(6.8, 0.10, 4.1),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 })
+      );
+      poolDeck.position.set(5.4, 0.01, 6.2);
+      targetGroup.add(poolDeck);
+      var poolWater = new THREE.Mesh(
+        new THREE.BoxGeometry(5.3, 0.12, 2.8),
+        new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.35, transparent: true, opacity: 0.85, roughness: 0.15 })
+      );
+      poolWater.position.set(5.4, 0.06, 6.2);
+      poolWater.userData = {
+        type: 'mep',
+        title: '🏊 Piscina Exterior',
+        subtitle: 'Vista Plaza · Horario 10:00 a 21:30 hrs',
+        detail: 'Máx. 2 visitas/depto · Prohibido mascotas, pelotas, inflables y parlantes',
+      };
+      targetGroup.add(poolWater);
+      interactiveMeshes.push(poolWater);
+      targetGroup.add(createMicroLabel('Piscina', 5.4, 1.5, 6.2, '#38bdf8'));
+
+      // Patio de Mascotas (south-west courtyard)
+      var petYard = new THREE.Mesh(
+        new THREE.BoxGeometry(5.4, 0.08, 3.6),
+        new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.9 })
+      );
+      petYard.position.set(-5.8, 0.01, 6.2);
+      petYard.userData = {
+        type: 'mep',
+        title: '🐾 Patio de Mascotas',
+        subtitle: 'Vista Plaza · Piso 1',
+        detail: 'Uso libre limpiando deposiciones · Prohibido mascotas en Piso 8, Gimnasio y Piscina',
+      };
+      targetGroup.add(petYard);
+      interactiveMeshes.push(petYard);
+      targetGroup.add(createMicroLabel('Patio Mascotas', -5.8, 1.5, 6.2, '#86efac'));
+
+      // Visitor parking bays
+      for (var vpx = -1.6; vpx <= 1.6; vpx += 1.6) {
+        var vpb = createParkingBayMesh(1.3, 1.95, null, stallTexDefault, 0);
+        vpb.group.position.set(vpx, 0.03, 6.2);
+        targetGroup.add(vpb.group);
+      }
+
+      targetMepGroup.add(createSafetyRingMesh(0, 0.42, 3.6, 1.25, 'Zona Seguridad VP', 'Punto reunión exterior Vista Plaza'));
+      [[-8.5, -5.8], [0, -5.8], [8.5, -5.8], [-3.2, 5.4], [1.8, 5.4]].forEach(function (pt) {
+        targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
+      });
+    } else if (isDonFelipe) {
+      // Edificio Don Felipe — Av. Bernardo O'Higgins 1142, Concepción (24 pisos + Locales 1 y 2)
+      var dfLot = new THREE.Mesh(
+        new THREE.BoxGeometry(27, 0.08, 18),
+        new THREE.MeshStandardMaterial({ color: 0x0d231a, roughness: 0.9, transparent: true, opacity: 0.72 })
+      );
+      dfLot.position.set(0, -0.05, 0.4);
+      dfLot.receiveShadow = true;
+      targetGroup.add(dfLot);
+
+      // Wide boulevard Av. Bernardo O'Higgins 1142 (north front)
+      var dfStreet = new THREE.Mesh(
+        new THREE.PlaneGeometry(27, 3.2),
+        new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
+      );
+      dfStreet.rotation.x = -Math.PI / 2;
+      dfStreet.position.set(0, -0.01, -7.1);
+      targetGroup.add(dfStreet);
+      targetGroup.add(createMicroLabel("Av. Bernardo O'Higgins 1142", 0, 1.35, -7.1, '#94a3b8'));
+
+      // Locales Comerciales street front (Local 2 O'Higgins 1140 & Local 1 O'Higgins 1144)
+      [
+        { x: -4.6, lbl: 'Local 2 (1140)', detail: 'Local comercial piso 1 · uso exclusivo clima AUG-L' },
+        { x: 4.6, lbl: 'Local 1 (1144)', detail: 'Local comercial piso 1 · uso exclusivo clima AUG-M' },
+      ].forEach(function (loc) {
+        var lm = new THREE.Mesh(
+          new THREE.BoxGeometry(4.2, 0.9, 1.8),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, depthWrite: false })
+        );
+        lm.position.set(loc.x, 0.48, -4.3);
+        lm.add(new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(4.2, 0.9, 1.8)),
+          new THREE.LineBasicMaterial({ color: 0x7dd3fc })
+        ));
+        lm.userData = {
+          type: 'mep',
+          title: '🏪 ' + loc.lbl,
+          subtitle: 'Edificio Don Felipe · Frente O\'Higgins',
+          detail: loc.detail,
+        };
+        targetGroup.add(lm);
+        interactiveMeshes.push(lm);
+        targetGroup.add(createMicroLabel(loc.lbl, loc.x, 1.75, -4.3, '#7dd3fc'));
+      });
+
+      // 11 Surface parking bays (AUG-A..K)
+      for (var dpx = -8.25; dpx <= 8.25; dpx += 1.65) {
+        var dpb = createParkingBayMesh(1.3, 1.95, null, stallTexDefault, 0);
+        dpb.group.position.set(dpx, 0.03, 6.2);
+        targetGroup.add(dpb.group);
+      }
+      targetGroup.add(createMicroLabel('Estacionamientos AUG-A a AUG-K (P1)', 0, 1.3, 7.6, '#cbd5e1'));
+
+      targetMepGroup.add(createSafetyRingMesh(0, 0.42, -4.3, 1.15, 'Acceso / Zona Seguridad', 'Conserjería O\'Higgins · Portones SEA'));
+      [[-10.5, -5.3], [-4.5, -5.3], [4.5, -5.3], [10.5, -5.3], [10.8, 5.2], [-10.8, 5.2]].forEach(function (pt) {
+        targetGroup.add(createTreeMesh(pt[0], 0.01, pt[1], 0.95));
+      });
+      [[-9.5, -5.6], [0, -5.6], [9.5, -5.6], [-6.5, 5.0], [6.5, 5.0]].forEach(function (pt) {
+        targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
+      });
     } else {
       var genLot = new THREE.Mesh(
         new THREE.BoxGeometry(22, 0.08, 16),
@@ -1572,6 +1732,8 @@
     var buildingName = norm(payload.nombre);
     var isAnibal = buildingId.indexOf('ap-') !== -1 || buildingName.indexOf('anibal') !== -1;
     var isMontemare = buildingId.indexOf('sc-') !== -1 || buildingName.indexOf('montemare') !== -1;
+    var isVistaPlaza = buildingId.indexOf('vp-') !== -1 || buildingName.indexOf('vista plaza') !== -1;
+    var isDonFelipe = buildingId.indexOf('df-') !== -1 || buildingName.indexOf('don felipe') !== -1;
 
     var selectedLevel = payload.selectedLevel || '';
     var activeLayer = payload.activeLayer || 'unidades';
@@ -1666,6 +1828,8 @@
     buildExteriorSitePlan(siteGroup, mepGroup, {
       isAnibal: isAnibal,
       isMontemare: isMontemare,
+      isVistaPlaza: isVistaPlaza,
+      isDonFelipe: isDonFelipe,
       multiTower: multiTower,
       towerPositions: towerPositions,
       structuralTowers: structuralTowers,
@@ -1711,8 +1875,8 @@
       var slabD = slabDepthDefault;
       var slabH = 0.20;
 
-      var shaftCountForTower = isMontemare ? 1 : (isAnibal ? 2 : 1);
-      if (!isAnibal && !isMontemare && equiposAll.filter(function (e) { return norm(e.nombre).indexOf('ascensor') !== -1; }).length >= 2) {
+      var shaftCountForTower = isMontemare ? 1 : (isAnibal ? 2 : (isVistaPlaza ? 2 : (isDonFelipe ? 4 : 1)));
+      if (!isAnibal && !isMontemare && !isVistaPlaza && !isDonFelipe && equiposAll.filter(function (e) { return norm(e.nombre).indexOf('ascensor') !== -1; }).length >= 2) {
         shaftCountForTower = 2;
       }
 
@@ -1945,6 +2109,142 @@
         mepFloorGroups.push(p3Mep);
       }
 
+      // Vista Plaza MEP & Amenities (Plano L-2 + Hidroclima + SIMETEC + Postventa)
+      if (isVistaPlaza) {
+        var vpMep = new THREE.Group();
+        vpMep.visible = !!camState.showMep;
+        if (item.rank === 8) {
+          var ccBox = new THREE.Mesh(
+            new THREE.BoxGeometry(5.6, 1.05, 3.2),
+            new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.34, depthWrite: false })
+          );
+          ccBox.position.set(0, slabH / 2 + 0.56, 0);
+          ccBox.add(new THREE.LineSegments(
+            new THREE.EdgesGeometry(new THREE.BoxGeometry(5.6, 1.05, 3.2)),
+            new THREE.LineBasicMaterial({ color: 0xfde68a })
+          ));
+          ccBox.userData = {
+            type: 'mep',
+            title: '🍳 Cooking Center / Salón Multiuso (Piso 8)',
+            subtitle: 'Arriendo $30.000 · Garantía $150.000 · Máx. 20 personas',
+            detail: 'Sin DJ ni amplificación · Prohibido ingreso de mascotas en todo el Piso 8',
+          };
+          vpMep.add(ccBox);
+          interactiveMeshes.push(ccBox);
+          vpMep.add(createMicroLabel('Cooking Center P8 ($30k)', 0, slabH / 2 + 1.68, 0, '#fde68a'));
+        } else if (item.rank === 1) {
+          var gymBox = new THREE.Mesh(
+            new THREE.BoxGeometry(2.5, 0.8, 1.6),
+            new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, depthWrite: false })
+          );
+          gymBox.position.set(-4.3, slabH / 2 + 0.42, 1.85);
+          gymBox.userData = {
+            type: 'mep',
+            title: '🏋️ Gimnasio (Piso 1)',
+            subtitle: '06:00–23:00 · Máx. 1 visita/depto',
+            detail: 'Toalla obligatoria · <14 años con adulto · Sin mascotas',
+          };
+          vpMep.add(gymBox);
+          interactiveMeshes.push(gymBox);
+          vpMep.add(createMicroLabel('Gimnasio', -4.3, slabH / 2 + 1.35, 1.85, '#7dd3fc'));
+
+          vpMep.add(createMeterBankRoom3D(-1.95, slabH / 2, 1.85, 'Vista Plaza · P1 (Ducto Gas / Medidores)', 'ALERTA SIMETEC 18/12/2026: falta abertura ventilación 100 cm² en nivel 1 y losa piso 2'));
+          vpMep.add(createTgeCabinet3D(-0.55, slabH / 2, 1.85, 'Vista Plaza · P1 (Sala Eléctrica / TGE)', 'ITO MEGA.ELECTRIC aprobado para supervisar trabajos IAVB'));
+          vpMep.add(createTrashRoom3D(1.35, slabH / 2, 1.85, 'Vista Plaza · P1 (Sala de Basura)', 'Descarga vertical de ducto de basura'));
+
+          var lavBox = new THREE.Mesh(
+            new THREE.BoxGeometry(2.2, 0.8, 1.5),
+            new THREE.MeshStandardMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.28, depthWrite: false })
+          );
+          lavBox.position.set(4.1, slabH / 2 + 0.42, 1.85);
+          lavBox.userData = {
+            type: 'mep',
+            title: '🧺 Lavandería Lavafull',
+            subtitle: 'Operada y mantenida por externo (Lavafull)',
+            detail: 'Acceso residentes Piso 1',
+          };
+          vpMep.add(lavBox);
+          interactiveMeshes.push(lavBox);
+          vpMep.add(createMicroLabel('Lavanderia Lavafull', 4.1, slabH / 2 + 1.35, 1.85, '#c4b5fd'));
+        } else if (item.rank === -1) {
+          vpMep.add(createGenerator3D(-3.4, slabH / 2, 1.4));
+          vpMep.add(createMicroLabel('Generador (H-12 Filtracion)', -3.4, slabH / 2 + 1.75, 1.4, '#f59e0b'));
+          vpMep.add(createTgeCabinet3D(2.2, slabH / 2, 1.6, 'Vista Plaza · P-1 (Tablero Sentinas)', 'Comanda pozos sentinas N62 y N32 (falta rotulación de tapas)'));
+        } else if (item.rank === -2) {
+          vpMep.add(createPumpRoom3D({
+            x: -3.6,
+            y: slabH / 2,
+            z: 1.4,
+            w: 4.4,
+            d: 2.35,
+            h: 1.25,
+            pumpCount: 3,
+            tankCount: 2,
+            locationLabel: 'Vista Plaza · Subterráneo -2 (Sala de Bombas)',
+            detail: '3 bombas impulsión (4,9–5,2 bar) + Estanques + Pozos sentinas N62/N32 · Alerta Hidroclima: solenoide AC/DC incompatible, filtraciones manifold y retenciones Check',
+          }));
+        }
+        floorGroup.add(vpMep);
+        mepFloorGroups.push(vpMep);
+      }
+
+      // Don Felipe MEP & Amenities (24 pisos + Calderas + Generador Emaresa + 4 Ascensores Roca)
+      if (isDonFelipe) {
+        var dfMep = new THREE.Group();
+        dfMep.visible = !!camState.showMep;
+        if (item.rank === 1) {
+          dfMep.add(createTrashRoom3D(2.35, slabH / 2, 1.8, 'Don Felipe · P1 (Sala de Basura)', 'Descarga vertical de ducto de basura'));
+          dfMep.add(createMeterBankRoom3D(-2.35, slabH / 2, 1.8, 'Don Felipe · P1 (Medidores Eléctricos)', 'Banco de medidores eléctricos edificio'));
+          var sumBox = new THREE.Mesh(
+            new THREE.BoxGeometry(3.2, 0.85, 1.6),
+            new THREE.MeshStandardMaterial({ color: 0x34d399, transparent: true, opacity: 0.28, depthWrite: false })
+          );
+          sumBox.position.set(0, slabH / 2 + 0.44, -1.75);
+          sumBox.userData = {
+            type: 'mep',
+            title: '🏢 Salas Uso Múltiple (2) + Computación + Lavandería',
+            subtitle: 'Edificio Don Felipe · Piso 1',
+            detail: 'Pendiente instalar punto WiFi en sala múltiple (reunión 23/12/2026)',
+          };
+          dfMep.add(sumBox);
+          interactiveMeshes.push(sumBox);
+        } else if (item.rank === -1) {
+          var boilerMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(2.6, 1.15, 1.8),
+            new THREE.MeshStandardMaterial({ color: 0xea580c, emissive: 0x9a3412, emissiveIntensity: 0.35, roughness: 0.45 })
+          );
+          boilerMesh.position.set(-4.0, slabH / 2 + 0.6, 1.45);
+          boilerMesh.userData = {
+            type: 'mep',
+            title: '🔥 Sala de Calderas (Agua Caliente / Calefacción)',
+            subtitle: '2 medidores Gassur · Reglamento Cl. 15°',
+            detail: 'Con calefacción: 30% GC + 35% AC + 35% Calef. | Sin calefacción: 30% GC + 70% AC',
+          };
+          dfMep.add(boilerMesh);
+          interactiveMeshes.push(boilerMesh);
+          dfMep.add(createMicroLabel('Calderas (Gassur x2)', -4.0, slabH / 2 + 1.8, 1.45, '#fdba74'));
+
+          dfMep.add(createGenerator3D(1.0, slabH / 2, 1.45));
+          dfMep.add(createMicroLabel('Generador Emaresa (SIN MANT.)', 1.0, slabH / 2 + 1.75, 1.45, '#f87171'));
+          dfMep.add(createTgeCabinet3D(4.2, slabH / 2, 1.65, 'Don Felipe · P-1 (TGE / Sala Eléctrica)', 'Tablero general eléctrico y respaldo'));
+        } else if (item.rank === -2) {
+          dfMep.add(createPumpRoom3D({
+            x: -3.2,
+            y: slabH / 2,
+            z: 1.45,
+            w: 4.3,
+            d: 2.3,
+            h: 1.25,
+            pumpCount: 3,
+            tankCount: 2,
+            locationLabel: 'Don Felipe · Subterráneo -2 (Sala de Bombas)',
+            detail: 'Sala de bombas con mantención activa + Estanques Agua Potable (5 medidores Essbio)',
+          }));
+        }
+        floorGroup.add(dfMep);
+        mepFloorGroups.push(dfMep);
+      }
+
       rootGroup.add(floorGroup);
       floorRecords.push({
         group: floorGroup,
@@ -1982,7 +2282,7 @@
       );
       roofGroup.add(parapetMesh);
 
-      var machW = ts.shaftCount >= 2 ? 2.4 : 1.45;
+      var machW = ts.shaftCount >= 4 ? 3.2 : (ts.shaftCount >= 2 ? 2.4 : 1.45);
       var machMesh = new THREE.Mesh(
         new THREE.BoxGeometry(machW, 0.85, 1.6),
         new THREE.MeshStandardMaterial({ color: 0xd6bfa2, roughness: 0.5, transparent: true, opacity: 0.62, depthWrite: false })
@@ -1993,6 +2293,23 @@
         new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.65 })
       ));
       roofGroup.add(machMesh);
+
+      if (isDonFelipe) {
+        var augN = new THREE.Mesh(
+          new THREE.BoxGeometry(2.2, 0.9, 1.8),
+          new THREE.MeshStandardMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.35, depthWrite: false })
+        );
+        augN.position.set(3.8, 0.48, 0);
+        augN.userData = {
+          type: 'mep',
+          title: '📦 Nivel 25 — Espacio Exclusivo AUG-N',
+          subtitle: 'Reglamento Don Felipe (Cláusula 7ª Dos)',
+          detail: 'Espacio cerrado ubicado en nivel 25 sobre cubierta · 4 ascensores Roca (Sello Verde hasta may-2027)',
+        };
+        roofGroup.add(augN);
+        interactiveMeshes.push(augN);
+        roofGroup.add(createMicroLabel('Nivel 25 AUG-N', 3.8, 1.5, 0, '#c4b5fd'));
+      }
 
       rootGroup.add(roofGroup);
       floorRecords.push({
@@ -2048,7 +2365,7 @@
 
       var sCount = ts.shaftCount || 1;
       totalElevators += sCount;
-      var shaftGap = 0.70;
+      var shaftGap = sCount >= 4 ? 0.62 : 0.70;
       var shaftStartX = ts.x - ((sCount - 1) * shaftGap) / 2;
 
       for (var s = 0; s < sCount; s++) {
@@ -2135,7 +2452,13 @@
 
     var towerCount = Object.keys(towerStats).length;
     var rangeTxt = minRank < 0 ? (minRank + ' a ' + maxRank) : ('1 a ' + maxRank);
-    var mepSummary = isMontemare ? '3 bombas + Red Seca/Húmeda' : (isAnibal ? '4 bombas + Generador + Red Seca' : 'Seguridad MEP');
+    var mepSummary = isMontemare
+      ? '3 bombas + Red Seca/Húmeda'
+      : (isAnibal
+        ? '4 bombas + Generador + Red Seca'
+        : (isVistaPlaza
+          ? '3 bombas + Generador + Piscina + Cooking Center P8'
+          : (isDonFelipe ? '4 ascensores Roca + Calderas + Generador Emaresa + 3 bombas' : 'Seguridad MEP')));
     updateHud(
       (towerCount >= 2 ? towerCount + ' Torres · ' : '') +
       'Niveles ' + rangeTxt + ' · ' +
@@ -2149,7 +2472,7 @@
       lastSceneSignature = sceneSig;
       var midRank = (minRank + maxRank) / 2;
       camState.targetY = Math.max(0.8, midRank * (BASE_GAP + explodeFactor * EXPLODE_EXTRA_GAP));
-      camState.radius = Math.max(26, Math.min(54, (maxRank - minRank) * 2.3 + (multiTower || isAnibal ? 22 : 11)));
+      camState.radius = Math.max(26, Math.min(78, (maxRank - minRank) * 2.3 + (multiTower || isAnibal ? 22 : 11)));
     }
 
     applyPositionsImmediate();
@@ -2377,7 +2700,7 @@
 
     domEl.addEventListener('wheel', function (e) {
       e.preventDefault();
-      camState.radius = Math.max(11, Math.min(72, camState.radius + (e.deltaY > 0 ? 2.0 : -2.0)));
+      camState.radius = Math.max(11, Math.min(105, camState.radius + (e.deltaY > 0 ? 2.5 : -2.5)));
       updateCameraTransform();
     }, { passive: false });
   }
