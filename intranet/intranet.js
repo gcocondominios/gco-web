@@ -128,6 +128,8 @@
     aiChatHistory: {},
     botBridge: null,
     botBridgeLoading: false,
+    botDirCache: {},
+    botDirLoading: false,
   };
 
   const CARTERA_CHECKPOINT_ITEMS = [
@@ -292,6 +294,12 @@
       };
     }
 
+    let pendingFirstPassToken = '';
+    const firstPassPanel = $('first-password-panel');
+    const firstPassForm = $('first-password-form');
+    const firstPassErr = $('first-pass-error');
+    const firstPassCancel = $('btn-first-pass-cancel');
+
     $('login-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const errBox = $('login-error');
@@ -313,6 +321,17 @@
         if (!res.user || (loginRol !== 'admin' && loginRol !== 'ggcc')) {
           throw new Error('Acceso denegado: la Intranet es exclusiva para roles Admin y GGCC.');
         }
+        if (res.requirePasswordChange && firstPassPanel) {
+          pendingFirstPassToken = res.token;
+          $('login-form').classList.add('hidden');
+          const rToggle = document.querySelector('.login-reset-toggle');
+          if (rToggle) rToggle.classList.add('hidden');
+          if ($('login-existing-session')) $('login-existing-session').classList.add('hidden');
+          firstPassPanel.classList.remove('hidden');
+          if (firstPassErr) firstPassErr.classList.add('hidden');
+          if ($('first-pass-new')) $('first-pass-new').focus();
+          return;
+        }
         state.token = res.token;
         state.user = res.user;
         localStorage.setItem(SESSION_KEY, JSON.stringify({ token: res.token, user: res.user }));
@@ -325,6 +344,52 @@
         btn.textContent = 'Ingresar a Intranet';
       }
     });
+
+    if (firstPassCancel && firstPassPanel) {
+      firstPassCancel.addEventListener('click', () => {
+        pendingFirstPassToken = '';
+        firstPassPanel.classList.add('hidden');
+        $('login-form').classList.remove('hidden');
+        const rToggle = document.querySelector('.login-reset-toggle');
+        if (rToggle) rToggle.classList.remove('hidden');
+      });
+    }
+
+    if (firstPassForm) {
+      firstPassForm.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        if (firstPassErr) firstPassErr.classList.add('hidden');
+        const p1 = ($('first-pass-new') && $('first-pass-new').value) || '';
+        const p2 = ($('first-pass-confirm') && $('first-pass-confirm').value) || '';
+        if (p1.length < 6) {
+          if (firstPassErr) { firstPassErr.textContent = 'La contraseña debe tener al menos 6 caracteres.'; firstPassErr.classList.remove('hidden'); }
+          return;
+        }
+        if (p1 !== p2) {
+          if (firstPassErr) { firstPassErr.textContent = 'Las contraseñas no coinciden.'; firstPassErr.classList.remove('hidden'); }
+          return;
+        }
+        const btn = $('btn-first-pass-submit');
+        if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
+        try {
+          const res = await apiPost({ action: 'completeFirstPassword', token: pendingFirstPassToken, newPassword: p1 });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo actualizar la contraseña.');
+          pendingFirstPassToken = '';
+          firstPassPanel.classList.add('hidden');
+          $('login-form').classList.remove('hidden');
+          const rToggle = document.querySelector('.login-reset-toggle');
+          if (rToggle) rToggle.classList.remove('hidden');
+          state.token = res.token;
+          state.user = res.user;
+          localStorage.setItem(SESSION_KEY, JSON.stringify({ token: res.token, user: res.user }));
+          enterShell();
+        } catch (err) {
+          if (firstPassErr) { firstPassErr.textContent = err.message || 'Error guardando contraseña.'; firstPassErr.classList.remove('hidden'); }
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = 'Guardar contraseña e ingresar'; }
+        }
+      });
+    }
 
     const btnToggleReset = $('btn-toggle-reset');
     const resetPanel = $('reset-panel');
@@ -6818,10 +6883,59 @@
     const selCom = $('select-cf-community');
     const nonCf = isNonCfPlatform(g);
     const platName = getBuildingPlatform(g);
+    const concilTitle = $('concil-main-title');
+    const concilSub = $('concil-main-sub');
+    const lblExcel = $('lbl-cf-excel-upload');
+    const btnExpXlsx = $('btn-cf-export-xlsx');
+    const btnExpCsv = $('btn-cf-export-csv');
+    const btnMarkLoadedUi = $('btn-cf-mark-loaded');
+    const btnSubmitApiUi = $('btn-cf-submit-payments');
+    const cfApiDetailsEl = $('cf-api-details');
+    const modeSel = $('select-concil-mode');
+
+    if (concilTitle) {
+      concilTitle.textContent = nonCf
+        ? ('Bandeja de Conciliación Diaria — Modo ' + platName + ' (Doble Candado + Diccionario GCO)')
+        : 'Bandeja de Conciliación Diaria (Modo Excel Sin API · Ilimitado)';
+    }
+    if (concilSub) {
+      concilSub.textContent = nonCf
+        ? ('Flujo nativo ' + platName + ' (sin API CF): sube la Planilla de Cobranza / Pagos de ' + platName + ' y cruza tu cartola bancaria con Doble Candado + Diccionario Maestro.')
+        : 'Flujo sin cuota API ($0): sube el Excel de Recaudación/Morosidad de CF (opcional pero recomendado para detectar ya pagados) y cruza tu Cartola Bancaria con Doble Candado + Diccionario Maestro';
+    }
+    if (lblExcel) {
+      lblExcel.textContent = nonCf
+        ? ('📊 1. Subir Cobranza / Pagos ' + platName + ' (.xlsx)')
+        : '📊 1. Subir Recaudación / Morosidad CF (.xlsx)';
+    }
+    if (btnExpXlsx) {
+      btnExpXlsx.textContent = nonCf
+        ? ('📥 Exportar Abonos ' + platName + ' (.xlsx)')
+        : '📥 Excel Masivo CF (.xlsx)';
+    }
+    if (btnExpCsv) btnExpCsv.classList.toggle('hidden', nonCf);
+    if (btnMarkLoadedUi) {
+      btnMarkLoadedUi.textContent = nonCf
+        ? ('✓ Marcar Digitados en ' + platName)
+        : '✓ Marcar Cargados';
+    }
+    if (btnSubmitApiUi) btnSubmitApiUi.classList.toggle('hidden', nonCf);
+    if (cfApiDetailsEl) cfApiDetailsEl.classList.toggle('hidden', nonCf);
+    ['lbl-wrap-cf-bank', 'lbl-wrap-cf-notify', 'lbl-wrap-cf-strip-space', 'lbl-wrap-cf-empty-folio'].forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.toggle('hidden', nonCf);
+    });
+    if (nonCf && modeSel) {
+      modeSel.value = 'local';
+      modeSel.disabled = true;
+    } else if (modeSel) {
+      modeSel.disabled = false;
+    }
+
     if (nonCf) {
       selCom.innerHTML = '<option value="">No aplica — opera con ' + esc(platName) + ' (sin API CF)</option>';
       selCom.disabled = true;
-      noteEl.textContent = '⚡ Esta comunidad opera con ' + platName + ' (sin API ComunidadFeliz). Usa el Modo Local / Excel + Doble Candado; apenas tengas sus primeros Excels de ' + platName + ' adaptaremos el importador y exportador masivo.';
+      noteEl.textContent = '⚡ Esta comunidad opera con ' + platName + ' (sin API ComunidadFeliz). Usa el Modo Local / Excel + Doble Candado.';
     } else {
       selCom.disabled = false;
       const savedCfId = String((g.fichaLegal && g.fichaLegal.cfCommunityId) || (g.finanzasGC && g.finanzasGC.cfCommunityId) || '');
@@ -10547,6 +10661,8 @@
     }
     const btnAddDirContact = $('btn-add-dir-contact');
     if (btnAddDirContact) btnAddDirContact.addEventListener('click', () => openAddDirectoryContactModal(getCurrentGemelo()));
+    const btnLoadBotDir = $('btn-load-bot-dir');
+    if (btnLoadBotDir) btnLoadBotDir.addEventListener('click', () => loadBotDirectoryForBuilding(getCurrentGemelo(), true));
 
     // Capas torre
     $('layer-switcher').querySelectorAll('[data-layer]').forEach((btn) => {
@@ -11894,6 +12010,90 @@
       });
     }
 
+    const btnPushDeudasBot = $('btn-push-deudas-bot');
+    if (btnPushDeudasBot) {
+      btnPushDeudasBot.addEventListener('click', async () => {
+        const g = getCurrentGemelo();
+        if (!g) return;
+        const excelSnap = state.cfExcelByEdificio[g.edificioId];
+        const fin = g.finanzasGC || {};
+        let rowsOut = [];
+        let defaultCorte = '';
+        const todayCl = new Date().toLocaleDateString('es-CL');
+
+        if (excelSnap && Array.isArray(excelSnap.units) && excelSnap.units.length >= 10) {
+          defaultCorte = (excelSnap.period ? (excelSnap.period + ' ') : '') + '(act. ' + todayCl + ')';
+          rowsOut = excelSnap.units.map((u) => {
+            const deuda = u.deudaVencida !== null && u.deudaVencida !== undefined
+              ? Number(u.deudaVencida)
+              : Number(u.saldoPendiente || 0);
+            return {
+              unidad: u.unidad,
+              deuda: Math.max(0, Math.round(deuda)),
+              fechaUltimoPago: u.fechaUltimoPago || '',
+              montoUltimoPago: Math.max(0, Math.round(Number(u.montoUltimoPago || 0))),
+            };
+          }).filter((r) => r.unidad);
+        } else if (Array.isArray(fin.unidades) && fin.unidades.length >= 10) {
+          const meses = Array.isArray(fin.meses) ? fin.meses : [];
+          const lastPer = meses.length ? meses[meses.length - 1].periodo : '';
+          defaultCorte = (lastPer ? (lastPer + ' ') : '') + '(act. ' + todayCl + ')';
+          rowsOut = fin.unidades.map((u) => {
+            const hKeys = Object.keys(u.historial || {}).sort();
+            const lastH = hKeys.length ? u.historial[hKeys[hKeys.length - 1]] : null;
+            const deuda = Number((lastH ? (hVal(lastH, 'saldoPendiente', 'sp') || hVal(lastH, 'capitalAtrasado', 'ca')) : u.balanceActual) || 0);
+            return {
+              unidad: u.unidad,
+              deuda: Math.max(0, Math.round(deuda)),
+              fechaUltimoPago: u.ultimoPagoFecha || '',
+              montoUltimoPago: Math.max(0, Math.round(Number(u.ultimoPagoMonto || 0))),
+            };
+          }).filter((r) => r.unidad);
+        } else if (fin.deudasExcel && Array.isArray(fin.deudasExcel.rows) && fin.deudasExcel.rows.length >= 10) {
+          defaultCorte = (fin.deudasExcel.fecha || todayCl) + ' (act. ' + todayCl + ')';
+          rowsOut = fin.deudasExcel.rows.map((r) => ({
+            unidad: r.unidad || r.u,
+            deuda: Math.max(0, Math.round(Number(r.deuda || 0))),
+            fechaUltimoPago: r.ultimoPagoFecha || '',
+            montoUltimoPago: Math.max(0, Math.round(Number(r.ultimoPagoMonto || 0))),
+          })).filter((r) => r.unidad);
+        }
+
+        if (rowsOut.length < 10) {
+          alert('Sube primero la planilla de Recaudación CF o Cobranza Kastor (mín. 10 unidades) para publicar los saldos al Bot WhatsApp.');
+          return;
+        }
+        const morosas = rowsOut.filter((r) => r.deuda > 0).length;
+        const totD = rowsOut.reduce((a, r) => a + r.deuda, 0);
+        const corteLabel = prompt(
+          'Publicar ' + rowsOut.length + ' unidades (' + morosas + ' morosas · ' + fmtClp(totD) + ') en la pestaña Deudas del Bot WhatsApp para ' + g.nombre + '.\n\nEtiqueta de corte visible para residentes:',
+          defaultCorte
+        );
+        if (corteLabel === null) return;
+
+        btnPushDeudasBot.disabled = true;
+        btnPushDeudasBot.textContent = 'Publicando en Bot...';
+        try {
+          const res = await apiPost({
+            action: 'botPushDeudasFromIntranet',
+            token: state.token,
+            edificioId: g.edificioId,
+            edificioNombre: g.nombre,
+            corteLabel: corteLabel.trim() || defaultCorte,
+            rows: rowsOut,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo actualizar el Bot.');
+          alert(res.message);
+          loadBotBridgeSummary();
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          btnPushDeudasBot.disabled = false;
+          btnPushDeudasBot.textContent = '📲 Publicar Saldos al Bot WSP';
+        }
+      });
+    }
+
     const btnBatchGmail = $('btn-concil-batch-gmail');
     if (btnBatchGmail) {
       btnBatchGmail.addEventListener('click', async () => {
@@ -12034,12 +12234,32 @@
       const g = getCurrentGemelo();
       const selected = (state.concilItems || []).filter((i) => i.checked && hasConcilUnit(i));
       if (selected.length === 0) return;
-      const rows = formatConcilRowsForCf(g, selected);
-      const ws = window.XLSX.utils.json_to_sheet(rows);
-      ws['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 44 }];
+      const nonCf = g && isNonCfPlatform(g);
       const wb = window.XLSX.utils.book_new();
-      window.XLSX.utils.book_append_sheet(wb, ws, 'Pagos_CF');
-      window.XLSX.writeFile(wb, 'Carga_Pagos_CF_' + (g ? g.edificioId : 'GCO') + '_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      if (nonCf) {
+        const platTag = getBuildingPlatform(g).replace(/[^A-Za-z0-9]/g, '');
+        const rows = selected.map((it) => ({
+          Unidad: it.unidad || '',
+          'Fecha Pago': it.fecha || '',
+          'Monto Pagado': Math.round(Number(it.monto || 0)),
+          'Medio de Pago': it.paymentType === 'deposit' ? 'Depósito' : (it.paymentType === 'cheque' ? 'Cheque' : 'Transferencia'),
+          'N° Operación': it.operacion || '',
+          'Glosa Cartola': it.glosa || '',
+          'RUT Pagador': it.rutDetectado || '',
+          'Deuda Referencial': Math.round(Number(it.deudaUnidad || 0)),
+          'Verificación GCO': it.motivo || it.semaforo || '',
+        }));
+        const ws = window.XLSX.utils.json_to_sheet(rows);
+        ws['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 15 }, { wch: 16 }, { wch: 38 }, { wch: 15 }, { wch: 16 }, { wch: 36 }];
+        window.XLSX.utils.book_append_sheet(wb, ws, 'Abonos_Kastor');
+        window.XLSX.writeFile(wb, 'Abonos_' + (platTag || 'Kastor') + '_' + (g ? g.edificioId : 'GCO') + '_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      } else {
+        const rows = formatConcilRowsForCf(g, selected);
+        const ws = window.XLSX.utils.json_to_sheet(rows);
+        ws['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 44 }];
+        window.XLSX.utils.book_append_sheet(wb, ws, 'Pagos_CF');
+        window.XLSX.writeFile(wb, 'Carga_Pagos_CF_' + (g ? g.edificioId : 'GCO') + '_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      }
     });
 
     const btnCsv = $('btn-cf-export-csv');
@@ -12691,11 +12911,51 @@
     };
   }
 
+  async function loadBotDirectoryForBuilding(g, forceRefresh) {
+    if (!g || isGgccRole() || !state.backendSupportsIntranet) return;
+    if (!forceRefresh && state.botDirCache[g.edificioId]) {
+      renderTabDirectorio();
+      return;
+    }
+    if (state.botDirLoading) return;
+    state.botDirLoading = true;
+    const btn = $('btn-load-bot-dir');
+    const statusEl = $('dir-bot-status');
+    if (btn) { btn.disabled = true; btn.textContent = 'Cargando padrón...'; }
+    if (statusEl) statusEl.textContent = 'Consultando Padrón, Estacionamientos y Contactos WhatsApp desde Bot Sheet (en memoria de sesión)...';
+    try {
+      const res = await apiPost({ action: 'botSearchDirectory', token: state.token, edificioId: g.edificioId });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo cargar el padrón del Bot.');
+      state.botDirCache[g.edificioId] = res;
+      if (statusEl) {
+        const c = res.counts || {};
+        statusEl.textContent = '✅ En vivo (Bot Sheet): ' + (c.directorio || 0) + ' registros de padrón · ' + (c.estacionamientos || 0) + ' estacionamientos/patentes · ' + (c.contactosWsp || 0) + ' contactos WhatsApp (solo en memoria de esta sesión).';
+      }
+    } catch (err) {
+      if (statusEl) statusEl.textContent = '⚠️ ' + (err.message || 'Error leyendo Bot Sheet.');
+    } finally {
+      state.botDirLoading = false;
+      if (btn) { btn.disabled = false; btn.textContent = '🔄 Actualizar Padrón y Patentes (Bot)'; }
+      renderTabDirectorio();
+    }
+  }
+
   function renderTabDirectorio() {
     const wrap = $('directorio-content-wrap');
     const chipsWrap = $('dir-filter-chips');
+    const statusEl = $('dir-bot-status');
     const g = getCurrentGemelo();
     if (!wrap || !chipsWrap || !g) return;
+
+    // Auto-cargar padrón/patentes en memoria de sesión (solo Admin)
+    const botData = state.botDirCache[g.edificioId] || null;
+    if (!botData && !state.botDirLoading && !isGgccRole() && state.backendSupportsIntranet && state.activeTab === 'directorio') {
+      loadBotDirectoryForBuilding(g, false);
+    }
+    if (statusEl && botData) {
+      const c = botData.counts || {};
+      statusEl.textContent = '✅ En vivo (Bot Sheet): ' + (c.directorio || 0) + ' registros de padrón · ' + (c.estacionamientos || 0) + ' estacionamientos/patentes · ' + (c.contactosWsp || 0) + ' contactos WhatsApp (solo en memoria de esta sesión).';
+    }
 
     const entries = [];
     const seenProv = {};
@@ -12760,7 +13020,45 @@
       entries.push({ cat: 'COMITE', titulo: 'Contactos de Emergencia', rol: 'Protocolo Operativo', telefono: '', email: '', nota: commProf.contactosEmergencia });
     }
 
-    // 3. Residentes y Pagadores por Unidad (Finanzas + Diccionario + GCO Control si existe)
+    // Indexar datos en vivo del Bot Sheet (Padrón, Estacionamientos y Contactos WSP)
+    const botDirByUnit = {};
+    const botEstByUnit = {};
+    const botCntByUnit = {};
+    if (botData) {
+      (botData.directorio || []).forEach((bd) => {
+        const uk = extractUnitFinKey(bd.unidad);
+        if (!uk) return;
+        if (!botDirByUnit[uk]) botDirByUnit[uk] = [];
+        botDirByUnit[uk].push(bd);
+      });
+      (botData.estacionamientos || []).forEach((be) => {
+        const uk = extractUnitFinKey(be.unidad);
+        if (uk) {
+          if (!botEstByUnit[uk]) botEstByUnit[uk] = [];
+          botEstByUnit[uk].push(be);
+        }
+        entries.push({
+          cat: 'ESTACIONAMIENTO',
+          titulo: 'Estac. ' + (be.estacionamiento || '--') + (be.unidad ? (' · Unidad ' + be.unidad) : ''),
+          rol: be.vehiculo ? ('🚗 ' + be.vehiculo) : 'Estacionamiento',
+          telefono: (uk && botDirByUnit[uk] && botDirByUnit[uk][0] && botDirByUnit[uk][0].telefono) || '',
+          email: (uk && botDirByUnit[uk] && botDirByUnit[uk][0] && botDirByUnit[uk][0].email) || '',
+          nota: [
+            uk && botDirByUnit[uk] ? ('Padrón: ' + botDirByUnit[uk].map((p) => p.nombre + (p.rol ? (' (' + p.rol + ')') : '')).slice(0, 2).join(' / ')) : '',
+            be.observacion || '',
+          ].filter(Boolean).join(' · '),
+          unitCode: be.unidad || '',
+        });
+      });
+      (botData.contactosWsp || []).forEach((bc) => {
+        const uk = extractUnitFinKey((bc.torre ? (bc.torre + ' ') : '') + (bc.unidad || ''));
+        if (!uk) return;
+        if (!botCntByUnit[uk]) botCntByUnit[uk] = [];
+        botCntByUnit[uk].push(bc);
+      });
+    }
+
+    // 3. Residentes y Pagadores por Unidad (Finanzas + Diccionario + GCO Control + Bot Sheet en vivo)
     const finUnits = (g.finanzasGC && g.finanzasGC.unidades) || [];
     const ctrl = findControlDataForGemelo(g);
     const ctrlMap = {};
@@ -12768,14 +13066,30 @@
     finUnits.forEach((u) => {
       const uk = extractUnitFinKey(u.unidad);
       const cu = ctrlMap[uk];
+      const bdList = botDirByUnit[uk] || [];
+      const beList = botEstByUnit[uk] || [];
+      const bcList = botCntByUnit[uk] || [];
+      const mainBd = bdList[0] || null;
+      const bestName = (mainBd && mainBd.nombre) || (cu && cu.residente) || (bcList[0] && bcList[0].nombre) || '';
+      const bestPhone = (mainBd && mainBd.telefono) || (bcList[0] && bcList[0].telefono) || (cu && cu.phones && cu.phones[0]) || '';
+      const bestEmail = (mainBd && mainBd.email) || (cu && cu.emails && cu.emails[0]) || '';
+      const estTxt = beList.map((b) => '#' + b.estacionamiento + (b.vehiculo ? (' ' + b.vehiculo) : '')).join(', ') ||
+        ((mainBd && mainBd.estacionamiento) ? ('#' + mainBd.estacionamiento) : '');
+      const bodTxt = (bdList.find((x) => x.bodega) || {}).bodega || '';
       const dictHits = (state.cfDiccionario || []).filter((d) => norm(d.edificioId) === norm(g.edificioId) && extractUnitFinKey(d.unidad) === uk);
+      const notaParts = [];
+      if (bdList.length > 1) notaParts.push('Contactos: ' + bdList.map((x) => x.nombre + (x.rol ? (' (' + x.rol + ')') : '')).slice(0, 3).join(' / '));
+      if (estTxt) notaParts.push('🚗 Estac.: ' + estTxt);
+      if (bodTxt) notaParts.push('📦 Bodega: ' + bodTxt);
+      if (dictHits.length) notaParts.push('Pagadores: ' + dictHits.slice(0, 2).map((d) => d.clave).join(' / '));
+
       entries.push({
         cat: 'RESIDENTE',
-        titulo: 'Unidad ' + u.unidad + (cu && cu.residente ? (' — ' + cu.residente) : ''),
-        rol: 'Prorrateo ' + Number(u.prorrateoPct || 0).toFixed(2) + '% · Balance ' + fmtClp(u.balanceActual || 0),
-        telefono: (cu && cu.phones && cu.phones[0]) || '',
-        email: (cu && cu.emails && cu.emails[0]) || '',
-        nota: dictHits.length ? ('Pagadores: ' + dictHits.slice(0, 3).map((d) => d.clave).join(' / ')) : 'Clic en Ficha 360° para ver historial',
+        titulo: 'Unidad ' + u.unidad + (bestName ? (' — ' + bestName) : ''),
+        rol: 'Prorrateo ' + Number(u.prorrateoPct || 0).toFixed(2) + '% · Balance ' + fmtClp(u.balanceActual || 0) + (mainBd && mainBd.rol ? (' · ' + mainBd.rol) : ''),
+        telefono: bestPhone,
+        email: bestEmail,
+        nota: notaParts.join(' · ') || 'Clic en Ficha 360° para ver historial',
         unitCode: u.unidad,
       });
     });
@@ -12785,12 +13099,14 @@
       PROVEEDOR: entries.filter((e) => e.cat === 'PROVEEDOR').length,
       COMITE: entries.filter((e) => e.cat === 'COMITE').length,
       RESIDENTE: entries.filter((e) => e.cat === 'RESIDENTE').length,
+      ESTACIONAMIENTO: entries.filter((e) => e.cat === 'ESTACIONAMIENTO').length,
     };
     const chips = [
       { id: 'ALL', lbl: 'Todos (' + cntBy.ALL + ')' },
       { id: 'PROVEEDOR', lbl: '🔧 Proveedores (' + cntBy.PROVEEDOR + ')' },
       { id: 'COMITE', lbl: '🏛️ Comité y Personal (' + cntBy.COMITE + ')' },
       { id: 'RESIDENTE', lbl: '🏠 Unidades / Residentes (' + cntBy.RESIDENTE + ')' },
+      ...(cntBy.ESTACIONAMIENTO > 0 ? [{ id: 'ESTACIONAMIENTO', lbl: '🚗 Estacionamientos y Patentes (' + cntBy.ESTACIONAMIENTO + ')' }] : []),
     ];
     chipsWrap.innerHTML = chips.map((c) => '<button type="button" class="chip-btn' + (state.dirFilter === c.id ? ' active' : '') + '" data-df="' + c.id + '">' + esc(c.lbl) + '</button>').join('');
     chipsWrap.querySelectorAll('[data-df]').forEach((b) => {

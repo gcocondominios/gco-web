@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261225e">
+  <link rel="stylesheet" href="intranet.css?v=20261225f">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -49,6 +49,23 @@
         <div id="login-error" class="alert-error hidden"></div>
         <button type="submit" id="btn-login-submit" class="btn-emerald btn-full">Ingresar a Intranet</button>
       </form>
+
+      <div id="first-password-panel" class="reset-panel hidden">
+        <p class="reset-intro">Por seguridad, cambia tu clave provisoria por una contraseña personal definitiva para ingresar a GCO Intranet:</p>
+        <form id="first-password-form" class="stack-form">
+          <label class="field">
+            <span>Nueva contraseña (mín. 6 caracteres)</span>
+            <input type="password" id="first-pass-new" autocomplete="new-password" minlength="6" required placeholder="••••••••">
+          </label>
+          <label class="field">
+            <span>Confirmar nueva contraseña</span>
+            <input type="password" id="first-pass-confirm" autocomplete="new-password" minlength="6" required placeholder="••••••••">
+          </label>
+          <div id="first-pass-error" class="alert-error hidden"></div>
+          <button type="submit" id="btn-first-pass-submit" class="btn-emerald btn-full">Guardar contraseña e ingresar</button>
+        </form>
+        <button type="button" id="btn-first-pass-cancel" class="btn-link-subtle">← Volver a iniciar sesión</button>
+      </div>
 
       <div class="login-reset-toggle">
         <button type="button" id="btn-toggle-reset" class="btn-link-subtle">¿Olvidaste tu contraseña? Recibe un código en tu correo</button>
@@ -724,15 +741,17 @@
               <p>Agenda operativa consolidada por comunidad con WhatsApp, correo, contratos y ficha 360° de unidades</p>
             </div>
             <div class="row-actions">
+              <button type="button" id="btn-load-bot-dir" class="btn-ghost btn-sm" title="Cargar en vivo Padrón, Patentes, Estacionamientos y Contactos desde Bot Sheet (0 PII en repo)">🚗 Cargar Padrón y Patentes (Bot)</button>
               <button type="button" id="btn-add-dir-contact" class="btn-emerald btn-sm">+ Agregar Contacto</button>
             </div>
           </div>
 
           <div class="planos-toolbar" style="margin-bottom:12px;">
             <div id="dir-filter-chips" class="chips-wrap" style="margin-bottom:0;"></div>
-            <input type="search" id="search-directorio" class="search-input" placeholder="Buscar por nombre, unidad, rubro, teléfono o correo...">
+            <input type="search" id="search-directorio" class="search-input" placeholder="Buscar por nombre, unidad, patente, estacionamiento, bodega o teléfono...">
           </div>
 
+          <div id="dir-bot-status" class="muted-text" style="font-size:0.78rem;margin-bottom:8px;"></div>
           <div id="directorio-content-wrap"></div>
         </div>
       </section>
@@ -833,8 +852,8 @@
         <div class="panel-card">
           <div class="card-head">
             <div>
-              <h2>Bandeja de Conciliación Diaria (Modo Excel Sin API · Ilimitado)</h2>
-              <p>Flujo sin cuota API ($0): sube el Excel de Recaudación/Morosidad de CF (opcional pero recomendado para detectar ya pagados) y cruza tu Cartola Bancaria con Doble Candado + Diccionario Maestro</p>
+              <h2 id="concil-main-title">Bandeja de Conciliación Diaria (Modo Excel Sin API · Ilimitado)</h2>
+              <p id="concil-main-sub">Flujo sin cuota API ($0): sube el Excel de Recaudación/Morosidad de CF (opcional pero recomendado para detectar ya pagados) y cruza tu Cartola Bancaria con Doble Candado + Diccionario Maestro</p>
             </div>
             <div class="row-actions">
               <label class="btn-emerald btn-sm" style="cursor:pointer;">
@@ -852,11 +871,12 @@
           <div class="cf-excel-bar">
             <div class="row-actions" style="flex-wrap:wrap;gap:8px;flex:1;">
               <label class="btn-ghost btn-sm" style="cursor:pointer;">
-                📊 1. Subir Recaudación / Morosidad CF (.xlsx)
+                <span id="lbl-cf-excel-upload">📊 1. Subir Recaudación / Morosidad CF (.xlsx)</span>
                 <input type="file" id="input-cf-excel-file" accept=".xlsx,.xls,.csv" multiple class="hidden">
               </label>
               <span id="cf-excel-status-badge" class="badge-pill badge-muted">Sin Excel CF cargado (usando Finanzas guardadas + Diccionario)</span>
               <button type="button" id="btn-cf-excel-save-finanzas" class="btn-ghost btn-sm hidden" title="Actualiza Tab Finanzas, Morosidad, Asamblea y Diario Mural desde este Excel sin usar API CF ni guardar nombres">💾 Actualizar Tab Finanzas (Anonimizado)</button>
+              <button type="button" id="btn-push-deudas-bot" class="btn-ghost btn-sm" title="Publica los saldos vigentes de esta comunidad directo en la pestaña Deudas del Bot WhatsApp (0 cambios al Bot)">📲 Publicar Saldos al Bot WSP</button>
               <button type="button" id="btn-cf-excel-clear" class="btn-ghost btn-sm hidden">✕ Limpiar Excel CF</button>
             </div>
             <label class="field-inline">
@@ -873,7 +893,7 @@
 
           <div id="concil-toolbar" class="concil-toolbar hidden">
             <div class="row-actions">
-              <label class="field-inline">
+              <label id="lbl-wrap-cf-bank" class="field-inline">
                 <span>Cuenta bancaria CF:</span>
                 <select id="select-cf-bank" class="select-quick" style="min-width:200px;"></select>
               </label>
@@ -881,15 +901,15 @@
                 <input type="checkbox" id="chk-cf-learn" checked>
                 <span>Aprender titulares en Diccionario GCO</span>
               </label>
-              <label class="check-inline">
+              <label id="lbl-wrap-cf-notify" class="check-inline">
                 <input type="checkbox" id="chk-cf-notify">
                 <span>Enviar comprobante por correo al residente</span>
               </label>
-              <label class="check-inline" title="Aníbal Pinto en CF usa código compacto A101 en lugar de A 101">
+              <label id="lbl-wrap-cf-strip-space" class="check-inline" title="Aníbal Pinto en CF usa código compacto A101 en lugar de A 101">
                 <input type="checkbox" id="chk-cf-strip-space" checked>
                 <span>Formato CF sin espacio AP (A101)</span>
               </label>
-              <label class="check-inline" title="ComunidadFeliz asigna folios automáticamente si dejas Folio vacío">
+              <label id="lbl-wrap-cf-empty-folio" class="check-inline" title="ComunidadFeliz asigna folios automáticamente si dejas Folio vacío">
                 <input type="checkbox" id="chk-cf-empty-folio" checked>
                 <span>Dejar Folio vacío (CF)</span>
               </label>
@@ -991,6 +1011,6 @@
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
   <script src="building3d.js?v=20261225d"></script>
-  <script src="intranet.js?v=20261225e"></script>
+  <script src="intranet.js?v=20261225f"></script>
 </body>
 </html>

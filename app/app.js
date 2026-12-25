@@ -4573,6 +4573,7 @@
             '<select id="new-usr-role" class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs">' +
               '<option value="comite">Comité</option>' +
               '<option value="operaciones">Operaciones (Terreno)</option>' +
+              '<option value="ggcc">GGCC (Finanzas Intranet)</option>' +
               '<option value="tecnico">Técnico</option>' +
               '<option value="admin">Admin edificio</option>' +
               '<option value="vecino">Vecino</option>' +
