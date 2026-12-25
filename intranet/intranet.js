@@ -90,6 +90,11 @@
     finMoraFilter: 'ALL',
     finChartMode: 'ipc',
     finChartRange: 'all',
+    egrChartMode: 'yoy',
+    egrYearFilter: 'ALL',
+    medChartMode: 'seasonal',
+    medAlertTab: 'trabados',
+    medSelectedUnit: '',
     timelinePeriod: '',
     timelineTimer: null,
     asambleaSlide: 0,
@@ -2644,7 +2649,8 @@
       '</div>';
 
     let html = '';
-    if (!finUnit && dictMatches.length === 0 && logMatches.length === 0 && !ctrlUnit) {
+    const meterU360Html = buildUnitMeterSectionHtml(g, finUnit ? finUnit.unidad : unitCode);
+    if (!finUnit && dictMatches.length === 0 && logMatches.length === 0 && !ctrlUnit && !meterU360Html) {
       html = '<p class="muted-text">No hay registros financieros cargados para esta unidad en ComunidadFeliz.</p>';
     } else {
       if (finUnit) {
@@ -2655,7 +2661,7 @@
             '<div class="kpi-box"><div class="kpi-label">Subunidades</div><div class="kpi-val" style="font-size:0.95rem;">' + esc(subs || 'Sin subunidades') + '</div></div>' +
           '</div>';
       }
-      html += legalHtml + contactHtml;
+      html += legalHtml + contactHtml + meterU360Html;
       if (finUnit) {
         html +=
           (meses.length > histCount && histCount > 0 ? '<p class="muted-text" style="margin-bottom:8px;font-size:0.78rem;">Mostrando los últimos ' + histCount + ' meses de detalle por unidad (el resumen global del edificio conserva ' + meses.length + ' meses).</p>' : '') +
@@ -3989,16 +3995,979 @@
     if (convSaveBtn) convSaveBtn.addEventListener('click', syncCurrentToCloud);
   }
 
+  /* ======================================================================
+     HISTÓRICO EGRESOS (2024–2026) & MEDIDORES AGUA CALIENTE (KASTOR)
+     ====================================================================== */
+  const HIST_MONTHS_SHORT = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+  const HIST_YEAR_COLORS = { '2024': '#38BDF8', '2025': '#F59E0B', '2026': '#7CE089' };
+
+  function fmtM3(val) {
+    return (Number(val || 0)).toLocaleString('es-CL') + ' m³';
+  }
+
+  function findMeterUnitRecord(g, unitCode) {
+    const med = g && g.finanzasGC && g.finanzasGC.medidores;
+    if (!med || !Array.isArray(med.unidades) || !med.unidades.length) return null;
+    const raw = String(unitCode || '').trim().replace(/^depto\.?\s*/i, '').trim();
+    const rk = norm(raw);
+    return med.unidades.find((u) => norm(u.u) === rk) || null;
+  }
+
+  function buildUnitMeterBarsSvg(periodos, vals, opts) {
+    const o = opts || {};
+    const w = o.width || 560;
+    const h = o.height || 148;
+    const padL = 34, padR = 10, padT = 14, padB = 26;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const n = Math.max(1, vals.length);
+    const maxV = Math.max(1, ...vals);
+    const step = plotW / n;
+    const bw = Math.max(4, step - 3);
+    let bars = '';
+    vals.forEach((v, i) => {
+      const p = String(periodos[i] || '');
+      const yr = p.slice(0, 4);
+      const col = HIST_YEAR_COLORS[yr] || '#7CE089';
+      const bh = v > 0 ? Math.max(2, Math.round((v / maxV) * plotH)) : 0;
+      const x = padL + i * step + (step - bw) / 2;
+      const y = padT + (plotH - bh);
+      bars += v > 0
+        ? '<rect x="' + x.toFixed(1) + '" y="' + y + '" width="' + bw.toFixed(1) + '" height="' + bh + '" rx="2" fill="' + col + '"><title>' + esc(p + ': ' + v + ' m³') + '</title></rect>'
+        : '<rect x="' + x.toFixed(1) + '" y="' + (padT + plotH - 2) + '" width="' + bw.toFixed(1) + '" height="2" fill="rgba(239,68,68,0.45)"><title>' + esc(p + ': 0 m³') + '</title></rect>';
+      if (p.endsWith('-01') || p.endsWith('-07') || i === n - 1) {
+        bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" fill="#A9C2B3" font-size="8.5">' + esc(p.slice(2)) + '</text>';
+      }
+    });
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.32)"/>' +
+      '<text x="' + (padL - 5) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9">' + maxV + '</text>' +
+      '<text x="' + (padL - 5) + '" y="' + (padT + plotH + 3) + '" text-anchor="end" fill="#A9C2B3" font-size="9">0</text>';
+    return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + grid + bars + '</svg>';
+  }
+
+  function meterStatusBadgeHtml(st, zc) {
+    if (st === 'trabado') return '<span class="badge-pill badge-crit">⚠️ Posible trabado / ' + zc + 'm en 0</span>';
+    if (st === 'sin_uso') return '<span class="badge-pill badge-muted">🧊 Siempre en 0</span>';
+    if (st === 'pico') return '<span class="badge-pill badge-warn">🚨 Pico reciente</span>';
+    if (st === 'alto') return '<span class="badge-pill badge-warn">🔥 Alto consumo</span>';
+    return '<span class="badge-pill">✓ Normal</span>';
+  }
+
+  function buildUnitMeterSectionHtml(g, unitCode) {
+    const rec = findMeterUnitRecord(g, unitCode);
+    if (!rec) return '';
+    const med = g.finanzasGC.medidores;
+    const periods = med.periodos || [];
+    const vals = Array.isArray(rec.h) ? rec.h : [];
+    const sliceFrom = Math.max(0, vals.length - 36);
+    const showP = periods.slice(sliceFrom);
+    const showV = vals.slice(sliceFrom);
+    return (
+      '<div class="med-u360-box">' +
+        '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">' +
+          '<strong>🔥💧 Medidor Agua Caliente (' + showP.length + ' meses)</strong>' +
+          meterStatusBadgeHtml(rec.st, rec.zc) +
+        '</div>' +
+        '<div class="med-unit-stats">' +
+          '<div class="med-unit-stat"><span>Lectura Actual</span><strong>' + Number(rec.l || 0).toLocaleString('es-CL') + '</strong></div>' +
+          '<div class="med-unit-stat"><span>Prom. Mensual</span><strong>' + rec.avg + ' m³</strong></div>' +
+          '<div class="med-unit-stat"><span>Total 2024</span><strong style="color:#38BDF8;">' + fmtM3(rec.s24) + '</strong></div>' +
+          '<div class="med-unit-stat"><span>Total 2025</span><strong style="color:#F59E0B;">' + fmtM3(rec.s25) + '</strong></div>' +
+          '<div class="med-unit-stat"><span>Total 2026</span><strong style="color:#7CE089;">' + fmtM3(rec.s26) + '</strong></div>' +
+        '</div>' +
+        buildUnitMeterBarsSvg(showP, showV, { width: 580, height: 132 }) +
+      '</div>'
+    );
+  }
+
+  function buildYoYMultiLineSvg(seriesByYear, opts) {
+    const o = opts || {};
+    const years = Object.keys(seriesByYear).sort();
+    const w = 720, h = 235, padL = 58, padR = 20, padT = 22, padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const allVals = [];
+    years.forEach((yr) => (seriesByYear[yr] || []).forEach((v) => { if (v !== null && v > 0) allVals.push(v); }));
+    const rawMax = allVals.length ? Math.max(...allVals) : 1;
+    const rawMin = o.startZero ? 0 : (allVals.length ? Math.max(0, Math.min(...allVals) * 0.88) : 0);
+    const maxV = Math.max(rawMin + 1, rawMax * 1.06);
+    const minV = rawMin;
+    const stepX = plotW / 11;
+    const xAt = (mi) => padL + mi * stepX;
+    const yAt = (v) => padT + plotH - (((v - minV) / (maxV - minV || 1)) * plotH);
+
+    // Banda invierno (jun=5..sep=8)
+    const winX = xAt(5) - stepX / 2;
+    const winW = stepX * 4;
+    const bands = '<rect x="' + winX.toFixed(1) + '" y="' + padT + '" width="' + winW.toFixed(1) + '" height="' + plotH + '" fill="rgba(56,189,248,0.08)"/>';
+    const midV = (maxV + minV) / 2;
+    const fmtTick = o.fmtTick || ((v) => String(Math.round(v)));
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH / 2) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH / 2) + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.32)"/>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">' + esc(fmtTick(maxV)) + '</text>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + plotH / 2 + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">' + esc(fmtTick(midV)) + '</text>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + plotH + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">' + esc(fmtTick(minV)) + '</text>';
+
+    let lines = '';
+    years.forEach((yr) => {
+      const arr = seriesByYear[yr] || [];
+      const col = HIST_YEAR_COLORS[yr] || '#7CE089';
+      let pts = [];
+      for (let mi = 0; mi < 12; mi++) {
+        const v = arr[mi];
+        if (v !== null && v !== undefined && v > 0) {
+          pts.push(xAt(mi).toFixed(1) + ',' + yAt(v).toFixed(1));
+          lines += '<circle cx="' + xAt(mi).toFixed(1) + '" cy="' + yAt(v).toFixed(1) + '" r="3.4" fill="' + col + '"/>';
+        } else if (pts.length > 1) {
+          lines += '<polyline fill="none" stroke="' + col + '" stroke-width="2.4" points="' + pts.join(' ') + '"/>';
+          pts = [];
+        } else {
+          pts = [];
+        }
+      }
+      if (pts.length > 1) lines += '<polyline fill="none" stroke="' + col + '" stroke-width="2.4" points="' + pts.join(' ') + '"/>';
+    });
+
+    let labels = '';
+    for (let mi = 0; mi < 12; mi++) {
+      const cx = xAt(mi);
+      labels += '<text x="' + cx.toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="10">' + HIST_MONTHS_SHORT[mi + 1] + '</text>';
+      const hx = Math.max(padL, cx - stepX / 2);
+      const hw = Math.min(padL + plotW - hx, stepX);
+      labels += '<rect class="hist-svg-hit" data-yoy-m="' + mi + '" x="' + hx.toFixed(1) + '" y="' + padT + '" width="' + hw.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
+    }
+
+    const tipData = [];
+    for (let mi = 0; mi < 12; mi++) {
+      const row = { mes: HIST_MONTHS_SHORT[mi + 1], invierno: mi >= 5 && mi <= 8, vals: {} };
+      years.forEach((yr) => { row.vals[yr] = (seriesByYear[yr] && seriesByYear[yr][mi]) || null; });
+      tipData.push(row);
+    }
+    const lastIdx = Math.max(0, tipData.map((r) => years.some((y) => r.vals[y] > 0)).lastIndexOf(true));
+    const fmtVal = o.fmtVal || ((v) => String(Math.round(v)));
+    const makeTipHtml = (mi) => {
+      const r = tipData[mi] || tipData[0];
+      const parts = years.map((yr) => {
+        const v = r.vals[yr];
+        return '<span>' + yr + ': <strong style="color:' + (HIST_YEAR_COLORS[yr] || '#fff') + ';">' + (v > 0 ? esc(fmtVal(v)) : '--') + '</strong></span>';
+      });
+      const firstYr = years[0];
+      const lastYr = years[years.length - 1];
+      if (firstYr && lastYr && firstYr !== lastYr && r.vals[firstYr] > 0 && r.vals[lastYr] > 0) {
+        const pct = Math.round(((r.vals[lastYr] - r.vals[firstYr]) / r.vals[firstYr]) * 1000) / 10;
+        parts.push('<span class="badge-pill ' + (pct > 8 ? 'badge-crit' : (pct < -5 ? 'badge-pill' : 'badge-muted')) + '">Var ' + firstYr + '→' + lastYr + ': ' + (pct >= 0 ? '+' : '') + pct + '%</span>');
+      }
+      return '<strong>' + esc(r.mes) + (r.invierno ? ' ❄️ Invierno' : '') + '</strong>' + parts.join('');
+    };
+
+    const chartId = o.id || ('yoy-' + Math.random().toString(36).slice(2, 7));
+    return (
+      '<div class="hist-chart-shell" id="' + esc(chartId) + '">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + bands + grid + lines + labels + '</svg>' +
+        '<div class="hist-tooltip-bar" data-hist-tip>' + makeTipHtml(lastIdx) + '</div>' +
+        '<div class="chart-legend">' +
+          years.map((yr) => '<span><i class="dot" style="background:' + (HIST_YEAR_COLORS[yr] || '#7CE089') + '"></i> ' + yr + '</span>').join('') +
+          '<span><i class="dot" style="background:rgba(56,189,248,0.5)"></i> Temporada invierno (Jun–Sep)</span>' +
+          '<span class="muted-text" style="margin-left:auto;">Pasa el mouse o toca un mes para comparar</span>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function wireYoYTooltips(containerEl, seriesByYear, fmtVal) {
+    if (!containerEl) return;
+    const years = Object.keys(seriesByYear).sort();
+    const tip = containerEl.querySelector('[data-hist-tip]');
+    if (!tip) return;
+    const show = (mi) => {
+      const parts = years.map((yr) => {
+        const v = (seriesByYear[yr] && seriesByYear[yr][mi]) || null;
+        return '<span>' + yr + ': <strong style="color:' + (HIST_YEAR_COLORS[yr] || '#fff') + ';">' + (v > 0 ? esc(fmtVal(v)) : '--') + '</strong></span>';
+      });
+      const fy = years[0], ly = years[years.length - 1];
+      const fv = fy && seriesByYear[fy] ? seriesByYear[fy][mi] : null;
+      const lv = ly && seriesByYear[ly] ? seriesByYear[ly][mi] : null;
+      if (fy && ly && fy !== ly && fv > 0 && lv > 0) {
+        const pct = Math.round(((lv - fv) / fv) * 1000) / 10;
+        parts.push('<span class="badge-pill ' + (pct > 8 ? 'badge-crit' : (pct < -5 ? 'badge-pill' : 'badge-muted')) + '">Var ' + fy + '→' + ly + ': ' + (pct >= 0 ? '+' : '') + pct + '%</span>');
+      }
+      tip.innerHTML = '<strong>' + HIST_MONTHS_SHORT[mi + 1] + (mi >= 5 && mi <= 8 ? ' ❄️ Invierno' : '') + '</strong>' + parts.join('');
+    };
+    containerEl.querySelectorAll('[data-yoy-m]').forEach((hit) => {
+      const mi = Number(hit.getAttribute('data-yoy-m'));
+      hit.addEventListener('mouseenter', () => show(mi));
+      hit.addEventListener('click', () => show(mi));
+    });
+  }
+
+  function buildStackedEgresosSvg(meses) {
+    if (!meses.length) return '<p class="muted-text">Sin meses para mostrar.</p>';
+    const w = 720, h = 250, padL = 56, padR = 16, padT = 18, padB = 36;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxV = Math.max(1, ...meses.map((m) => Number(m.gc || 0) + Number(m.fnd || 0))) * 1.05;
+    const step = plotW / meses.length;
+    const bw = Math.max(5, Math.min(26, step - 3));
+    const stacks = [
+      { k: 'adm', col: '#2E7D32', lbl: 'Admin/Personal' },
+      { k: 'uso', col: '#38BDF8', lbl: 'Uso y Consumo (Luz/Agua)' },
+      { k: 'mant', col: '#10B981', lbl: 'Mantención/Seguro' },
+      { k: 'gas30', col: '#F59E0B', lbl: 'Gas 30% GC' },
+      { k: 'rep', col: '#F97316', lbl: 'Reparaciones' },
+      { k: 'gen', col: '#A855F7', lbl: 'Generales' },
+      { k: 'fnd', col: '#64748B', lbl: 'Fondos' },
+    ];
+    let body = '';
+    const lblEvery = meses.length > 18 ? 3 : (meses.length > 12 ? 2 : 1);
+    meses.forEach((m, i) => {
+      const x = padL + i * step + (step - bw) / 2;
+      let curY = padT + plotH;
+      stacks.forEach((st) => {
+        const v = Number(m[st.k] || 0);
+        if (v <= 0) return;
+        const bh = Math.max(1, (v / maxV) * plotH);
+        curY -= bh;
+        body += '<rect x="' + x.toFixed(1) + '" y="' + curY.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + st.col + '"/>';
+      });
+      if (i % lblEvery === 0 || i === meses.length - 1) {
+        body += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="9">' + esc(m.p.slice(2)) + '</text>';
+      }
+      body += '<rect class="hist-svg-hit" data-stk-i="' + i + '" x="' + (padL + i * step).toFixed(1) + '" y="' + padT + '" width="' + step.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
+    });
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH / 2) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH / 2) + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.32)"/>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">$' + (Math.round(maxV / 100000) / 10) + 'M</text>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + plotH / 2 + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">$' + (Math.round(maxV / 200000) / 10) + 'M</text>';
+    const last = meses[meses.length - 1];
+    return (
+      '<div class="hist-chart-shell">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + grid + body + '</svg>' +
+        '<div class="hist-tooltip-bar" data-stk-tip>' + formatStackedTip(last) + '</div>' +
+        '<div class="chart-legend">' +
+          stacks.map((s) => '<span><i class="dot" style="background:' + s.col + '"></i> ' + s.lbl + '</span>').join('') +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function formatStackedTip(m) {
+    if (!m) return '';
+    const picosTxt = (m.picos && m.picos.length)
+      ? '<span>Picos: <strong style="color:#FDE68A;">' + m.picos.map((x) => esc(x.s) + ' (' + fmtClp(x.m) + ')').join(' · ') + '</strong></span>'
+      : '';
+    return (
+      '<strong>' + esc(m.p) + '</strong>' +
+      '<span>GC: <strong style="color:#7CE089;">' + fmtClp(m.gc) + '</strong></span>' +
+      '<span>Adm: ' + fmtClp(m.adm) + '</span>' +
+      '<span>Uso: ' + fmtClp(m.uso) + '</span>' +
+      '<span>Mant: ' + fmtClp(m.mant) + '</span>' +
+      '<span>Gas30: ' + fmtClp(m.gas30) + '</span>' +
+      '<span>Rep: ' + fmtClp(m.rep) + '</span>' +
+      (m.fnd > 0 ? '<span>Fondos: ' + fmtClp(m.fnd) + '</span>' : '') +
+      picosTxt
+    );
+  }
+
+  function buildUtilitiesLineSvg(meses) {
+    if (!meses.length) return '<p class="muted-text">Sin datos.</p>';
+    const w = 720, h = 235, padL = 56, padR = 16, padT = 20, padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxV = Math.max(1, ...meses.map((m) => Math.max(m.gasTotal || 0, m.cge || 0, m.gas30 || 0, m.agua || 0))) * 1.06;
+    const stepX = meses.length > 1 ? plotW / (meses.length - 1) : 0;
+    const xAt = (i) => meses.length > 1 ? (padL + i * stepX) : (padL + plotW / 2);
+    const yAt = (v) => padT + plotH - (v / maxV) * plotH;
+    const defs = [
+      { k: 'gasTotal', col: '#EF4444', lbl: 'Gas Total 100% (Gassur)', dash: '5 3' },
+      { k: 'cge', col: '#F59E0B', lbl: 'Electricidad CGE', dash: '' },
+      { k: 'gas30', col: '#FB923C', lbl: 'Gas Cargo Común 30%', dash: '' },
+      { k: 'agua', col: '#38BDF8', lbl: 'Agua Potable (Essbio)', dash: '' },
+    ];
+    let paths = '';
+    defs.forEach((d) => {
+      const pts = [];
+      meses.forEach((m, i) => {
+        const v = Number(m[d.k] || 0);
+        if (v > 0) pts.push(xAt(i).toFixed(1) + ',' + yAt(v).toFixed(1));
+      });
+      if (pts.length > 1) {
+        paths += '<polyline fill="none" stroke="' + d.col + '" stroke-width="2.2"' + (d.dash ? (' stroke-dasharray="' + d.dash + '"') : '') + ' points="' + pts.join(' ') + '"/>';
+      }
+    });
+    const lblEvery = meses.length > 18 ? 3 : 2;
+    let labels = '';
+    meses.forEach((m, i) => {
+      const cx = xAt(i);
+      if (i % lblEvery === 0 || i === meses.length - 1) {
+        labels += '<text x="' + cx.toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="9">' + esc(m.p.slice(2)) + '</text>';
+      }
+      const hw = Math.max(10, stepX || plotW);
+      labels += '<rect class="hist-svg-hit" data-utl-i="' + i + '" x="' + Math.max(padL, cx - hw / 2).toFixed(1) + '" y="' + padT + '" width="' + hw.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
+    });
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH / 2) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH / 2) + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.32)"/>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">$' + (Math.round(maxV / 100000) / 10) + 'M</text>' +
+      '<text x="' + (padL - 6) + '" y="' + (padT + plotH / 2 + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9.5">$' + (Math.round(maxV / 200000) / 10) + 'M</text>';
+    const last = meses[meses.length - 1];
+    return (
+      '<div class="hist-chart-shell">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + grid + paths + labels + '</svg>' +
+        '<div class="hist-tooltip-bar" data-utl-tip>' + formatUtilTip(last) + '</div>' +
+        '<div class="chart-legend">' + defs.map((d) => '<span><i class="dot" style="background:' + d.col + '"></i> ' + d.lbl + '</span>').join('') + '</div>' +
+      '</div>'
+    );
+  }
+
+  function formatUtilTip(m) {
+    if (!m) return '';
+    return (
+      '<strong>' + esc(m.p) + '</strong>' +
+      '<span>CGE: <strong style="color:#F59E0B;">' + fmtClp(m.cge) + '</strong></span>' +
+      '<span>Agua: <strong style="color:#38BDF8;">' + fmtClp(m.agua) + '</strong></span>' +
+      '<span>Gas 30%: <strong style="color:#FB923C;">' + fmtClp(m.gas30) + '</strong></span>' +
+      '<span>Gas 100%: <strong style="color:#EF4444;">' + fmtClp(m.gasTotal || 0) + '</strong></span>' +
+      (m.comb > 0 ? '<span>Combustible: ' + fmtClp(m.comb) + '</span>' : '')
+    );
+  }
+
+  function renderEgresosHistoricoDashboard(g, ctrlFin) {
+    const wrap = $('finanzas-egresos-wrap');
+    const fin = g && g.finanzasGC;
+    const hist = fin && fin.egresosHistorico;
+    if (!wrap || !hist || !Array.isArray(hist.meses) || !hist.meses.length) return false;
+
+    const allMeses = hist.meses.slice().sort((a, b) => String(a.p).localeCompare(String(b.p)));
+    const servMap = {};
+    ((fin.serviciosBasicosMensual) || []).forEach((s) => { servMap[s.periodo] = s; });
+    const enriched = allMeses.map((m) => Object.assign({}, m, { gasTotal: (servMap[m.p] && servMap[m.p].gasTotal100) || (m.gas30 ? Math.round(m.gas30 / 0.3) : 0) }));
+    const years = Array.from(new Set(allMeses.map((m) => m.p.slice(0, 4)))).sort();
+    const yrAnual = hist.anual || {};
+    const firstYr = years[0], lastYr = years[years.length - 1];
+    const aFirst = yrAnual[firstYr] || {};
+    const aLast = yrAnual[lastYr] || {};
+    const pctDelta = (a, b) => (a > 0 && b > 0) ? Math.round(((b - a) / a) * 1000) / 10 : 0;
+    const gcDelta = pctDelta(aFirst.promGC, aLast.promGC);
+    const cgeDelta = pctDelta(aFirst.promCge, aLast.promCge);
+    const avgAgua = Math.round(allMeses.reduce((a, x) => a + Number(x.agua || 0), 0) / allMeses.length);
+    const maxAgua = Math.max(...allMeses.map((x) => Number(x.agua || 0)));
+    const avgGas100 = Math.round(enriched.reduce((a, x) => a + Number(x.gasTotal || 0), 0) / enriched.length);
+    const maxGas100 = Math.max(...enriched.map((x) => Number(x.gasTotal || 0)));
+    const noFondosCount = allMeses.filter((x) => Number(x.fnd || 0) === 0).length;
+
+    const filtMeses = state.egrYearFilter === 'ALL' ? enriched : enriched.filter((m) => m.p.startsWith(state.egrYearFilter + '-'));
+    let chartHtml = '';
+    const yoySeries = {};
+    if (state.egrChartMode === 'yoy') {
+      years.forEach((yr) => { yoySeries[yr] = new Array(12).fill(null); });
+      enriched.forEach((m) => {
+        const yr = m.p.slice(0, 4);
+        const mi = Number(m.p.slice(5, 7)) - 1;
+        if (yoySeries[yr] && mi >= 0 && mi < 12) yoySeries[yr][mi] = m.gc;
+      });
+      chartHtml = buildYoYMultiLineSvg(yoySeries, {
+        id: 'egr-yoy-chart',
+        startZero: false,
+        fmtTick: (v) => '$' + (Math.round(v / 100000) / 10) + 'M',
+        fmtVal: (v) => fmtClp(v),
+      });
+    } else if (state.egrChartMode === 'stacked') {
+      chartHtml = buildStackedEgresosSvg(filtMeses);
+    } else {
+      chartHtml = buildUtilitiesLineSvg(filtMeses);
+    }
+
+    const picosList = [];
+    filtMeses.forEach((m) => {
+      (m.picos || []).forEach((pk) => picosList.push({ p: m.p, s: pk.s, m: pk.m }));
+    });
+    picosList.sort((a, b) => b.m - a.m);
+
+    wrap.innerHTML =
+      '<div class="kpi-strip" style="margin-bottom:12px;">' +
+        '<div class="kpi-box"><div class="kpi-label">Prom. Mensual GC (' + lastYr + ')</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(aLast.promGC || 0) + '</div><div class="kpi-sub">' + firstYr + ': ' + fmtClp(aFirst.promGC || 0) + ' (' + (gcDelta >= 0 ? '+' : '') + gcDelta + '%)</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Electricidad CGE (' + lastYr + ')</div><div class="kpi-val" style="font-size:1.25rem;color:var(--amber);">' + fmtClp(aLast.promCge || 0) + '</div><div class="kpi-sub">' + firstYr + ': ' + fmtClp(aFirst.promCge || 0) + ' (' + (cgeDelta >= 0 ? '+' : '') + cgeDelta + '%)</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Agua Potable Prom.</div><div class="kpi-val" style="font-size:1.25rem;color:#38BDF8;">' + fmtClp(avgAgua) + '</div><div class="kpi-sub">Máximo: ' + fmtClp(maxAgua) + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Gas Calderas 100% Prom.</div><div class="kpi-val" style="font-size:1.25rem;color:#FB923C;">' + fmtClp(avgGas100) + '</div><div class="kpi-sub">Pico: ' + fmtClp(maxGas100) + (noFondosCount > 0 ? (' · ' + noFondosCount + 'm sin fondo en minuta') : '') + '</div></div>' +
+      '</div>' +
+      '<div class="hist-toolbar">' +
+        '<div class="chips-wrap" style="margin:0;">' +
+          '<button type="button" class="chip-btn' + (state.egrChartMode === 'yoy' ? ' active' : '') + '" data-ecm="yoy">📈 Comparativo Anual</button>' +
+          '<button type="button" class="chip-btn' + (state.egrChartMode === 'stacked' ? ' active' : '') + '" data-ecm="stacked">🧱 Composición por Rubro</button>' +
+          '<button type="button" class="chip-btn' + (state.egrChartMode === 'utils' ? ' active' : '') + '" data-ecm="utils">⚡ Servicios Básicos</button>' +
+        '</div>' +
+        (state.egrChartMode !== 'yoy'
+          ? '<div class="chips-wrap" style="margin:0;">' +
+              '<button type="button" class="chip-btn' + (state.egrYearFilter === 'ALL' ? ' active' : '') + '" data-eyf="ALL">Todos (' + enriched.length + 'm)</button>' +
+              years.map((yr) => '<button type="button" class="chip-btn' + (state.egrYearFilter === yr ? ' active' : '') + '" data-eyf="' + yr + '">' + yr + '</button>').join('') +
+            '</div>'
+          : '<span class="muted-text" style="font-size:0.76rem;">' + esc(hist.fuente || '') + '</span>') +
+      '</div>' +
+      chartHtml +
+      '<div class="two-col-grid">' +
+        '<div class="panel-card" style="background:rgba(7,13,20,0.45);padding:14px;">' +
+          '<h3 style="margin:0 0 8px;font-size:0.92rem;">Participación Promedio por Categoría (' + allMeses.length + ' meses)</h3>' +
+          renderEgresosPanelHtml(g, ctrlFin, true) +
+        '</div>' +
+        '<div class="panel-card" style="background:rgba(7,13,20,0.45);padding:14px;">' +
+          '<div class="row-actions" style="justify-content:space-between;margin-bottom:8px;">' +
+            '<h3 style="margin:0;font-size:0.92rem;">🔎 Partidas Atípicas / Extraordinarias (≥ $450k)</h3>' +
+            '<span class="badge-pill badge-warn">' + picosList.length + '</span>' +
+          '</div>' +
+          '<div class="hist-picos-list">' +
+            (picosList.length
+              ? picosList.slice(0, 18).map((pk) => '<div class="hist-pico-row"><span><span class="badge-pill badge-muted" style="margin-right:6px;">' + esc(pk.p) + '</span>' + esc(pk.s) + '</span><strong>' + fmtClp(pk.m) + '</strong></div>').join('')
+              : '<p class="muted-text" style="font-size:0.82rem;">Sin partidas extraordinarias en el tramo.</p>') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    wrap.querySelectorAll('[data-ecm]').forEach((b) => {
+      b.addEventListener('click', () => { state.egrChartMode = b.getAttribute('data-ecm'); renderEgresosHistoricoDashboard(g, ctrlFin); });
+    });
+    wrap.querySelectorAll('[data-eyf]').forEach((b) => {
+      b.addEventListener('click', () => { state.egrYearFilter = b.getAttribute('data-eyf'); renderEgresosHistoricoDashboard(g, ctrlFin); });
+    });
+    if (state.egrChartMode === 'yoy') {
+      wireYoYTooltips(wrap, yoySeries, (v) => fmtClp(v));
+    } else if (state.egrChartMode === 'stacked') {
+      const tip = wrap.querySelector('[data-stk-tip]');
+      wrap.querySelectorAll('[data-stk-i]').forEach((hit) => {
+        const m = filtMeses[Number(hit.getAttribute('data-stk-i'))];
+        if (!m || !tip) return;
+        hit.addEventListener('mouseenter', () => { tip.innerHTML = formatStackedTip(m); });
+        hit.addEventListener('click', () => { tip.innerHTML = formatStackedTip(m); });
+      });
+    } else {
+      const tip = wrap.querySelector('[data-utl-tip]');
+      wrap.querySelectorAll('[data-utl-i]').forEach((hit) => {
+        const m = filtMeses[Number(hit.getAttribute('data-utl-i'))];
+        if (!m || !tip) return;
+        hit.addEventListener('mouseenter', () => { tip.innerHTML = formatUtilTip(m); });
+        hit.addEventListener('click', () => { tip.innerHTML = formatUtilTip(m); });
+      });
+    }
+    return true;
+  }
+
+  function buildPriceVsGasSvg(meses) {
+    const closed = meses.filter((m) => !m.parcial && m.gas > 0 && m.vm3 > 0);
+    if (!closed.length) return '<p class="muted-text">Sin cierres de gas cerrados.</p>';
+    const w = 720, h = 240, padL = 56, padR = 54, padT = 20, padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxGas = Math.max(1, ...closed.map((m) => m.gas)) * 1.1;
+    const maxVm3 = Math.max(1, ...closed.map((m) => m.vm3)) * 1.1;
+    const step = plotW / closed.length;
+    const bw = Math.max(5, step - 4);
+    let body = '';
+    const pts = [];
+    closed.forEach((m, i) => {
+      const cx = padL + i * step + step / 2;
+      const bh = (m.gas / maxGas) * plotH;
+      body += '<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + (padT + plotH - bh).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="rgba(56,189,248,0.28)"/>';
+      const vy = padT + plotH - (m.vm3 / maxVm3) * plotH;
+      pts.push(cx.toFixed(1) + ',' + vy.toFixed(1));
+      if (i % 3 === 0 || i === closed.length - 1) {
+        body += '<text x="' + cx.toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="9">' + esc(m.p.slice(2)) + '</text>';
+      }
+    });
+    const line = '<polyline fill="none" stroke="#F59E0B" stroke-width="2.5" points="' + pts.join(' ') + '"/>' +
+      closed.map((m, i) => {
+        const cx = padL + i * step + step / 2;
+        const vy = padT + plotH - (m.vm3 / maxVm3) * plotH;
+        const col = m.vm3 >= 6800 ? '#EF4444' : '#F59E0B';
+        return '<circle cx="' + cx.toFixed(1) + '" cy="' + vy.toFixed(1) + '" r="3.4" fill="' + col + '"/>' +
+          '<rect class="hist-svg-hit" data-px-i="' + i + '" x="' + (padL + i * step).toFixed(1) + '" y="' + padT + '" width="' + step.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
+      }).join('');
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.32)"/>' +
+      '<text x="' + (padL - 5) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#38BDF8" font-size="9">$' + (Math.round(maxGas / 100000) / 10) + 'M</text>' +
+      '<text x="' + (w - padR + 5) + '" y="' + (padT + 4) + '" text-anchor="start" fill="#F59E0B" font-size="9">$' + Math.round(maxVm3).toLocaleString('es-CL') + '/m³</text>';
+    const last = closed[closed.length - 1];
+    return (
+      '<div class="hist-chart-shell">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + grid + body + line + '</svg>' +
+        '<div class="hist-tooltip-bar" data-px-tip>' + formatPxTip(last) + '</div>' +
+        '<div class="chart-legend">' +
+          '<span><i class="dot" style="background:rgba(56,189,248,0.6)"></i> Cuenta Gas 100% (CLP, eje izq.)</span>' +
+          '<span><i class="dot" style="background:#F59E0B"></i> Valor unitario $/m³ (eje der.)</span>' +
+          '<span><i class="dot" style="background:#EF4444"></i> Alerta ≥ $6.800/m³</span>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function formatPxTip(m) {
+    if (!m) return '';
+    return (
+      '<strong>' + esc(m.p) + '</strong>' +
+      '<span>Valor m³: <strong style="color:' + (m.vm3 >= 6800 ? '#EF4444' : '#F59E0B') + ';">' + fmtClp(m.vm3) + '/m³</strong></span>' +
+      '<span>Consumo: <strong style="color:#7CE089;">' + fmtM3(m.m3) + '</strong></span>' +
+      '<span>Gas Total 100%: <strong>' + fmtClp(m.gas) + '</strong></span>' +
+      '<span>Unid. con consumo: ' + (m.act || 0) + ' (en 0: ' + (m.zero || 0) + ')</span>'
+    );
+  }
+
+  function buildFloorHeatmapSvg(pisos) {
+    const resFloors = (pisos || []).filter((f) => f.piso >= 2).sort((a, b) => a.piso - b.piso);
+    if (!resFloors.length) return '<p class="muted-text">Sin datos por piso.</p>';
+    const w = 720, h = 235, padL = 46, padR = 16, padT = 20, padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxV = Math.max(1, ...resFloors.map((f) => f.avgUnMes)) * 1.1;
+    const minV = Math.min(...resFloors.map((f) => f.avgUnMes));
+    const step = plotW / resFloors.length;
+    const bw = Math.max(10, step - 5);
+    let bars = '';
+    resFloors.forEach((f, i) => {
+      const ratio = (f.avgUnMes - minV) / Math.max(0.1, (maxV / 1.1) - minV);
+      const col = ratio > 0.72 ? '#EF4444' : (ratio > 0.45 ? '#F59E0B' : (ratio > 0.22 ? '#7CE089' : '#38BDF8'));
+      const bh = Math.max(4, (f.avgUnMes / maxV) * plotH);
+      const x = padL + i * step + (step - bw) / 2;
+      const y = padT + (plotH - bh);
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + col + '"/>' +
+        '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (h - 10) + '" text-anchor="middle" fill="#A9C2B3" font-size="9">P' + f.piso + '</text>' +
+        '<rect class="hist-svg-hit" data-fl-i="' + i + '" x="' + (padL + i * step).toFixed(1) + '" y="' + padT + '" width="' + step.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
+    });
+    const grid =
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + (w - padR) + '" y2="' + padT + '" stroke="rgba(124,224,137,0.14)"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(124,224,137,0.32)"/>' +
+      '<text x="' + (padL - 5) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#A9C2B3" font-size="9">' + maxV.toFixed(1) + '</text>' +
+      '<text x="' + (padL - 5) + '" y="' + (padT + plotH + 3) + '" text-anchor="end" fill="#A9C2B3" font-size="9">0</text>';
+    const top = resFloors.reduce((a, b) => b.avgUnMes > a.avgUnMes ? b : a);
+    return (
+      '<div class="hist-chart-shell">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart-svg">' + grid + bars + '</svg>' +
+        '<div class="hist-tooltip-bar" data-fl-tip>' + formatFloorTip(top) + '</div>' +
+        '<div class="chart-legend">' +
+          '<span><i class="dot" style="background:#38BDF8"></i> Bajo</span>' +
+          '<span><i class="dot" style="background:#7CE089"></i> Medio</span>' +
+          '<span><i class="dot" style="background:#F59E0B"></i> Alto</span>' +
+          '<span><i class="dot" style="background:#EF4444"></i> Muy Alto (m³/depto/mes)</span>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function formatFloorTip(f) {
+    if (!f) return '';
+    return (
+      '<strong>Piso ' + f.piso + ' (' + f.n + ' deptos)</strong>' +
+      '<span>Prom/depto/mes: <strong style="color:#7CE089;">' + f.avgUnMes + ' m³</strong></span>' +
+      '<span>2024: <strong style="color:#38BDF8;">' + fmtM3(f.m24) + '</strong></span>' +
+      '<span>2025: <strong style="color:#F59E0B;">' + fmtM3(f.m25) + '</strong></span>' +
+      '<span>2026: <strong style="color:#7CE089;">' + fmtM3(f.m26) + '</strong></span>'
+    );
+  }
+
+  function renderMedidoresPanel(g) {
+    const card = $('finanzas-medidores-card');
+    const wrap = $('finanzas-medidores-wrap');
+    const sub = $('medidores-subtitle');
+    if (!card || !wrap) return;
+    const fin = g && g.finanzasGC;
+    const med = fin && fin.medidores;
+    const isKastor = norm(((g && g.fichaLegal && g.fichaLegal.plataformaFinanciera) || (fin && fin.plataforma) || '')).indexOf('kastor') !== -1;
+
+    if (!med || !Array.isArray(med.meses) || !med.meses.length) {
+      if (isKastor) {
+        card.classList.remove('hidden');
+        wrap.innerHTML = '<p class="muted-text">Aún no hay planillas de medidores cargadas. Usa <strong>"📥 Importar Planillas Medidores"</strong> para cargar archivos <code>Planilla_Medidores_*.xls</code> de Kastor.</p>';
+      } else {
+        card.classList.add('hidden');
+      }
+      return;
+    }
+
+    card.classList.remove('hidden');
+    if (sub) sub.textContent = (med.regla || 'Consumo mensual por unidad') + ' · ' + (med.fuente || '');
+
+    const meses = med.meses.slice().sort((a, b) => String(a.p).localeCompare(String(b.p)));
+    const periods = med.periodos || meses.map((m) => m.p);
+    const units = Array.isArray(med.unidades) ? med.unidades : [];
+    const lastM = meses[meses.length - 1];
+    const closedMeses = meses.filter((m) => !m.parcial && m.gas > 0);
+    const lastClosed = closedMeses[closedMeses.length - 1] || lastM;
+    const totalM3All = meses.reduce((a, x) => a + Number(x.m3 || 0), 0);
+    const avgM3All = Math.round((totalM3All / meses.length) * 10) / 10;
+    const vm3Vals = closedMeses.map((x) => x.vm3).filter((v) => v > 0);
+    const minVm3 = vm3Vals.length ? Math.min(...vm3Vals) : 0;
+    const maxVm3 = vm3Vals.length ? Math.max(...vm3Vals) : 0;
+
+    const trabados = units.filter((u) => u.st === 'trabado').sort((a, b) => b.zc - a.zc);
+    const sinUso = units.filter((u) => u.st === 'sin_uso');
+    const top12 = units
+      .filter((u) => /^\d{3,4}$/.test(u.u))
+      .map((u) => Object.assign({}, u, { l12: (u.h || []).slice(-12).reduce((a, b) => a + b, 0) }))
+      .sort((a, b) => b.l12 - a.l12)
+      .slice(0, 15);
+
+    if (!state.medSelectedUnit || !findMeterUnitRecord(g, state.medSelectedUnit)) {
+      state.medSelectedUnit = (trabados[0] && trabados[0].u) || (top12[0] && top12[0].u) || (units[0] && units[0].u) || '';
+    }
+    const selUnit = findMeterUnitRecord(g, state.medSelectedUnit);
+
+    const years = Array.from(new Set(meses.map((m) => m.p.slice(0, 4)))).sort();
+    const yoyM3 = {};
+    years.forEach((yr) => { yoyM3[yr] = new Array(12).fill(null); });
+    meses.forEach((m) => {
+      const yr = m.p.slice(0, 4);
+      const mi = Number(m.p.slice(5, 7)) - 1;
+      if (yoyM3[yr] && mi >= 0 && mi < 12) yoyM3[yr][mi] = m.m3;
+    });
+
+    let chartHtml = '';
+    if (state.medChartMode === 'seasonal') {
+      chartHtml = buildYoYMultiLineSvg(yoyM3, {
+        id: 'med-yoy-chart',
+        startZero: true,
+        fmtTick: (v) => Math.round(v) + ' m³',
+        fmtVal: (v) => fmtM3(v),
+      });
+    } else if (state.medChartMode === 'price') {
+      chartHtml = buildPriceVsGasSvg(meses);
+    } else {
+      chartHtml = buildFloorHeatmapSvg(med.pisos || []);
+    }
+
+    const activeAlertList = state.medAlertTab === 'trabados' ? trabados : (state.medAlertTab === 'sin_uso' ? sinUso : top12);
+    const alertRowsHtml = activeAlertList.length
+      ? activeAlertList.map((u) => {
+          const isSel = selUnit && selUnit.u === u.u;
+          const rightTxt = state.medAlertTab === 'trabados'
+            ? '<span class="badge-pill badge-crit">' + u.zc + 'm en 0 · Lect. ' + u.l + '</span>'
+            : (state.medAlertTab === 'sin_uso'
+              ? '<span class="badge-pill badge-muted">0 m³ / ' + periods.length + 'm</span>'
+              : '<span class="badge-pill badge-warn">' + u.l12 + ' m³ (12m)</span>');
+          const subTxt = state.medAlertTab === 'trabados'
+            ? 'Histórico previo: ' + (u.s24 + u.s25 + u.s26) + ' m³'
+            : ('Prom: ' + u.avg + ' m³/mes · Piso ' + u.p);
+          return '<div class="med-alert-row' + (isSel ? ' active' : '') + '" data-med-pick="' + esc(u.u) + '">' +
+            '<div><strong>' + (/^\d+$/.test(u.u) ? 'Depto ' : '') + esc(u.u) + '</strong> <span class="muted-text" style="font-size:0.74rem;">· ' + esc(subTxt) + '</span></div>' +
+            rightTxt +
+          '</div>';
+        }).join('')
+      : '<p class="muted-text" style="font-size:0.82rem;">Sin unidades en esta categoría.</p>';
+
+    wrap.innerHTML =
+      '<div class="kpi-strip" style="margin-bottom:12px;">' +
+        '<div class="kpi-box"><div class="kpi-label">Último Mes (' + esc(lastM.p) + ')</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtM3(lastM.m3) + '</div><div class="kpi-sub">Con consumo: ' + lastM.act + ' · en 0: ' + lastM.zero + (lastM.parcial ? ' (sin boleta gas aún)' : '') + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Prom. Mensual (' + meses.length + 'm)</div><div class="kpi-val" style="font-size:1.25rem;color:#38BDF8;">' + avgM3All + ' m³</div><div class="kpi-sub">Acumulado: ' + fmtM3(totalM3All) + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Valor m³ (' + esc(lastClosed.p) + ')</div><div class="kpi-val" style="font-size:1.25rem;color:var(--amber);">' + fmtClp(lastClosed.vm3) + '</div><div class="kpi-sub">Rango hist.: ' + fmtClp(minVm3) + ' – ' + fmtClp(maxVm3) + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Cuenta Gas (' + esc(lastClosed.p) + ')</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(lastClosed.gas) + '</div><div class="kpi-sub">AC 70%: ' + fmtClp(lastClosed.gAc) + ' · GC 30%: ' + fmtClp(lastClosed.gCf) + '</div></div>' +
+        '<div class="kpi-box"><div class="kpi-label">Salud Medidores</div><div class="kpi-val" style="font-size:1.25rem;color:' + (trabados.length ? 'var(--red)' : 'var(--emerald)') + ';">' + trabados.length + ' alerta(s)</div><div class="kpi-sub">Trabados/vacíos ≥6m · Siempre 0: ' + sinUso.length + '</div></div>' +
+      '</div>' +
+      '<div class="hist-toolbar">' +
+        '<div class="chips-wrap" style="margin:0;">' +
+          '<button type="button" class="chip-btn' + (state.medChartMode === 'seasonal' ? ' active' : '') + '" data-mcm="seasonal">🌡️ Estacionalidad m³ (2024–2026)</button>' +
+          '<button type="button" class="chip-btn' + (state.medChartMode === 'price' ? ' active' : '') + '" data-mcm="price">💸 Valor $/m³ vs. Cuenta Gas</button>' +
+          '<button type="button" class="chip-btn' + (state.medChartMode === 'floors' ? ' active' : '') + '" data-mcm="floors">🏢 Mapa por Piso</button>' +
+        '</div>' +
+      '</div>' +
+      chartHtml +
+      '<div class="two-col-grid">' +
+        '<div class="med-unit-inspector">' +
+          '<div class="chips-wrap" style="margin-bottom:8px;">' +
+            '<button type="button" class="chip-btn' + (state.medAlertTab === 'trabados' ? ' active' : '') + '" data-mat="trabados">⚠️ Posibles Trabados (' + trabados.length + ')</button>' +
+            '<button type="button" class="chip-btn' + (state.medAlertTab === 'top' ? ' active' : '') + '" data-mat="top">🔥 Top 12m (' + top12.length + ')</button>' +
+            '<button type="button" class="chip-btn' + (state.medAlertTab === 'sin_uso' ? ' active' : '') + '" data-mat="sin_uso">🧊 Siempre 0 (' + sinUso.length + ')</button>' +
+          '</div>' +
+          '<div class="hist-picos-list" style="max-height:255px;">' + alertRowsHtml + '</div>' +
+        '</div>' +
+        '<div class="med-unit-inspector">' +
+          '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">' +
+            '<h3 style="margin:0;font-size:0.92rem;">🔍 Historial Individual (' + periods.length + ' meses)</h3>' +
+            '<input type="search" id="input-med-unit-search" class="search-input" list="med-units-datalist" placeholder="Ej: 1109, 302, Lavanderia" value="' + esc(state.medSelectedUnit) + '" style="max-width:190px;padding:5px 9px;font-size:0.8rem;">' +
+            '<datalist id="med-units-datalist">' + units.map((u) => '<option value="' + esc(u.u) + '"></option>').join('') + '</datalist>' +
+          '</div>' +
+          (selUnit
+            ? '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">' +
+                '<strong>' + (/^\d+$/.test(selUnit.u) ? 'Depto ' : '') + esc(selUnit.u) + ' (Piso ' + selUnit.p + ')</strong>' +
+                meterStatusBadgeHtml(selUnit.st, selUnit.zc) +
+              '</div>' +
+              '<div class="med-unit-stats">' +
+                '<div class="med-unit-stat"><span>Lectura</span><strong>' + Number(selUnit.l || 0).toLocaleString('es-CL') + '</strong></div>' +
+                '<div class="med-unit-stat"><span>Prom/mes</span><strong>' + selUnit.avg + ' m³</strong></div>' +
+                '<div class="med-unit-stat"><span>2024</span><strong style="color:#38BDF8;">' + fmtM3(selUnit.s24) + '</strong></div>' +
+                '<div class="med-unit-stat"><span>2025</span><strong style="color:#F59E0B;">' + fmtM3(selUnit.s25) + '</strong></div>' +
+                '<div class="med-unit-stat"><span>2026</span><strong style="color:#7CE089;">' + fmtM3(selUnit.s26) + '</strong></div>' +
+              '</div>' +
+              buildUnitMeterBarsSvg(periods, selUnit.h || [], { width: 520, height: 145 })
+            : '<p class="muted-text">Busca o haz clic en una unidad para ver su consumo mes a mes.</p>') +
+        '</div>' +
+      '</div>';
+
+    wrap.querySelectorAll('[data-mcm]').forEach((b) => {
+      b.addEventListener('click', () => { state.medChartMode = b.getAttribute('data-mcm'); renderMedidoresPanel(g); });
+    });
+    wrap.querySelectorAll('[data-mat]').forEach((b) => {
+      b.addEventListener('click', () => { state.medAlertTab = b.getAttribute('data-mat'); renderMedidoresPanel(g); });
+    });
+    wrap.querySelectorAll('[data-med-pick]').forEach((el) => {
+      el.addEventListener('click', () => { state.medSelectedUnit = el.getAttribute('data-med-pick'); renderMedidoresPanel(g); });
+    });
+    const uSearch = $('input-med-unit-search');
+    if (uSearch) {
+      const applyUnit = () => {
+        const hit = findMeterUnitRecord(g, uSearch.value);
+        if (hit && hit.u !== state.medSelectedUnit) {
+          state.medSelectedUnit = hit.u;
+          renderMedidoresPanel(g);
+        }
+      };
+      uSearch.addEventListener('change', applyUnit);
+      uSearch.addEventListener('keyup', (ev) => { if (ev.key === 'Enter') applyUnit(); });
+    }
+    if (state.medChartMode === 'seasonal') {
+      wireYoYTooltips(wrap, yoyM3, (v) => fmtM3(v));
+    } else if (state.medChartMode === 'price') {
+      const closed = meses.filter((m) => !m.parcial && m.gas > 0 && m.vm3 > 0);
+      const tip = wrap.querySelector('[data-px-tip]');
+      wrap.querySelectorAll('[data-px-i]').forEach((hit) => {
+        const m = closed[Number(hit.getAttribute('data-px-i'))];
+        if (!m || !tip) return;
+        hit.addEventListener('mouseenter', () => { tip.innerHTML = formatPxTip(m); });
+        hit.addEventListener('click', () => { tip.innerHTML = formatPxTip(m); });
+      });
+    } else {
+      const resFloors = (med.pisos || []).filter((f) => f.piso >= 2).sort((a, b) => a.piso - b.piso);
+      const tip = wrap.querySelector('[data-fl-tip]');
+      wrap.querySelectorAll('[data-fl-i]').forEach((hit) => {
+        const f = resFloors[Number(hit.getAttribute('data-fl-i'))];
+        if (!f || !tip) return;
+        hit.addEventListener('mouseenter', () => { tip.innerHTML = formatFloorTip(f); });
+        hit.addEventListener('click', () => { tip.innerHTML = formatFloorTip(f); });
+      });
+    }
+  }
+
+  function parseKastorMinutaWorkbook(wb, filename) {
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    let ym = '';
+    const fnM = String(filename || '').match(/(\d{4})(\d{2})\.xlsx?$/i);
+    if (fnM) ym = fnM[1] + '-' + fnM[2];
+    if (!ym) {
+      for (let i = 0; i < Math.min(12, rows.length); i++) {
+        const pm = String(rows[i][0] || '').match(/(\d{1,2})\/(\d{4})/);
+        if (pm) { ym = pm[2] + '-' + String(Number(pm[1])).padStart(2, '0'); break; }
+      }
+    }
+    if (!ym) return null;
+    const TOP_MAP = {
+      'GASTOS ADMINISTRACION': 'adm', 'GASTOS DE ADMINISTRACION': 'adm',
+      'GASTOS MANTENCION': 'mant', 'GASTOS DE MANTENCION': 'mant',
+      'GAS CARGO COMUN': 'gas30',
+      'GASTOS REPARACION E INSTALACION': 'rep', 'GASTOS REPARACIONES E INSTALACIONES': 'rep',
+      'GASTOS USO Y CONSUMO': 'uso', 'GASTOS GENERALES': 'gen',
+    };
+    const FIXED_RE = /sueldo|imposicion|honorario|c\.g\.e|cge|agua calderas|agua multiuso|seguro|ascensor|gas cargo|adelanto|leyes sociales|servicio de gastos comunes|correos de chile/i;
+    let totalGC = 0, totalFondos = 0, inFondos = false;
+    let cge = 0, agua = 0, comb = 0, asc = 0, seg = 0, hon = 0, suel = 0;
+    const cats = { adm: 0, mant: 0, gas30: 0, rep: 0, uso: 0, gen: 0 };
+    const picos = [];
+    for (let i = 10; i < rows.length; i++) {
+      const r = rows[i];
+      const lbl = String(r[0] || '').replace(/\s+/g, ' ').trim();
+      if (!lbl) continue;
+      const up = cfNormStrict(lbl);
+      const val = Number(r[4] || 0);
+      if (up.includes('TOTAL GASTO COM')) { totalGC = Math.round(val); continue; }
+      if (up.includes('DETALLE DE FONDOS')) { inFondos = true; continue; }
+      if (up.includes('TOTAL A COBRAR')) continue;
+      if (inFondos) { if (up !== 'FONDO' && val > 0) totalFondos += Math.round(val); continue; }
+      if (String(r[1] || '').trim() !== '' || String(r[2] || '').trim() !== '') continue;
+      if (Object.prototype.hasOwnProperty.call(TOP_MAP, up)) { cats[TOP_MAP[up]] += Math.round(val); continue; }
+      const l = lbl.toLowerCase();
+      if (l.includes('c.g.e') || l.includes('cge') || l.includes('electricidad')) cge += val;
+      else if (l.includes('agua calderas') || l.startsWith('agua ') || l.includes('essbio')) agua += val;
+      else if (l.includes('combustible') || l.includes('petroleo') || l.includes('diesel')) comb += val;
+      else if (l.includes('ascensor')) asc += val;
+      else if (l.includes('seguro')) seg += val;
+      else if (l.includes('honorario') && l.includes('admin')) hon += val;
+      else if (/sueldo|imposicion|adelanto|aguinaldo|finiquito|bono|reemplazo|turno extraordinario/.test(l)) suel += val;
+      if (val >= 450000 && !FIXED_RE.test(lbl) && !/gas calderas/i.test(lbl)) picos.push({ s: lbl, m: Math.round(val) });
+    }
+    picos.sort((a, b) => b.m - a.m);
+    if (!totalGC) totalGC = cats.adm + cats.mant + cats.gas30 + cats.rep + cats.uso + cats.gen;
+    return {
+      p: ym, gc: totalGC, fnd: totalFondos,
+      adm: cats.adm, mant: cats.mant, gas30: cats.gas30, rep: cats.rep, uso: cats.uso, gen: cats.gen,
+      cge: Math.round(cge), agua: Math.round(agua), comb: Math.round(comb),
+      asc: Math.round(asc), seg: Math.round(seg), hon: Math.round(hon), suel: Math.round(suel),
+      picos: picos.slice(0, 3),
+    };
+  }
+
+  function parseKastorMedidoresWorkbook(wb, filename) {
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    const fnM = String(filename || '').match(/(\d{1,2})_(\d{4})/);
+    if (!fnM) return null;
+    const ym = fnM[2] + '-' + String(Number(fnM[1])).padStart(2, '0');
+    let gas = 0, gAc = 0, gCf = 0, totalM3 = 0, vm3 = 0, hdrRow = -1;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const c0 = cfNormStrict(r[0]);
+      if (c0 === 'TOTALES' && i < 20) { gAc = Number(r[2] || 0); gCf = Number(r[4] || 0); gas = Number(r[9] || 0); }
+      if (c0 === 'TOTAL M3 CONSUMIDOS') totalM3 = Number(r[1] || 0);
+      if (c0 === 'VALOR M3') vm3 = Number(r[1] || 0);
+      if (c0 === 'UNIDAD' && cfNormStrict(r[1]).includes('LECTURA')) { hdrRow = i; break; }
+    }
+    const readings = {};
+    let act = 0, zero = 0, sumM3 = 0;
+    if (hdrRow >= 0) {
+      for (let i = hdrRow + 1; i < rows.length; i++) {
+        const r = rows[i];
+        const rawU = String(r[0] || '').trim();
+        if (!rawU || /^totales$/i.test(rawU)) continue;
+        const u = rawU.replace(/^depto\.?\s*/i, '').trim();
+        const m3 = Math.round(Number(r[3] || 0));
+        const curr = Math.round(Number(r[2] || 0));
+        readings[u] = { m3, curr };
+        sumM3 += m3;
+        if (m3 > 0) act++; else zero++;
+      }
+    }
+    return { p: ym, m3: Math.round(totalM3 || sumM3), vm3: Math.round(vm3), gas: Math.round(gas), gAc: Math.round(gAc), gCf: Math.round(gCf), act, zero, readings };
+  }
+
+  function mergeKastorMinutasIntoGemelo(g, parsedList) {
+    if (!g.finanzasGC) g.finanzasGC = { plataforma: 'Kastor', meses: [], unidades: [] };
+    const fin = g.finanzasGC;
+    if (!fin.egresosHistorico) fin.egresosHistorico = { fuente: 'Minutas Kastor', anual: {}, meses: [] };
+    const map = {};
+    (fin.egresosHistorico.meses || []).forEach((m) => { map[m.p] = m; });
+    parsedList.forEach((m) => { if (m && m.p) map[m.p] = m; });
+    const sorted = Object.keys(map).sort().map((k) => map[k]);
+    fin.egresosHistorico.meses = sorted;
+    fin.egresosHistorico.fuente = sorted.length + ' Minutas Kastor (' + sorted[0].p + ' a ' + sorted[sorted.length - 1].p + ')';
+    const anual = {};
+    sorted.forEach((m) => {
+      const yr = m.p.slice(0, 4);
+      if (!anual[yr]) anual[yr] = { meses: 0, totalGC: 0, promGC: 0, totalFondos: 0, cge: 0, promCge: 0, agua: 0, promAgua: 0 };
+      anual[yr].meses++;
+      anual[yr].totalGC += m.gc;
+      anual[yr].totalFondos += m.fnd;
+      anual[yr].cge += m.cge;
+      anual[yr].agua += m.agua;
+    });
+    Object.keys(anual).forEach((yr) => {
+      const n = anual[yr].meses || 1;
+      anual[yr].promGC = Math.round(anual[yr].totalGC / n);
+      anual[yr].promCge = Math.round(anual[yr].cge / n);
+      anual[yr].promAgua = Math.round(anual[yr].agua / n);
+    });
+    fin.egresosHistorico.anual = anual;
+    const catDefs = [
+      { k: 'adm', categoria: 'Administración y Personal' },
+      { k: 'uso', categoria: 'Uso y Consumo (Luz/Agua/Comb.)' },
+      { k: 'mant', categoria: 'Mantenciones y Seguro' },
+      { k: 'gas30', categoria: 'Gas Cargo Común (30%)' },
+      { k: 'gen', categoria: 'Gastos Generales y Caja Chica' },
+      { k: 'rep', categoria: 'Reparaciones e Instalaciones' },
+    ];
+    const grand = sorted.reduce((a, x) => a + x.gc, 0) || 1;
+    fin.egresosResumen = catDefs.map((cd) => {
+      const tot = sorted.reduce((a, x) => a + Number(x[cd.k] || 0), 0);
+      return { categoria: cd.categoria, montoTotal: tot, promedioMensual: Math.round(tot / sorted.length), pct: Math.round((tot / grand) * 1000) / 10 };
+    }).sort((a, b) => b.montoTotal - a.montoTotal);
+    const medGasMap = {};
+    ((fin.medidores && fin.medidores.meses) || []).forEach((m) => { medGasMap[m.p] = m.gas || 0; });
+    fin.serviciosBasicosMensual = sorted.map((m) => ({
+      periodo: m.p, electricidad: m.cge, agua: m.agua, gas: m.gas30,
+      gasTotal100: medGasMap[m.p] || 0, combustible: m.comb, total: m.cge + m.agua + m.gas30 + m.comb,
+    }));
+    const prevCompat = {};
+    (fin.meses || []).forEach((m) => { prevCompat[m.periodo] = m; });
+    fin.meses = sorted.map((m) => {
+      const old = prevCompat[m.p];
+      const cob = m.gc + m.fnd;
+      return old
+        ? Object.assign({}, old, { totalEgresos: m.gc, totalFondos: m.fnd })
+        : { periodo: m.p, etiqueta: m.p, totalEmitidoMes: cob, totalEgresos: m.gc, totalFondos: m.fnd, totalCobrado: cob, totalPagado: 0, totalSaldoPendiente: 0, tasaRecaudacionPct: 0, unidadesAlDia: 0, unidadesMora1: 0, unidadesMora2: 0, unidadesMora3Plus: 0 };
+    });
+    fin.actualizadoEn = new Date().toISOString().slice(0, 10);
+    return sorted.length;
+  }
+
+  function mergeKastorMedidoresIntoGemelo(g, parsedList) {
+    if (!g.finanzasGC) g.finanzasGC = { plataforma: 'Kastor', meses: [], unidades: [] };
+    const fin = g.finanzasGC;
+    if (!fin.medidores) fin.medidores = { tipo: 'Agua Caliente', regla: '70% Agua Caliente / 30% Cargo Fijo GC', fuente: 'Planillas Kastor', periodos: [], meses: [], pisos: [], unidades: [] };
+    const med = fin.medidores;
+    const oldPeriods = med.periodos || [];
+    const mMap = {};
+    (med.meses || []).forEach((m) => { mMap[m.p] = m; });
+    const uMap = {};
+    (med.unidades || []).forEach((u) => {
+      uMap[u.u] = { l: u.l || 0, byP: {} };
+      oldPeriods.forEach((p, idx) => { uMap[u.u].byP[p] = (u.h && u.h[idx]) || 0; });
+    });
+    parsedList.forEach((pm) => {
+      if (!pm || !pm.p) return;
+      mMap[pm.p] = { p: pm.p, m3: pm.m3, vm3: pm.vm3, gas: pm.gas, gAc: pm.gAc, gCf: pm.gCf, act: pm.act, zero: pm.zero };
+      Object.keys(pm.readings || {}).forEach((u) => {
+        if (!uMap[u]) uMap[u] = { l: 0, byP: {} };
+        uMap[u].byP[pm.p] = pm.readings[u].m3;
+        if (pm.readings[u].curr > 0) uMap[u].l = pm.readings[u].curr;
+      });
+    });
+    const newPeriods = Object.keys(mMap).sort();
+    med.periodos = newPeriods;
+    med.meses = newPeriods.map((p) => mMap[p]);
+    const flAgg = {};
+    med.unidades = Object.keys(uMap).sort().map((u) => {
+      const h = newPeriods.map((p) => Number(uMap[u].byP[p] || 0));
+      let s24 = 0, s25 = 0, s26 = 0;
+      newPeriods.forEach((p, idx) => {
+        if (p.startsWith('2024-')) s24 += h[idx];
+        else if (p.startsWith('2025-')) s25 += h[idx];
+        else if (p.startsWith('2026-')) s26 += h[idx];
+      });
+      const tot = h.reduce((a, b) => a + b, 0);
+      const avg = Math.round((tot / Math.max(1, newPeriods.length)) * 10) / 10;
+      let zc = 0;
+      for (let i = h.length - 1; i >= 0; i--) { if (h[i] === 0) zc++; else break; }
+      const isRes = /^\d{3,4}$/.test(u);
+      const st = tot === 0 ? 'sin_uso' : (((isRes || u === 'Lavanderia') && zc >= 6) ? 'trabado' : ((isRes && s26 >= 75) ? 'alto' : 'ok'));
+      const piso = isRes ? Math.floor(Number(u) / 100) : 1;
+      if (isRes) {
+        if (!flAgg[piso]) flAgg[piso] = { piso, n: 0, m24: 0, m25: 0, m26: 0 };
+        flAgg[piso].n++; flAgg[piso].m24 += s24; flAgg[piso].m25 += s25; flAgg[piso].m26 += s26;
+      }
+      return { u, p: piso, l: uMap[u].l, s24, s25, s26, avg, zc, st, h };
+    });
+    med.pisos = Object.keys(flAgg).map(Number).sort((a, b) => a - b).map((fl) => {
+      const f = flAgg[fl];
+      const tot = f.m24 + f.m25 + f.m26;
+      return { piso: fl, n: f.n, m24: f.m24, m25: f.m25, m26: f.m26, avgMes: Math.round((tot / Math.max(1, newPeriods.length)) * 10) / 10, avgUnMes: Math.round((tot / Math.max(1, newPeriods.length * f.n)) * 100) / 100 };
+    });
+    med.fuente = newPeriods.length + ' meses (' + newPeriods[0] + ' a ' + newPeriods[newPeriods.length - 1] + ')';
+    return newPeriods.length;
+  }
+
   function renderTabFinanzas() {
     const g = getCurrentGemelo();
     renderControlLiveFinanzas(g);
     renderPreEmisionPanel(g);
     renderConveniosPanel(g);
+    renderMedidoresPanel(g);
     const ctrlFin = findControlDataForGemelo(g);
     const fin = g.finanzasGC;
     const ctrlWrap = $('finanzas-chart-controls');
     const egrWrap = $('finanzas-egresos-wrap');
-    if (egrWrap) egrWrap.innerHTML = renderEgresosPanelHtml(g, ctrlFin, false);
+    const renderedHistEgr = renderEgresosHistoricoDashboard(g, ctrlFin);
+    if (!renderedHistEgr && egrWrap) egrWrap.innerHTML = renderEgresosPanelHtml(g, ctrlFin, false);
 
     if (!fin || !Array.isArray(fin.meses) || fin.meses.length === 0) {
       $('select-fin-month').innerHTML = '<option value="">Sin datos</option>';
@@ -4020,13 +4989,23 @@
     sel.value = activePer;
 
     const pm = fin.meses.find((m) => m.periodo === activePer) || fin.meses[fin.meses.length - 1];
-    $('finanzas-kpis').innerHTML = [
-      { l: 'Emitido del Mes', v: fmtClp(pm.totalEmitidoMes), s: (fin.totalUnidadesFinancieras || 0) + ' unidades financieras' },
-      { l: 'Total Cobrado (c/saldo)', v: fmtClp(pm.totalCobrado), s: 'Egresos reales: ' + fmtClp(pm.totalEgresos) },
-      { l: 'Recaudado / Pagado', v: fmtClp(pm.totalPagado), s: 'Eficacia cobro: ' + (pm.tasaRecaudacionPct || 0) + '%' },
-      { l: 'Saldo Pendiente', v: fmtClp(pm.totalSaldoPendiente), s: (pm.unidadesMora3Plus || 0) + ' unidades con ≥3 meses mora' },
-      { l: 'Suma Prorrateo', v: (fin.sumaProrrateoPct || 0) + '%', s: 'Al día: ' + (pm.unidadesAlDia || 0) + ' · En mora: ' + ((pm.unidadesMora1 || 0) + (pm.unidadesMora2 || 0) + (pm.unidadesMora3Plus || 0)) },
-    ].map((k) => '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val" style="font-size:1.3rem;">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>').join('');
+    const hasUnitFin = Array.isArray(fin.unidades) && fin.unidades.length > 0;
+    $('finanzas-kpis').innerHTML = (hasUnitFin
+      ? [
+          { l: 'Emitido del Mes', v: fmtClp(pm.totalEmitidoMes), s: (fin.totalUnidadesFinancieras || 0) + ' unidades financieras' },
+          { l: 'Total Cobrado (c/saldo)', v: fmtClp(pm.totalCobrado), s: 'Egresos reales: ' + fmtClp(pm.totalEgresos) },
+          { l: 'Recaudado / Pagado', v: fmtClp(pm.totalPagado), s: 'Eficacia cobro: ' + (pm.tasaRecaudacionPct || 0) + '%' },
+          { l: 'Saldo Pendiente', v: fmtClp(pm.totalSaldoPendiente), s: (pm.unidadesMora3Plus || 0) + ' unidades con ≥3 meses mora' },
+          { l: 'Suma Prorrateo', v: (fin.sumaProrrateoPct || 0) + '%', s: 'Al día: ' + (pm.unidadesAlDia || 0) + ' · En mora: ' + ((pm.unidadesMora1 || 0) + (pm.unidadesMora2 || 0) + (pm.unidadesMora3Plus || 0)) },
+        ]
+      : [
+          { l: 'Gasto Común del Mes', v: fmtClp(pm.totalEgresos || pm.totalEmitidoMes), s: (fin.totalUnidadesFinancieras || 0) + ' unidades · ' + (fin.plataforma || 'Kastor') },
+          { l: 'Fondos del Mes', v: fmtClp(pm.totalFondos || 0), s: 'Según minuta del período' },
+          { l: 'Total a Cobrar', v: fmtClp(pm.totalCobrado || pm.totalEmitidoMes), s: 'GC + Fondos emitidos' },
+          { l: 'Meses Históricos', v: fin.meses.length + ' meses', s: fin.meses[0].periodo + ' → ' + fin.meses[fin.meses.length - 1].periodo },
+          { l: 'Detalle Morosidad', v: 'Pendiente', s: 'Sube reporte de deuda para activar mora' },
+        ]
+    ).map((k) => '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val" style="font-size:1.3rem;">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>').join('');
 
     if (ctrlWrap) {
       ctrlWrap.innerHTML =
@@ -9717,6 +10696,62 @@
       }
       return snap;
     };
+
+    const inpFinKastorMin = $('input-fin-kastor-minutas');
+    if (inpFinKastorMin) {
+      inpFinKastorMin.addEventListener('change', async (ev) => {
+        const files = Array.from(ev.target.files || []);
+        ev.target.value = '';
+        const g = getCurrentGemelo();
+        const msgEl = $('fin-kastor-minuta-msg');
+        if (!files.length || !g || typeof XLSX === 'undefined') return;
+        if (msgEl) { msgEl.textContent = 'Procesando ' + files.length + ' minuta(s) Kastor...'; msgEl.classList.remove('hidden'); }
+        try {
+          const parsed = [];
+          for (const f of files) {
+            const buf = await f.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array' });
+            const item = parseKastorMinutaWorkbook(wb, f.name);
+            if (item) parsed.push(item);
+          }
+          if (!parsed.length) throw new Error('No se detectaron minutas Kastor válidas (ej. Minuta_Comunidad_..._202611.xlsx).');
+          const totalM = mergeKastorMinutasIntoGemelo(g, parsed);
+          persistLocalGemelo(g);
+          renderTabFinanzas();
+          if (msgEl) msgEl.textContent = '✓ ' + parsed.length + ' minuta(s) incorporadas (' + totalM + ' meses totales). Recuerda pulsar "💾 Guardar Cambios" para sincronizar a la nube.';
+        } catch (err) {
+          if (msgEl) msgEl.textContent = 'Error: ' + err.message;
+        }
+      });
+    }
+
+    const inpFinKastorMed = $('input-fin-kastor-medidores');
+    if (inpFinKastorMed) {
+      inpFinKastorMed.addEventListener('change', async (ev) => {
+        const files = Array.from(ev.target.files || []);
+        ev.target.value = '';
+        const g = getCurrentGemelo();
+        const msgEl = $('fin-kastor-med-msg');
+        if (!files.length || !g || typeof XLSX === 'undefined') return;
+        if (msgEl) { msgEl.textContent = 'Procesando ' + files.length + ' planilla(s) de medidores...'; msgEl.classList.remove('hidden'); }
+        try {
+          const parsed = [];
+          for (const f of files) {
+            const buf = await f.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array' });
+            const item = parseKastorMedidoresWorkbook(wb, f.name);
+            if (item) parsed.push(item);
+          }
+          if (!parsed.length) throw new Error('No se detectaron planillas de medidores Kastor (ej. Planilla_Medidores_11_2026.xls).');
+          const totalM = mergeKastorMedidoresIntoGemelo(g, parsed);
+          persistLocalGemelo(g);
+          renderTabFinanzas();
+          if (msgEl) msgEl.textContent = '✓ ' + parsed.length + ' planilla(s) incorporadas (' + totalM + ' meses totales). Recuerda pulsar "💾 Guardar Cambios" para sincronizar a la nube.';
+        } catch (err) {
+          if (msgEl) msgEl.textContent = 'Error: ' + err.message;
+        }
+      });
+    }
 
     const inpFinCfExcel = $('input-fin-cf-excel');
     if (inpFinCfExcel) {

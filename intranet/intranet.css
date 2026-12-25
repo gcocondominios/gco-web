@@ -1687,3 +1687,123 @@ input[type="checkbox"], input[type="radio"] {
   max-height: 110px;
   resize: vertical;
 }
+
+/* === Histórico Egresos (2024–2026) y Medidores de Agua Caliente === */
+.hist-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.hist-chart-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(7, 13, 20, 0.58);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.hist-tooltip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: rgba(11, 26, 19, 0.78);
+  border: 1px solid rgba(124, 224, 137, 0.22);
+  font-size: 0.8rem;
+  color: var(--text-main, #E8F5EC);
+}
+.hist-picos-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+.hist-pico-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(11, 26, 19, 0.55);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+.hist-pico-row strong {
+  color: #FDE68A;
+  white-space: nowrap;
+}
+.med-alert-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(11, 26, 19, 0.55);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.med-alert-row:hover,
+.med-alert-row.active {
+  border-color: rgba(124, 224, 137, 0.55);
+  background: rgba(22, 58, 43, 0.65);
+}
+.med-unit-inspector {
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(7, 13, 20, 0.58);
+  border: 1px solid var(--border);
+}
+.med-unit-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.med-unit-stat {
+  flex: 1 1 82px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(11, 26, 19, 0.72);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+}
+.med-unit-stat strong {
+  display: block;
+  font-size: 0.96rem;
+  color: #fff;
+  margin-top: 2px;
+}
+.hist-svg-hit {
+  cursor: pointer;
+}
+.hist-svg-hit:hover {
+  fill: rgba(124, 224, 137, 0.08);
+}
+.med-u360-box {
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(7, 13, 20, 0.58);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  margin-bottom: 12px;
+}
+@media (max-width: 720px) {
+  .hist-tooltip-bar {
+    gap: 6px 10px;
+    font-size: 0.75rem;
+  }
+  .med-unit-stat {
+    flex: 1 1 44%;
+  }
+}

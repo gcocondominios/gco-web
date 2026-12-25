@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261225a">
+  <link rel="stylesheet" href="intranet.css?v=20261225b">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -450,10 +450,34 @@
           <div class="card-head">
             <div>
               <h2>Estructura de Egresos y Servicios Básicos</h2>
-              <p>Desglose histórico por categoría (ComunidadFeliz) combinado con pulso vivo de GCO Control</p>
+              <p>Desglose histórico por categoría, comparativo anual (2024–2026) y pulso vivo de GCO Control</p>
+            </div>
+            <div class="row-actions" style="flex-wrap:wrap;gap:6px;">
+              <label class="btn-ghost btn-sm" style="cursor:pointer;" title="Importar una o varias Minutas mensuales Kastor (.xlsx/.xls) para actualizar los gráficos históricos">
+                📥 Importar Minutas Kastor
+                <input type="file" id="input-fin-kastor-minutas" accept=".xlsx,.xls" multiple class="hidden">
+              </label>
             </div>
           </div>
+          <div id="fin-kastor-minuta-msg" class="muted-text hidden" style="font-size:0.8rem;margin:-4px 0 10px;"></div>
           <div id="finanzas-egresos-wrap"></div>
+        </div>
+
+        <div id="finanzas-medidores-card" class="panel-card hidden" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h2>🔥💧 Consumo de Medidores — Agua Caliente y Gas</h2>
+              <p id="medidores-subtitle">Evolución mensual (m³), costo unitario $/m³, mapa por piso y alertas de medidores trabados o atípicos</p>
+            </div>
+            <div class="row-actions" style="flex-wrap:wrap;gap:6px;">
+              <label class="btn-emerald btn-sm" style="cursor:pointer;" title="Importar Planillas de Medidores Kastor (.xls/.xlsx) para actualizar el histórico">
+                📥 Importar Planillas Medidores
+                <input type="file" id="input-fin-kastor-medidores" accept=".xlsx,.xls" multiple class="hidden">
+              </label>
+            </div>
+          </div>
+          <div id="fin-kastor-med-msg" class="muted-text hidden" style="font-size:0.8rem;margin:-4px 0 10px;"></div>
+          <div id="finanzas-medidores-wrap"></div>
         </div>
 
         <div class="panel-card" style="margin-bottom:16px;">
@@ -938,7 +962,7 @@
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
-  <script src="building3d.js?v=20261225a"></script>
-  <script src="intranet.js?v=20261225a"></script>
+  <script src="building3d.js?v=20261225b"></script>
+  <script src="intranet.js?v=20261225b"></script>
 </body>
 </html>
