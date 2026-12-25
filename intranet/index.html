@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261225d">
+  <link rel="stylesheet" href="intranet.css?v=20261225e">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -23,7 +23,7 @@
       <div class="login-brand">
         <img src="../img/logo.png" alt="GCO" class="login-logo" onerror="this.style.display='none'">
         <div>
-          <span class="badge-pill">Acceso Restringido · Rol Admin</span>
+          <span class="badge-pill">Acceso Restringido · Admin / GGCC</span>
           <h1>GCO Intranet</h1>
           <p>Gemelos Digitales, Planos y Memoria Técnica</p>
         </div>
@@ -39,8 +39,8 @@
 
       <form id="login-form" class="login-form">
         <label class="field">
-          <span>Correo Administrador</span>
-          <input type="email" id="login-email" autocomplete="username" placeholder="admin@gcoadmin.cl" required>
+          <span>Correo (Admin o GGCC)</span>
+          <input type="email" id="login-email" autocomplete="username" placeholder="gco.condominios@gmail.com" required>
         </label>
         <label class="field">
           <span>Contraseña</span>
@@ -110,6 +110,7 @@
       </div>
 
       <div class="topbar-right">
+        <span id="role-ggcc-pill" class="badge-pill badge-blue hidden" title="Rol acotado a Gasto Común, Morosidad, Conciliación y Calendario">👤 Rol GGCC</span>
         <span id="cloud-sync-pill" class="badge-pill badge-muted" title="Sincronización automática en la nube (Google Sheets)">☁️ Nube OK</span>
         <button type="button" id="btn-cloud-backup" class="btn-ghost btn-sm" title="Ver y crear respaldos completos en Google Drive (celular y notebook)">☁️ Respaldos</button>
         <button type="button" id="btn-ai-assistant" class="btn-ghost btn-sm" title="Asistente IA documental entrenado con las carpetas y documentos de tus comunidades">🤖 Consultar IA</button>
@@ -140,6 +141,23 @@
           </div>
         </div>
         <div id="cartera-priority-list" class="priority-list"></div>
+      </section>
+
+      <section id="cartera-bot-bridge-panel" class="panel-card" style="margin-bottom:16px;">
+        <div class="card-head">
+          <div>
+            <h2>💬 Puente Bot WhatsApp — Tickets, Avisos y Antigüedad de Deudas</h2>
+            <p>Sincronización directa desde la planilla y Drive del Bot (<strong>0 cambios al Bot / Meta</strong>). Revisa tickets pendientes, cierra casos, pasa alertas OP a GCO App y mantén al día las deudas.</p>
+          </div>
+          <div class="row-actions" style="flex-wrap:wrap;gap:6px;">
+            <button type="button" id="btn-bot-publish-aviso" class="btn-ghost btn-sm">📢 Publicar Aviso</button>
+            <button type="button" id="btn-bot-refresh" class="btn-emerald btn-sm">🔄 Actualizar Bot WSP</button>
+          </div>
+        </div>
+        <div id="bot-bridge-kpis" class="kpi-strip" style="margin-bottom:12px;"></div>
+        <div id="bot-bridge-body">
+          <p class="muted-text">Pulsa <strong>Actualizar Bot WSP</strong> o espera la carga automática para consultar el estado en vivo.</p>
+        </div>
       </section>
 
       <section class="cartera-grid">
@@ -205,6 +223,7 @@
               <option value="equipos">⚙️ Equipos GCO App</option>
               <option value="mensual">🔄 Ciclo Mensual</option>
               <option value="legal">🛡️ Seguros / Asamblea / Convenios</option>
+              <option value="rrhh">🏖️ RRHH / Vacaciones</option>
             </select>
             <button type="button" id="btn-ccal-prev" class="btn-ghost btn-sm" title="Mes anterior">◀</button>
             <span id="ccal-month-label" class="badge-pill badge-blue">--</span>
@@ -972,6 +991,6 @@
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
   <script src="building3d.js?v=20261225d"></script>
-  <script src="intranet.js?v=20261225d"></script>
+  <script src="intranet.js?v=20261225e"></script>
 </body>
 </html>

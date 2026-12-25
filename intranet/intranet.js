@@ -126,6 +126,8 @@
     checkpointMonth: new Date().toISOString().slice(0, 7),
     preEmisionMonth: new Date().toISOString().slice(0, 7),
     aiChatHistory: {},
+    botBridge: null,
+    botBridgeLoading: false,
   };
 
   const CARTERA_CHECKPOINT_ITEMS = [
@@ -232,12 +234,38 @@
     }
   }
 
+  function isGgccRole() {
+    return Boolean(state.user && norm(state.user.rol) === 'ggcc');
+  }
+
+  function applyRolePermissionsUi() {
+    const ggcc = isGgccRole();
+    const rolePill = $('role-ggcc-pill');
+    if (rolePill) rolePill.classList.toggle('hidden', !ggcc);
+    const hideIds = [
+      'btn-cloud-backup', 'btn-cartera-backup', 'btn-briefing-cfg',
+      'btn-new-gemelo', 'btn-import-seed', 'btn-cartera-audit',
+      'btn-open-comunicados', 'btn-enter-asamblea-full', 'btn-bot-publish-aviso',
+      'btn-export-audit-folder',
+    ];
+    hideIds.forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.toggle('hidden', ggcc);
+    });
+    const restrictedTabs = ['planos', 'ficha', 'operacion', 'bitacora', 'asamblea', 'directorio'];
+    document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+      const t = btn.getAttribute('data-tab');
+      btn.classList.toggle('hidden', ggcc && restrictedTabs.indexOf(t) !== -1);
+    });
+  }
+
   function getSavedAdminSession() {
     try {
       const raw = localStorage.getItem(SESSION_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.token && parsed.user && norm(parsed.user.rol) === 'admin') {
+      const rol = parsed && parsed.user ? norm(parsed.user.rol) : '';
+      if (parsed && parsed.token && (rol === 'admin' || rol === 'ggcc')) {
         if (isTokenExpiredClient(parsed.token)) {
           localStorage.removeItem(SESSION_KEY);
           return null;
@@ -281,8 +309,9 @@
         if (!res || !res.ok) {
           throw new Error((res && res.error) || 'Credenciales incorrectas.');
         }
-        if (!res.user || norm(res.user.rol) !== 'admin') {
-          throw new Error('Acceso denegado: la Intranet es exclusiva para rol Admin.');
+        const loginRol = res.user ? norm(res.user.rol) : '';
+        if (!res.user || (loginRol !== 'admin' && loginRol !== 'ggcc')) {
+          throw new Error('Acceso denegado: la Intranet es exclusiva para roles Admin y GGCC.');
         }
         state.token = res.token;
         state.user = res.user;
@@ -393,6 +422,7 @@
   async function enterShell() {
     $('view-login').classList.add('hidden');
     $('app-shell').classList.remove('hidden');
+    applyRolePermissionsUi();
     const urlParams = new URLSearchParams(window.location.search || '');
     const deepEdif = String(urlParams.get('edificio') || '').trim();
     const deepTab = String(urlParams.get('tab') || '').trim();
@@ -485,10 +515,14 @@
     }
 
     ensureBaseCommunitiesFromSnapshot();
+    applyRolePermissionsUi();
     populateQuickSelector();
     renderEcosystemBar();
     renderCartera();
     loadCfStatus();
+    if (state.backendSupportsIntranet) {
+      loadBotBridgeSummary();
+    }
     if (state.selectedId) {
       openBuilding(state.selectedId);
     }
@@ -1610,8 +1644,9 @@
     const customMonthlyKeys = new Set();
     customList.forEach((hito, cIdx) => {
       const freq = norm(hito.frecuencia || 'anual');
-      const esGas = Boolean(hito.esGas || isGasItem(hito.categoria, hito.titulo));
-      const lead = Number(hito.leadDays || getEventLeadDays(hito.categoria, hito.titulo));
+      const isRrhh = /rrhh|vacacion|personal|conserj|relevo/.test(norm(String(hito.categoria || '') + ' ' + String(hito.titulo || '')));
+      const esGas = Boolean(!isRrhh && (hito.esGas || isGasItem(hito.categoria, hito.titulo)));
+      const lead = Number(hito.leadDays || (isRrhh ? 30 : getEventLeadDays(hito.categoria, hito.titulo)));
       let iso = '';
       if (freq === 'mensual') {
         const day = Number(hito.diaMes || String(hito.fecha || '').slice(8, 10) || 1);
@@ -1637,7 +1672,7 @@
         edificioNombre: edName,
         titulo: hito.titulo,
         categoria: hito.categoria || 'Hito Comunidad',
-        catGroup: freq === 'mensual' ? 'mensual' : (esGas ? 'gas' : 'legal'),
+        catGroup: isRrhh ? 'rrhh' : (freq === 'mensual' ? 'mensual' : (esGas ? 'gas' : 'legal')),
         frecuencia: freq,
         fechaIso: iso,
         dayOfMonth: Number(iso.slice(8, 10)),
@@ -1715,7 +1750,7 @@
       const dayEvents = byDate[iso] || [];
       const isToday = iso === todayIso ? ' is-today' : '';
       const pillsHtml = dayEvents.slice(0, 4).map((ev) => {
-        const cls = ev.sev === 'crit' ? 'cal-pill-crit' : (ev.sev === 'gas' ? 'cal-pill-gas' : (ev.sev === 'warn' ? 'cal-pill-warn' : (ev.frecuencia === 'mensual' ? 'cal-pill-monthly' : 'cal-pill-ok')));
+        const cls = ev.sev === 'crit' ? 'cal-pill-crit' : (ev.catGroup === 'rrhh' ? 'cal-pill-rrhh' : (ev.sev === 'gas' ? 'cal-pill-gas' : (ev.sev === 'warn' ? 'cal-pill-warn' : (ev.frecuencia === 'mensual' ? 'cal-pill-monthly' : 'cal-pill-ok'))));
         const lbl = isPortfolio ? (ev.edificioId.split('-')[0] + ': ' + ev.titulo) : ev.titulo;
         return '<div class="cal-pill ' + cls + '" data-cal-ed="' + esc(ev.edificioId) + '" title="' + esc(ev.edificioNombre + ' · ' + ev.titulo + ' (' + ev.fechaIso + ') ' + (ev.nota || '')) + '">' + esc(lbl) + '</div>';
       }).join('') + (dayEvents.length > 4 ? ('<div class="muted-text" style="font-size:0.68rem;">+' + (dayEvents.length - 4) + ' más</div>') : '');
@@ -1947,6 +1982,7 @@
             '<option value="Certificación Anual"' + (cur.categoria === 'Certificación Anual' ? ' selected' : '') + '>📜 Certificación Anual (60d)</option>' +
             '<option value="Asamblea / Comité"' + (cur.categoria === 'Asamblea / Comité' ? ' selected' : '') + '>🏛️ Asamblea / Comité (60d)</option>' +
             '<option value="Seguro / Contrato"' + (cur.categoria === 'Seguro / Contrato' ? ' selected' : '') + '>🛡️ Seguro / Contrato (60d)</option>' +
+            '<option value="RRHH / Vacaciones"' + (cur.categoria === 'RRHH / Vacaciones' ? ' selected' : '') + '>🏖️ RRHH / Vacaciones (aviso 30d)</option>' +
             '<option value="Otro"' + (cur.categoria === 'Otro' ? ' selected' : '') + '>📌 Otro</option>' +
           '</select></label>' +
           '<label class="field"><span>Frecuencia</span><select name="frecuencia" id="cal-hito-freq">' +
@@ -1972,6 +2008,7 @@
       catEl.addEventListener('change', () => {
         if (catEl.value === 'Gas / SEC') leadEl.value = 155;
         else if (catEl.value === 'Ciclo Mensual') { leadEl.value = 5; if (freqEl) freqEl.value = 'mensual'; }
+        else if (catEl.value === 'RRHH / Vacaciones') { leadEl.value = 30; if (freqEl) freqEl.value = 'unico'; }
         else leadEl.value = 60;
       });
     }
@@ -2219,6 +2256,14 @@
     }
 
     renderAllBuildingTabs();
+    applyRolePermissionsUi();
+    if (isGgccRole()) {
+      const restricted = ['planos', 'ficha', 'operacion', 'bitacora', 'asamblea', 'directorio'];
+      if (restricted.indexOf(state.activeTab) !== -1 || state.activeTab === 'edificio') {
+        const finTab = document.querySelector('.tab-btn[data-tab="finanzas"]');
+        if (finTab) finTab.click();
+      }
+    }
   }
 
   function showCarteraView() {
@@ -3682,6 +3727,33 @@
     if (cfgBtn) cfgBtn.addEventListener('click', openControlBridgeModal);
   }
 
+  function lookupPrevYearInvoiceAmount(g, itemName, prevYearMes) {
+    const fin = g && g.finanzasGC;
+    const hist = fin && fin.egresosHistorico;
+    if (!hist || !Array.isArray(hist.meses) || !prevYearMes) return 0;
+    const pm = hist.meses.find((m) => m && m.p === prevYearMes);
+    if (!pm) return 0;
+    const nk = norm(itemName || '');
+    if (/cge|electric|luz/.test(nk)) return Number(pm.cge || pm.luz || 0);
+    if (/essbio|agua\s*potable|\bagua\b/.test(nk)) return Number(pm.agua || 0);
+    if (/gas|gassur|metrogas|lipigas|abastible/.test(nk)) {
+      const servMap = (fin.serviciosBasicosMensual || []).find((s) => s && s.periodo === prevYearMes);
+      return Number((servMap && servMap.gasTotal100) || (pm.gas30 ? Math.round(pm.gas30 / 0.3) : 0) || pm.gas || 0);
+    }
+    if (/ascensor|otis|schindler|tke|heavenward/.test(nk)) return Number(pm.asc || pm.ascensores || 0);
+    if (/combust|petroleo|diesel|generador/.test(nk)) return Number(pm.comb || 0);
+    if (/aseo|limpieza/.test(nk)) return Number(pm.aseo || 0);
+    if (/guardia|conserj|remun|sueldo|personal/.test(nk)) return Number(pm.suel || pm.rem || pm.remuneraciones || 0);
+    if (/seguro|poliza|póliza/.test(nk)) return Number(pm.seg || pm.seguros || 0);
+    if (/admin|gco|honorario/.test(nk)) return Number(pm.hon || pm.adm || pm.administracion || 0);
+    if (Array.isArray(pm.picos)) {
+      const tok = nk.split(/\s+/).filter((w) => w.length >= 4 && !/mantencion|servicio|cuota|mensual|edificio/.test(w));
+      const hit = pm.picos.find((pk) => tok.some((t) => norm(pk.s || '').indexOf(t) !== -1));
+      if (hit) return Number(hit.m || 0);
+    }
+    return 0;
+  }
+
   function renderPreEmisionPanel(g) {
     const wrap = $('finanzas-preemision-wrap');
     const monthInp = $('preemision-month');
@@ -3689,6 +3761,7 @@
     const mes = (monthInp && monthInp.value) || state.preEmisionMonth || new Date().toISOString().slice(0, 7);
     state.preEmisionMonth = mes;
     if (monthInp && !monthInp.value) monthInp.value = mes;
+    const prevYearMes = (Number(mes.slice(0, 4)) - 1) + mes.slice(4);
 
     if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
     if (!g.emergenciasChecklist.facturasRecurrentesInitialized && (!Array.isArray(g.emergenciasChecklist.facturasRecurrentes) || g.emergenciasChecklist.facturasRecurrentes.length === 0)) {
@@ -3745,6 +3818,7 @@
 
     let recibidas = 0;
     let alzasCrit = 0;
+    let alzasYoY = 0;
     const rowsHtml = list.map((item, idx) => {
       if (!item.porMes) item.porMes = {};
       const entry = item.porMes[mes] || {};
@@ -3754,6 +3828,7 @@
       const st = entry.estado || (ctrlMatch ? 'Recibida' : 'Pendiente');
       const mAct = Number(entry.montoActual || (ctrlMatch && ctrlMatch.montoActual) || 0);
       const mAnt = Number(entry.montoAnterior || (ctrlMatch && ctrlMatch.montoAnterior) || 0);
+      const mPrevYr = lookupPrevYearInvoiceAmount(g, item.nombre, prevYearMes);
       if (st === 'Recibida') recibidas++;
 
       let varHtml = '<span class="muted-text">--</span>';
@@ -3769,6 +3844,23 @@
         }
       }
 
+      let yoyHtml = '<span class="muted-text">--</span>';
+      if (mPrevYr > 0) {
+        if (mAct > 0) {
+          const pctYr = Math.round(((mAct - mPrevYr) / mPrevYr) * 1000) / 10;
+          if (pctYr > 20) {
+            alzasYoY++;
+            yoyHtml = '<div style="font-size:0.74rem;color:#cbd5e1;">' + fmtClp(mPrevYr) + '</div><span class="badge-pill badge-crit">🚨 +' + pctYr + '% vs año ant.</span>';
+          } else if (pctYr < -15) {
+            yoyHtml = '<div style="font-size:0.74rem;color:#cbd5e1;">' + fmtClp(mPrevYr) + '</div><span class="badge-pill">↓ ' + pctYr + '% vs año ant.</span>';
+          } else {
+            yoyHtml = '<div style="font-size:0.74rem;color:#cbd5e1;">' + fmtClp(mPrevYr) + '</div><span class="badge-pill badge-muted">' + (pctYr >= 0 ? '+' : '') + pctYr + '% YoY</span>';
+          }
+        } else {
+          yoyHtml = '<span class="muted-text" style="font-size:0.76rem;">Ref: ' + fmtClp(mPrevYr) + '</span>';
+        }
+      }
+
       return (
         '<tr>' +
           '<td><strong>' + esc(item.nombre) + '</strong>' + (ctrlMatch ? '<br><span class="badge-source">' + esc(ctrlMatch.fuente) + '</span>' : '') + '</td>' +
@@ -3776,6 +3868,7 @@
           '<td><input type="number" class="concil-select-unit pre-monto-act" data-pre-idx="' + idx + '" value="' + (mAct || '') + '" placeholder="$ Actual" style="width:115px;"></td>' +
           '<td><input type="number" class="concil-select-unit pre-monto-ant" data-pre-idx="' + idx + '" value="' + (mAnt || '') + '" placeholder="$ Mes ant." style="width:115px;"></td>' +
           '<td>' + varHtml + '</td>' +
+          '<td>' + yoyHtml + '</td>' +
           '<td><button type="button" class="btn-ghost btn-sm" data-pre-del="' + idx + '" title="Quitar cuenta fija">🗑️</button></td>' +
         '</tr>'
       );
@@ -3786,11 +3879,12 @@
       '<div class="preemision-summary">' +
         '<div><span class="badge-pill">' + recibidas + ' / ' + list.length + ' recibidas</span> ' +
         (faltantes > 0 ? ('<span class="badge-pill badge-warn">Faltan ' + faltantes + ' por recibir</span> ') : '<span class="badge-pill">✓ Lista completa para emitir GC</span> ') +
-        (alzasCrit > 0 ? ('<span class="badge-pill badge-crit">⚠️ ' + alzasCrit + ' alza(s) &gt; 20%</span>') : '') +
+        (alzasCrit > 0 ? ('<span class="badge-pill badge-crit">⚠️ ' + alzasCrit + ' alza(s) &gt; 20%</span> ') : '') +
+        (alzasYoY > 0 ? ('<span class="badge-pill badge-crit">🚨 ' + alzasYoY + ' alza(s) estacional(es) vs ' + esc(prevYearMes) + '</span>') : '') +
         '</div>' +
         '<button type="button" id="btn-pre-save-cloud" class="btn-emerald btn-sm">💾 Guardar Control Facturas</button>' +
       '</div>' +
-      '<div class="fin-table-wrap" style="max-height:320px;"><table class="fin-table"><thead><tr><th>Cuenta / Proveedor Fijo</th><th>Estado (' + esc(mes) + ')</th><th>Monto Actual (CLP)</th><th>Mes Anterior (CLP)</th><th>Variación</th><th></th></tr></thead><tbody>' +
+      '<div class="fin-table-wrap" style="max-height:320px;"><table class="fin-table"><thead><tr><th>Cuenta / Proveedor Fijo</th><th>Estado (' + esc(mes) + ')</th><th>Monto Actual (CLP)</th><th>Mes Anterior (CLP)</th><th>Var. Mensual</th><th>Mismo Mes Año Ant. (' + esc(prevYearMes) + ')</th><th></th></tr></thead><tbody>' +
       rowsHtml +
       '</tbody></table></div>';
 
@@ -4360,6 +4454,30 @@
     );
   }
 
+  function computeCruceMorosoCero(fin) {
+    if (!fin || !fin.medidores || !Array.isArray(fin.medidores.unidades) || !Array.isArray(fin.unidades)) return [];
+    const medUnitByKey = {};
+    fin.medidores.unidades.forEach((mu) => {
+      if (mu && mu.u) medUnitByKey[norm(String(mu.u).replace(/^depto\.?\s*/i, ''))] = mu;
+    });
+    const out = [];
+    fin.unidades.forEach((fu) => {
+      const uk = norm(String(fu.unidad || '').replace(/^depto\.?\s*/i, ''));
+      const mu = medUnitByKey[uk];
+      if (!mu || Number(mu.zc || 0) < 3) return;
+      const hKeys = Object.keys(fu.historial || {}).sort();
+      const lastH = hKeys.length ? fu.historial[hKeys[hKeys.length - 1]] : null;
+      const mm = lastH ? Number(hVal(lastH, 'mesesMora', 'mm') || 0) : 0;
+      const sp = lastH ? Number(hVal(lastH, 'saldoPendiente', 'sp') || 0) : 0;
+      const ca = lastH ? Number(hVal(lastH, 'capitalAtrasado', 'ca') || 0) : 0;
+      if (mm >= 3 && sp > 500) {
+        out.push({ u: mu.u, ca: ca || sp, mm, zc: mu.zc, l: mu.l });
+      }
+    });
+    out.sort((a, b) => b.ca - a.ca);
+    return out;
+  }
+
   function renderEgresosHistoricoDashboard(g, ctrlFin) {
     const wrap = $('finanzas-egresos-wrap');
     const fin = g && g.finanzasGC;
@@ -4412,40 +4530,7 @@
     });
     picosList.sort((a, b) => b.m - a.m);
 
-    // Cruce automático: Morosos Crónicos (>=3 cuotas) × Medidor en 0 (>=3 meses consecutivos)
-    const finUnitsList = (fin && Array.isArray(fin.unidades)) ? fin.unidades : [];
-    const medUnitByKey = {};
-    units.forEach((mu) => { medUnitByKey[norm(String(mu.u || '').replace(/^depto\.?\s*/i, ''))] = mu; });
-    const cruceMorosoCero = [];
-    finUnitsList.forEach((fu) => {
-      const uk = norm(String(fu.unidad || '').replace(/^depto\.?\s*/i, ''));
-      const mu = medUnitByKey[uk];
-      if (!mu || mu.zc < 3) return;
-      const hKeys = Object.keys(fu.historial || {}).sort();
-      const lastH = hKeys.length ? fu.historial[hKeys[hKeys.length - 1]] : null;
-      const mm = lastH ? Number(hVal(lastH, 'mesesMora', 'mm') || 0) : 0;
-      const sp = lastH ? Number(hVal(lastH, 'saldoPendiente', 'sp') || 0) : 0;
-      const ca = lastH ? Number(hVal(lastH, 'capitalAtrasado', 'ca') || 0) : 0;
-      if (mm >= 3 && sp > 500) {
-        cruceMorosoCero.push({ u: mu.u, ca: ca || sp, mm, zc: mu.zc, l: mu.l });
-      }
-    });
-    cruceMorosoCero.sort((a, b) => b.ca - a.ca);
-    const cruceHtml = cruceMorosoCero.length
-      ? '<div class="u360-legal-box" style="border-color:rgba(239,68,68,0.45);background:rgba(127,29,29,0.22);margin-bottom:12px;">' +
-          '<strong style="color:#FCA5A5;">🚨 Alerta Cruce: Morosos ≥3 cuotas × Medidor en 0 m³ (posibles deshabitados)</strong>' +
-          '<div class="u360-pill-row" style="margin-top:6px;">' +
-            cruceMorosoCero.map((c) => (
-              '<button type="button" class="badge-pill badge-crit" style="cursor:pointer;border:none;" data-med-pick="' + esc(c.u) + '">' +
-                'Depto ' + esc(c.u) + ' · ' + fmtClp(c.ca) + ' (' + c.mm + 'm) · ' + c.zc + 'm en 0 m³' +
-              '</button>'
-            )).join(' ') +
-          '</div>' +
-        '</div>'
-      : '';
-
     wrap.innerHTML =
-      cruceHtml +
       '<div class="kpi-strip" style="margin-bottom:12px;">' +
         '<div class="kpi-box"><div class="kpi-label">Prom. Mensual GC (' + lastYr + ')</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(aLast.promGC || 0) + '</div><div class="kpi-sub">' + firstYr + ': ' + fmtClp(aFirst.promGC || 0) + ' (' + (gcDelta >= 0 ? '+' : '') + gcDelta + '%)</div></div>' +
         '<div class="kpi-box"><div class="kpi-label">Electricidad CGE (' + lastYr + ')</div><div class="kpi-val" style="font-size:1.25rem;color:var(--amber);">' + fmtClp(aLast.promCge || 0) + '</div><div class="kpi-sub">' + firstYr + ': ' + fmtClp(aFirst.promCge || 0) + ' (' + (cgeDelta >= 0 ? '+' : '') + cgeDelta + '%)</div></div>' +
@@ -5096,40 +5181,7 @@
     const units = Array.isArray(fin.unidades) ? fin.unidades.filter((u) => Number(u.prorrateoPct || 0) > 0) : [];
     const proys = Array.isArray(ppto.proyectos) ? ppto.proyectos : [];
 
-    // Cruce automático: Morosos Crónicos (>=3 cuotas) × Medidor en 0 (>=3 meses consecutivos)
-    const finUnitsList = (fin && Array.isArray(fin.unidades)) ? fin.unidades : [];
-    const medUnitByKey = {};
-    units.forEach((mu) => { medUnitByKey[norm(String(mu.u || '').replace(/^depto\.?\s*/i, ''))] = mu; });
-    const cruceMorosoCero = [];
-    finUnitsList.forEach((fu) => {
-      const uk = norm(String(fu.unidad || '').replace(/^depto\.?\s*/i, ''));
-      const mu = medUnitByKey[uk];
-      if (!mu || mu.zc < 3) return;
-      const hKeys = Object.keys(fu.historial || {}).sort();
-      const lastH = hKeys.length ? fu.historial[hKeys[hKeys.length - 1]] : null;
-      const mm = lastH ? Number(hVal(lastH, 'mesesMora', 'mm') || 0) : 0;
-      const sp = lastH ? Number(hVal(lastH, 'saldoPendiente', 'sp') || 0) : 0;
-      const ca = lastH ? Number(hVal(lastH, 'capitalAtrasado', 'ca') || 0) : 0;
-      if (mm >= 3 && sp > 500) {
-        cruceMorosoCero.push({ u: mu.u, ca: ca || sp, mm, zc: mu.zc, l: mu.l });
-      }
-    });
-    cruceMorosoCero.sort((a, b) => b.ca - a.ca);
-    const cruceHtml = cruceMorosoCero.length
-      ? '<div class="u360-legal-box" style="border-color:rgba(239,68,68,0.45);background:rgba(127,29,29,0.22);margin-bottom:12px;">' +
-          '<strong style="color:#FCA5A5;">🚨 Alerta Cruce: Morosos ≥3 cuotas × Medidor en 0 m³ (posibles deshabitados)</strong>' +
-          '<div class="u360-pill-row" style="margin-top:6px;">' +
-            cruceMorosoCero.map((c) => (
-              '<button type="button" class="badge-pill badge-crit" style="cursor:pointer;border:none;" data-med-pick="' + esc(c.u) + '">' +
-                'Depto ' + esc(c.u) + ' · ' + fmtClp(c.ca) + ' (' + c.mm + 'm) · ' + c.zc + 'm en 0 m³' +
-              '</button>'
-            )).join(' ') +
-          '</div>' +
-        '</div>'
-      : '';
-
     wrap.innerHTML =
-      cruceHtml +
       '<div class="kpi-strip" style="margin-bottom:12px;">' +
         '<div class="kpi-box"><div class="kpi-label">Ppto. Base Anual 2027</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(ppto.totalAnual) + '</div><div class="kpi-sub">Sin fondos legales</div></div>' +
         '<div class="kpi-box"><div class="kpi-label">Prom. Mensual Base</div><div class="kpi-val" style="font-size:1.25rem;color:var(--emerald);">' + fmtClp(ppto.promedioMensual) + '</div><div class="kpi-sub">' + (deltaVs26 !== null ? ('Vs. real 2026: ' + (deltaVs26 >= 0 ? '+' : '') + deltaVs26 + '%') : 'Base proyectada 2027') + '</div></div>' +
@@ -7508,6 +7560,9 @@
       const gmailBtn = canSearchGmail
         ? '<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;padding:3px 7px;font-size:0.72rem;" data-gmail-idx="' + idx + '" title="Buscar comprobante en Gmail por monto y fecha">📧 Gmail</button>'
         : '';
+      const wspBtn = canSearchGmail
+        ? '<button type="button" class="btn-ghost btn-sm" style="margin-top:4px;margin-left:3px;padding:3px 7px;font-size:0.72rem;" data-wsp-idx="' + idx + '" title="Buscar comprobantes enviados al Bot WhatsApp">💬 WSP</button>'
+        : '';
       const espInfo = (!it.isSplitChild && canSearchGmail) ? detectSpecialBankItem(gCur, it) : null;
       const espHtml = espInfo
         ? ('<div style="margin-top:3px;"><span class="badge-pill ' + (espInfo.tipo === 'MUDANZA' ? 'badge-mudanza' : 'badge-quincho') + '">' + esc(espInfo.label) + '</span> <button type="button" class="btn-ghost btn-sm" style="padding:2px 6px;font-size:0.69rem;" data-skip-esp="' + idx + '" title="Marcar como cobro extraordinario (no imputar como GC)">⚪ Ignorar</button></div>')
@@ -7561,7 +7616,7 @@
             '<div class="muted-text" style="font-size:0.73rem;">' + esc(it.motivo) + '</div>' +
             hintHtml +
           '</td>' +
-          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + espHtml + ((gmailBtn || splitBtn || oneCfBtn) ? ('<div>' + gmailBtn + splitBtn + oneCfBtn + '</div>') : '') + '</td>' +
+          '<td><span class="badge-pill ' + bCls + '">' + esc(iconLbl) + '</span>' + curatedTag + espHtml + ((gmailBtn || wspBtn || splitBtn || oneCfBtn) ? ('<div>' + gmailBtn + wspBtn + splitBtn + oneCfBtn + '</div>') : '') + '</td>' +
           '<td><select class="concil-select-unit" data-uidx="' + idx + '">' + unitOptsHtml + '</select></td>' +
           '<td><select class="concil-select-unit" style="min-width:110px;" data-tidx="' + idx + '">' +
             '<option value="transference"' + (it.paymentType === 'transference' ? ' selected' : '') + '>Transferencia</option>' +
@@ -7592,6 +7647,11 @@
     wrap.querySelectorAll('[data-gmail-idx]').forEach((btn) => {
       btn.onclick = () => {
         openGmailSearchModal(gCur, Number(btn.getAttribute('data-gmail-idx')));
+      };
+    });
+    wrap.querySelectorAll('[data-wsp-idx]').forEach((btn) => {
+      btn.onclick = () => {
+        openWspVouchersModal(gCur, Number(btn.getAttribute('data-wsp-idx')));
       };
     });
     wrap.querySelectorAll('[data-split-idx]').forEach((btn) => {
@@ -7911,6 +7971,320 @@
 
     renderMaterialesList();
     renderSiniestrosList();
+  }
+
+  async function openWspVouchersModal(g, idx) {
+    const it = (state.concilItems || [])[idx];
+    if (!it || !g) return;
+    openModal(
+      '💬 Comprobantes WhatsApp (Bot) — ' + fmtClp(it.monto) + ' (' + it.fecha + ')',
+      '<p class="muted-text">Consultando carpeta <code>Comprobantes GCO WhatsApp</code> en Google Drive para <strong>' + esc(g.nombre) + '</strong>...</p>'
+    );
+    try {
+      const res = await apiPost({
+        action: 'botSearchVouchers',
+        token: state.token,
+        edificioId: g.edificioId,
+        unidad: it.unidad || '',
+        dias: 90,
+      });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo leer comprobantes WhatsApp.');
+      const vouchers = res.vouchers || [];
+      const matchUnit = (code) => {
+        const cNorm = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!cNorm) return null;
+        return (state.concilUnits || []).find((u) => {
+          const uNorm = String(u.unidad || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          return uNorm === cNorm || uNorm.endsWith(cNorm) || cNorm.endsWith(uNorm);
+        });
+      };
+      const renderList = (filterText) => {
+        const ft = norm(filterText || '');
+        const list = vouchers.filter((v) => !ft || norm(v.name + ' ' + v.folder + ' ' + v.unidadDetectada).indexOf(ft) !== -1);
+        const bodyHtml = list.length === 0
+          ? '<p class="muted-text">Sin comprobantes recientes que coincidan con el filtro.</p>'
+          : list.map((v) => {
+              const mu = matchUnit(v.unidadDetectada);
+              return (
+                '<div class="wsp-voucher-card">' +
+                  '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+                    '<strong>📎 ' + esc(v.name) + '</strong>' +
+                    '<span class="muted-text" style="font-size:0.76rem;">' + esc(v.fecha) + ' · ' + v.sizeKb + ' KB</span>' +
+                  '</div>' +
+                  '<div class="muted-text" style="font-size:0.75rem;margin:3px 0;">Carpeta: ' + esc(v.folder) + (v.unidadDetectada ? (' · Unidad detectada: <strong>' + esc(v.unidadDetectada) + '</strong>') : '') + '</div>' +
+                  '<div class="row-actions" style="flex-wrap:wrap;gap:6px;margin-top:6px;">' +
+                    (mu ? ('<button type="button" class="btn-emerald btn-sm wsp-assign-btn" data-ukey="' + esc(getConcilUnitKey(mu)) + '">✓ Asignar ' + esc(mu.unidad) + '</button>') : '') +
+                    '<a href="' + esc(v.url) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Ver archivo en Drive ↗</a>' +
+                  '</div>' +
+                '</div>'
+              );
+            }).join('');
+        $('wsp-vouchers-list').innerHTML = bodyHtml;
+        $('wsp-vouchers-list').querySelectorAll('.wsp-assign-btn').forEach((b) => {
+          b.addEventListener('click', () => {
+            const foundU = findConcilUnitByKey(b.getAttribute('data-ukey'));
+            if (!foundU) return;
+            it.unitKey = foundU.unitKey || getConcilUnitKey(foundU);
+            it.propertyId = foundU.propertyId || null;
+            it.unidad = foundU.unidad;
+            it.deudaUnidad = Number(foundU.deuda || 0);
+            it.manualCurated = true;
+            it.checked = true;
+            it.motivo = 'Confirmado manualmente vía comprobante Bot WhatsApp';
+            closeModal();
+            renderConciliacionBandeja();
+          });
+        });
+      };
+
+      $('modal-body').innerHTML =
+        '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px;">' +
+          '<input type="search" id="wsp-voucher-filter" class="search-input" style="max-width:300px;margin:0;" placeholder="Filtrar por depto o archivo...">' +
+          '<a href="' + esc(res.folderUrl || 'https://drive.google.com/drive/folders/1jXDWQk10XEyj72amvl0D7KurvFpUIGhC') + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir Carpeta Drive ↗</a>' +
+        '</div>' +
+        '<p class="muted-text" style="font-size:0.78rem;margin:0 0 8px;">Mostrando ' + vouchers.length + ' de ' + (res.totalFound || vouchers.length) + ' comprobantes (últimos 90 días).</p>' +
+        '<div id="wsp-vouchers-list" style="max-height:420px;overflow-y:auto;"></div>';
+      renderList('');
+      $('wsp-voucher-filter').addEventListener('input', (ev) => renderList(ev.target.value));
+    } catch (err) {
+      $('modal-body').innerHTML = '<div class="alert-error">' + esc(err.message || 'Error consultando Drive.') + '</div>';
+    }
+  }
+
+  async function loadBotBridgeSummary() {
+    if (!state.backendSupportsIntranet || state.botBridgeLoading) return;
+    state.botBridgeLoading = true;
+    const btn = $('btn-bot-refresh');
+    if (btn) { btn.disabled = true; btn.textContent = 'Actualizando...'; }
+    try {
+      const res = await apiPost({ action: 'botGetBridgeSummary', token: state.token });
+      if (res && res.ok) {
+        state.botBridge = res;
+      } else {
+        state.botBridge = { ok: false, error: (res && res.error) || 'No se pudo consultar el Bot.' };
+      }
+    } catch (err) {
+      state.botBridge = { ok: false, error: err.message || 'Error de conexión.' };
+    } finally {
+      state.botBridgeLoading = false;
+      if (btn) { btn.disabled = false; btn.textContent = '🔄 Actualizar Bot WSP'; }
+      renderBotBridgePanel();
+    }
+  }
+
+  function renderBotBridgePanel() {
+    const kpiWrap = $('bot-bridge-kpis');
+    const bodyWrap = $('bot-bridge-body');
+    if (!kpiWrap || !bodyWrap) return;
+
+    const bb = state.botBridge;
+    if (!bb) {
+      kpiWrap.innerHTML = '';
+      bodyWrap.innerHTML = '<p class="muted-text">Pulsa <strong>🔄 Actualizar Bot WSP</strong> para leer tickets, avisos y antigüedad de deudas desde la planilla del Bot.</p>';
+      return;
+    }
+    if (!bb.ok) {
+      kpiWrap.innerHTML = '';
+      bodyWrap.innerHTML = '<div class="alert-error">' + esc(bb.error || 'No se pudo conectar al Bot WhatsApp.') + '</div>';
+      return;
+    }
+
+    const cnt = bb.countsByArea || {};
+    const tickets = bb.ticketsAbiertos || [];
+    const avisos = bb.avisosActivos || [];
+    const deudas = bb.deudasAntiguedad || [];
+    const ggcc = isGgccRole();
+
+    kpiWrap.innerHTML = [
+      { l: 'Tickets Bot Abiertos', v: tickets.length, s: 'OP ' + (cnt.OP || 0) + ' · GC ' + (cnt.GC || 0) + ' · CR ' + (cnt.CR || 0) + ' · AD ' + (cnt.AD || 0) },
+      { l: 'Avisos Vigentes Bot', v: avisos.length, s: 'Activos en respuestas automáticas' },
+      { l: 'Bandeja Deudas Drive', v: bb.bandejaPendingCount || 0, s: 'Archivos en Bandeja_Deudas_Bot' },
+      { l: 'Última Lectura', v: (bb.updatedAt || '--').slice(11, 16) || 'OK', s: (bb.updatedAt || '').slice(0, 10) },
+    ].map((k) => (
+      '<div class="kpi-box"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val" style="font-size:1.3rem;">' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.s) + '</div></div>'
+    )).join('');
+
+    const deudasHtml = deudas.length === 0
+      ? '<p class="muted-text">Sin datos en la pestaña Deudas del Bot.</p>'
+      : '<div class="bot-deudas-grid">' + deudas.map((d) => {
+          const semBadge = d.semaforo === 'ok'
+            ? '<span class="badge-pill">🟢 ' + (d.diasAntiguedad !== null ? (d.diasAntiguedad + 'd') : 'Al día') + '</span>'
+            : (d.semaforo === 'warn'
+              ? '<span class="badge-pill badge-warn">🟡 ' + (d.diasAntiguedad !== null ? (d.diasAntiguedad + 'd') : 'Revisar') + '</span>'
+              : '<span class="badge-pill badge-crit">🔴 ' + (d.diasAntiguedad !== null ? (d.diasAntiguedad + 'd') : 'Antiguo') + '</span>');
+          const gMatch = state.gemelosById[d.edificioId];
+          return (
+            '<div class="bot-deuda-card sev-' + esc(d.semaforo) + '">' +
+              '<div class="row-actions" style="justify-content:space-between;gap:6px;">' +
+                '<strong>' + esc((gMatch && gMatch.nombre) || d.edificioBot) + '</strong>' +
+                semBadge +
+              '</div>' +
+              '<div class="muted-text" style="font-size:0.75rem;">Corte: ' + esc(d.corteLabel) + '</div>' +
+              '<div style="font-size:0.8rem;">' + d.unidades + ' unid. · <strong>' + d.morosas + ' morosas</strong> (' + fmtClp(d.totalDeuda) + ')</div>' +
+              (gMatch ? ('<button type="button" class="btn-emerald btn-sm" data-bot-sync-deudas="' + esc(d.edificioId) + '">🔄 Sincronizar a Intranet</button>') : '') +
+            '</div>'
+          );
+        }).join('') + '</div>';
+
+    const ticketsHtml = tickets.length === 0
+      ? '<p class="muted-text">✅ Sin tickets abiertos en el Bot WhatsApp.</p>'
+      : tickets.slice(0, 18).map((t) => {
+          const canConvert = !ggcc && t.edificioId && (t.prefijo === 'OP' || t.prefijo === 'CR' || t.area === 'operaciones' || t.area === 'critica');
+          return (
+            '<div class="bot-ticket-card pref-' + esc(t.prefijo || 'AD') + '">' +
+              '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">' +
+                '<div><strong>#' + esc(t.id) + '</strong> · <span class="badge-pill badge-blue">' + esc(t.edificioRaw || t.edificioId || 's/e') + (t.unidad ? (' ' + esc(t.unidad)) : '') + '</span></div>' +
+                '<span class="muted-text" style="font-size:0.74rem;">' + esc(t.fecha) + '</span>' +
+              '</div>' +
+              '<div style="font-size:0.82rem;color:#e2e8f0;">' + esc(t.detalle.slice(0, 220)) + '</div>' +
+              '<div class="row-actions" style="flex-wrap:wrap;gap:5px;margin-top:3px;">' +
+                '<button type="button" class="btn-emerald btn-sm" style="padding:3px 8px;font-size:0.73rem;" data-bot-close="' + esc(t.id) + '">✓ Cerrar</button>' +
+                (canConvert ? ('<button type="button" class="btn-ghost btn-sm" style="padding:3px 8px;font-size:0.73rem;" data-bot-to-app="' + esc(t.id) + '" data-bot-ed="' + esc(t.edificioId) + '">📲 Pasar a GCO App</button>') : '') +
+                (t.linkWA ? ('<a href="' + esc(t.linkWA) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="padding:3px 8px;font-size:0.73rem;">WA ↗</a>') : '') +
+                (t.archivoDrive ? ('<a href="' + esc(t.archivoDrive) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="padding:3px 8px;font-size:0.73rem;">Adjunto ↗</a>') : '') +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+
+    const avisosHtml = avisos.length === 0
+      ? '<p class="muted-text">No hay avisos temporales activos en el Bot.</p>'
+      : avisos.map((a) => (
+          '<div class="bot-ticket-card pref-AD">' +
+            '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">' +
+              '<strong>📢 ' + esc(a.edificioRaw) + ' / ' + esc(a.tema) + '</strong>' +
+              '<span class="muted-text" style="font-size:0.72rem;">Hasta ' + esc(a.expira) + '</span>' +
+            '</div>' +
+            '<div style="font-size:0.8rem;">' + esc(a.mensaje) + '</div>' +
+            (!ggcc ? ('<div style="margin-top:4px;"><button type="button" class="btn-ghost btn-sm" style="padding:2px 7px;font-size:0.71rem;" data-bot-del-aviso="' + a.rowIndex + '">🗑️ Dar de baja</button></div>') : '') +
+          '</div>'
+        )).join('');
+
+    bodyWrap.innerHTML =
+      '<div style="font-size:0.8rem;font-weight:700;margin-bottom:6px;color:var(--emerald);">📊 Antigüedad de Deudas en Bot WhatsApp</div>' +
+      deudasHtml +
+      '<div class="bot-split-grid">' +
+        '<div><div style="font-size:0.8rem;font-weight:700;margin-bottom:6px;color:#fff;">🎫 Tickets Abiertos (' + tickets.length + ')</div><div style="max-height:310px;overflow-y:auto;">' + ticketsHtml + '</div></div>' +
+        '<div><div style="font-size:0.8rem;font-weight:700;margin-bottom:6px;color:#fff;">📢 Avisos Activos en Bot (' + avisos.length + ')</div><div style="max-height:310px;overflow-y:auto;">' + avisosHtml + '</div></div>' +
+      '</div>';
+
+    bodyWrap.querySelectorAll('[data-bot-sync-deudas]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const eid = b.getAttribute('data-bot-sync-deudas');
+        b.disabled = true;
+        b.textContent = 'Sincronizando...';
+        try {
+          const res = await apiPost({ action: 'botSyncDeudasToGemelo', token: state.token, edificioId: eid, replaceDeudasExcel: true });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error sincronizando deudas.');
+          if (res.gemelo) state.gemelosById[eid] = res.gemelo;
+          alert(res.message);
+          renderCartera();
+          if (state.selectedId === eid) renderAllBuildingTabs();
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          b.disabled = false;
+          b.textContent = '🔄 Sincronizar a Intranet';
+        }
+      });
+    });
+
+    bodyWrap.querySelectorAll('[data-bot-close]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const tid = b.getAttribute('data-bot-close');
+        if (!confirm('¿Marcar ticket Bot #' + tid + ' como Cerrado?')) return;
+        b.disabled = true;
+        try {
+          const res = await apiPost({ action: 'botCloseTicket', token: state.token, ticketId: tid });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error cerrando ticket.');
+          await loadBotBridgeSummary();
+        } catch (err) {
+          alert('Error: ' + err.message);
+          b.disabled = false;
+        }
+      });
+    });
+
+    bodyWrap.querySelectorAll('[data-bot-to-app]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const tid = b.getAttribute('data-bot-to-app');
+        const eid = b.getAttribute('data-bot-ed');
+        b.disabled = true;
+        try {
+          const res = await apiPost({ action: 'botConvertTicketToApp', token: state.token, ticketId: tid, edificioId: eid });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error creando ticket en GCO App.');
+          alert(res.message);
+          await loadAllData();
+        } catch (err) {
+          alert('Error: ' + err.message);
+          b.disabled = false;
+        }
+      });
+    });
+
+    bodyWrap.querySelectorAll('[data-bot-del-aviso]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const rIdx = Number(b.getAttribute('data-bot-del-aviso'));
+        if (!confirm('¿Dar de baja este aviso activo en Bot WhatsApp?')) return;
+        b.disabled = true;
+        try {
+          const res = await apiPost({ action: 'botDeleteAviso', token: state.token, rowIndex: rIdx });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Error bajando aviso.');
+          await loadBotBridgeSummary();
+        } catch (err) {
+          alert('Error: ' + err.message);
+          b.disabled = false;
+        }
+      });
+    });
+  }
+
+  function openPublishBotAvisoModal(g) {
+    const comms = getCommunityList();
+    const defEd = g ? g.edificioId : 'ALL';
+    openModal(
+      '📢 Publicar Aviso Temporal en Bot WhatsApp',
+      '<p class="muted-text" style="margin-top:0;font-size:0.82rem;">Se escribe directo en la pestaña <code>Avisos</code> del Bot (0 cambios al Bot / Meta). Los residentes verán este aviso al consultar por el tema elegido.</p>' +
+      '<form id="bot-aviso-form" class="stack-form">' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Comunidad</span><select name="edificioId">' +
+            '<option value="ALL"' + (defEd === 'ALL' ? ' selected' : '') + '>Todas las comunidades</option>' +
+            comms.map((c) => '<option value="' + esc(c.id) + '"' + (c.id === defEd ? ' selected' : '') + '>' + esc(c.gemelo.nombre || c.id) + '</option>').join('') +
+          '</select></label>' +
+          '<label class="field"><span>Tema del Bot</span><select name="tema">' +
+            '<option value="agua">agua</option><option value="luz">luz</option><option value="ascensor">ascensor</option>' +
+            '<option value="gas">gas</option><option value="porton">porton</option><option value="gasto comun">gasto comun</option>' +
+            '<option value="mantencion">mantencion</option><option value="general">general</option>' +
+          '</select></label>' +
+        '</div>' +
+        '<label class="field"><span>Vigencia (horas)</span><select name="horas"><option value="4">4 horas</option><option value="12" selected>12 horas</option><option value="24">24 horas</option><option value="48">48 horas</option><option value="72">72 horas</option><option value="168">7 días</option></select></label>' +
+        '<label class="field"><span>Mensaje para residentes (máx. 600 car.)</span><textarea name="mensaje" rows="4" maxlength="600" required placeholder="Ej: Corte programado de agua potable mañana entre 09:00 y 13:00 hrs por lavado de estanques."></textarea></label>' +
+        '<button type="submit" id="btn-bot-aviso-send" class="btn-emerald">📢 Publicar en Bot WSP</button>' +
+      '</form>'
+    );
+    $('bot-aviso-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fm = ev.target;
+      const sb = $('btn-bot-aviso-send');
+      sb.disabled = true; sb.textContent = 'Publicando...';
+      try {
+        const res = await apiPost({
+          action: 'botPublishAviso',
+          token: state.token,
+          edificioId: fm.edificioId.value,
+          tema: fm.tema.value,
+          horas: Number(fm.horas.value || 12),
+          mensaje: fm.mensaje.value.trim(),
+        });
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Error publicando aviso.');
+        closeModal();
+        alert(res.message);
+        await loadBotBridgeSummary();
+      } catch (err) {
+        alert('Error: ' + err.message);
+        sb.disabled = false; sb.textContent = '📢 Publicar en Bot WSP';
+      }
+    };
   }
 
   async function openGmailSearchModal(g, idx) {
@@ -8476,6 +8850,13 @@
       '• *Tickets residentes:* ' + tkRes + ' resueltos · ' + tkOpen + ' en gestión\n' +
       (novs7d.length ? ('• *Novedades de conserjería (7d):* ' + novs7d.length + (novRepeated.length ? (' [Recurrentes: ' + novRepeated.join(', ') + ']') : '') + '\n') : '') +
       (recFinal !== null ? ('• *Recaudación GC:* ' + recFinal + '% (datos anonimizados)\n') : '') +
+      ((fin && fin.presupuesto2027 && fin.presupuesto2027.promedioMensual > 0) ? ('• *Presupuesto 2027:* ' + fmtClp(fin.presupuesto2027.promedioMensual) + '/mes base (' + ((fin.presupuesto2027.proyectos || []).length) + ' proyectos)\n') : '') +
+      ((fin && fin.medidores && Array.isArray(fin.medidores.meses) && fin.medidores.meses.length) ? (() => {
+        const mLast = fin.medidores.meses[fin.medidores.meses.length - 1];
+        const trab = (fin.medidores.unidades || []).filter((u) => u.st === 'trabado').length;
+        const cruce = computeCruceMorosoCero(fin).length;
+        return '• *Medidores Agua Caliente (' + mLast.p + '):* ' + mLast.m3 + ' m³' + (trab ? (' · ' + trab + ' trabado(s)') : '') + (cruce ? (' · 🚨 ' + cruce + ' moroso(s) 3m×0m³') : '') + '\n';
+      })() : '') +
       (docsAlert.length ? ('• *Vencimientos próximos (≤45d):* ' + docsAlert.slice(0, 3).map((d) => d.titulo + ' [' + (d.fechaVencimiento || '--') + ']').join('; ') + '\n') : '') +
       (acuerdosPend.length ? ('• *Acuerdos en seguimiento:* ' + acuerdosPend.length + ' (' + acuerdosPend[0].materia + ')\n') : '') +
       '\n🔗 *Portal Comité en vivo:* https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(g.edificioId)
@@ -8559,6 +8940,22 @@
           '<button type="button" id="btn-com-copy" class="btn-emerald">📋 Copiar Mensaje</button>' +
           '<a id="btn-com-gmail" href="#" target="_blank" rel="noopener noreferrer" class="btn-accent">✉️ Abrir Borrador en Gmail ↗</a>' +
         '</div>' +
+        (!isGgccRole() ? (
+          '<div class="bot-aviso-box">' +
+            '<div style="font-size:0.82rem;font-weight:700;margin-bottom:6px;">📢 Publicar también como Aviso Temporal en Bot WhatsApp</div>' +
+            '<div class="row-actions" style="flex-wrap:wrap;gap:8px;align-items:center;">' +
+              '<select id="com-bot-tema" class="select-quick" style="min-width:130px;">' +
+                '<option value="agua">Tema: agua</option><option value="luz">Tema: luz</option><option value="ascensor">Tema: ascensor</option>' +
+                '<option value="gas">Tema: gas</option><option value="gasto comun">Tema: gasto comun</option><option value="mantencion">Tema: mantencion</option><option value="general">Tema: general</option>' +
+              '</select>' +
+              '<select id="com-bot-horas" class="select-quick" style="min-width:105px;">' +
+                '<option value="6">6 hrs</option><option value="12" selected>12 hrs</option><option value="24">24 hrs</option><option value="48">48 hrs</option><option value="72">72 hrs</option>' +
+              '</select>' +
+              '<label style="display:flex;align-items:center;gap:5px;font-size:0.78rem;"><input type="checkbox" id="com-bot-all"> Todas las comunidades</label>' +
+              '<button type="button" id="btn-com-publish-bot" class="btn-ghost btn-sm">📢 Publicar en Bot WSP</button>' +
+            '</div>' +
+          '</div>'
+        ) : '') +
       '</div>'
     );
 
@@ -8570,6 +8967,34 @@
     refreshGmailHref();
     $('com-subject').addEventListener('input', refreshGmailHref);
     $('com-body').addEventListener('input', refreshGmailHref);
+
+    const btnPubBot = $('btn-com-publish-bot');
+    if (btnPubBot) {
+      btnPubBot.addEventListener('click', async () => {
+        const msg = String($('com-body').value || '').trim().slice(0, 600);
+        if (!msg) return;
+        btnPubBot.disabled = true;
+        btnPubBot.textContent = 'Publicando...';
+        try {
+          const res = await apiPost({
+            action: 'botPublishAviso',
+            token: state.token,
+            edificioId: ($('com-bot-all') && $('com-bot-all').checked) ? 'ALL' : g.edificioId,
+            tema: ($('com-bot-tema') && $('com-bot-tema').value) || 'general',
+            horas: Number(($('com-bot-horas') && $('com-bot-horas').value) || 12),
+            mensaje: msg,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo publicar en Bot.');
+          alert(res.message);
+          loadBotBridgeSummary();
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          btnPubBot.disabled = false;
+          btnPubBot.textContent = '📢 Publicar en Bot WSP';
+        }
+      });
+    }
 
     $('com-tabs').querySelectorAll('[data-ck]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -8753,6 +9178,81 @@
       ? fin.fondos.map((fd) => '<tr><td><strong>' + esc(fd.nombre) + '</strong></td><td>' + esc(fd.periodoRef) + '</td><td>' + fmtClp(fd.cobradoMes) + '</td><td>' + fmtClp(fd.recaudadoMes) + '</td><td><strong>' + fmtClp(fd.saldoMes) + '</strong></td></tr>').join('')
       : '<tr><td colspan="5">Sin fondos detallados</td></tr>';
 
+    const hist = fin.egresosHistorico || null;
+    const ppto27 = fin.presupuesto2027 || null;
+    const med = fin.medidores || null;
+    const hasPage3 = Boolean(
+      (hist && Array.isArray(hist.meses) && hist.meses.length > 0) ||
+      (ppto27 && Array.isArray(ppto27.meses) && ppto27.meses.length > 0) ||
+      (med && Array.isArray(med.meses) && med.meses.length > 0)
+    );
+
+    let page3Html = '';
+    if (hasPage3) {
+      let egrYoYHtml = '';
+      if (hist && Array.isArray(hist.meses) && hist.meses.length > 0) {
+        const yrs = Object.keys(hist.anual || {}).sort();
+        const maxProm = Math.max(1, ...yrs.map((y) => Number((hist.anual[y] && hist.anual[y].promGC) || 0)));
+        const svgBars = yrs.map((y, idx) => {
+          const prom = Number((hist.anual[y] && hist.anual[y].promGC) || 0);
+          const barW = Math.round((prom / maxProm) * 320);
+          const yy = 18 + idx * 34;
+          return '<text x="10" y="' + (yy + 16) + '" fill="#0F172A" font-size="12" font-weight="700">' + esc(y) + '</text>' +
+            '<rect x="65" y="' + yy + '" width="' + Math.max(8, barW) + '" height="22" rx="4" fill="' + (idx === yrs.length - 1 ? '#163A2B' : '#2E7D32') + '"/>' +
+            '<text x="' + (74 + barW) + '" y="' + (yy + 16) + '" fill="#334155" font-size="11" font-weight="700">' + fmtClp(prom) + '/mes prom.</text>';
+        }).join('');
+        egrYoYHtml =
+          '<h2>7. Histórico de Egresos &amp; Comparativo Anual (YoY)</h2>' +
+          (yrs.length ? ('<svg viewBox="0 0 560 ' + (24 + yrs.length * 34) + '" style="width:100%;max-width:560px;height:auto;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;">' + svgBars + '</svg>') : '') +
+          '<table><thead><tr><th>Año</th><th>Prom. Mensual GC</th><th>Prom. CGE</th><th>Total Año (si aplica)</th></tr></thead><tbody>' +
+            yrs.map((y) => {
+              const ay = hist.anual[y] || {};
+              return '<tr><td><strong>' + esc(y) + '</strong></td><td>' + fmtClp(ay.promGC || 0) + '</td><td>' + fmtClp(ay.promCge || 0) + '</td><td>' + (ay.total ? fmtClp(ay.total) : '--') + '</td></tr>';
+            }).join('') +
+          '</tbody></table>';
+      }
+
+      let pptoHtml = '';
+      if (ppto27 && Array.isArray(ppto27.meses) && ppto27.meses.length > 0) {
+        const proys = Array.isArray(ppto27.proyectos) ? ppto27.proyectos : [];
+        pptoHtml =
+          '<h2>8. Presupuesto 2027 &amp; Proyectos CapEx</h2>' +
+          '<div class="kpis">' +
+            '<div class="kpi"><div class="l">Base Anual 2027</div><div class="v">' + fmtClp(ppto27.totalAnual || 0) + '</div><div class="s">Sin fondos legales</div></div>' +
+            '<div class="kpi"><div class="l">Prom. Mensual Base</div><div class="v">' + fmtClp(ppto27.promedioMensual || 0) + '</div><div class="s">Base operacional</div></div>' +
+            '<div class="kpi"><div class="l">Fondo Reserva 5%</div><div class="v">' + fmtClp(ppto27.fondoReservaAnual || 0) + '</div><div class="s">Proyección anual</div></div>' +
+            '<div class="kpi"><div class="l">Proyectos 2027</div><div class="v">' + proys.length + '</div><div class="s">Inversión planificada</div></div>' +
+          '</div>' +
+          (proys.length ? ('<table><thead><tr><th>Proyecto / Mejora</th><th>Estado / Plazo</th><th>Monto Est.</th></tr></thead><tbody>' +
+            proys.slice(0, 8).map((p) => '<tr><td><strong>' + esc(p.nombre || p.titulo || p) + '</strong></td><td>' + esc(p.estado || p.plazo || '2027') + '</td><td>' + (p.monto ? fmtClp(p.monto) : '--') + '</td></tr>').join('') +
+          '</tbody></table>') : '');
+      }
+
+      let medHtml = '';
+      if (med && Array.isArray(med.meses) && med.meses.length > 0) {
+        const lastM = med.meses[med.meses.length - 1];
+        const trab = (med.unidades || []).filter((u) => u.st === 'trabado');
+        const cruce = computeCruceMorosoCero(fin);
+        medHtml =
+          '<h2>9. Medidores Agua Caliente &amp; Alertas Operativas (Anonimizado)</h2>' +
+          '<div class="kpis">' +
+            '<div class="kpi"><div class="l">Último Mes (' + esc(lastM.p) + ')</div><div class="v">' + (lastM.m3 || 0) + ' m³</div><div class="s">Consumo total</div></div>' +
+            '<div class="kpi"><div class="l">Valor $/m³</div><div class="v">' + (lastM.vm3 ? fmtClp(lastM.vm3) : '--') + '</div><div class="s">Según factura gas</div></div>' +
+            '<div class="kpi"><div class="l">Medidores Trabados</div><div class="v">' + trab.length + '</div><div class="s">≥3 meses en 0 m³</div></div>' +
+            '<div class="kpi"><div class="l">Cruce Moroso × 0m³</div><div class="v">' + cruce.length + '</div><div class="s">Unidades ≥3m mora</div></div>' +
+          '</div>' +
+          (cruce.length ? ('<p style="font-size:12px;color:#991B1B;background:#FEF2F2;border:1px solid #FCA5A5;padding:8px 10px;border-radius:6px;"><strong>🚨 Revisión prioritaria (solo N° unidad):</strong> ' +
+            cruce.map((c) => 'Depto ' + esc(c.u) + ' (' + c.mm + 'm mora · ' + c.zc + 'm en 0 m³)').join(', ') +
+          '</p>') : '');
+      }
+
+      page3Html =
+        '<div class="page">' +
+          '<div class="hdr"><div><div class="eyebrow">Página 3 · Analítica Avanzada 100% Anonimizada (Informe Comité 2.0)</div><h1>' + esc(g.nombre) + ' — Histórico, Ppto 2027 &amp; Medidores</h1></div><div style="font-size:12px;color:#475569;">Generado: ' + new Date().toLocaleDateString('es-CL') + '</div></div>' +
+          egrYoYHtml + pptoHtml + medHtml +
+        '</div>';
+    }
+
     const win = window.open('', '_blank');
     if (!win) {
       alert('Permite las ventanas emergentes para generar el Informe PDF Ejecutivo.');
@@ -8779,7 +9279,7 @@
         '.print-bar{max-width:920px;margin:0 auto 14px;display:flex;justify-content:flex-end;gap:10px;} .btn{background:#163A2B;color:#fff;border:none;padding:10px 16px;border-radius:8px;font-weight:700;cursor:pointer;}' +
         '@media print{body{background:#fff;padding:0;}.page{border:none;margin:0;padding:10px 14px;}.print-bar{display:none!important;}}' +
       '</style></head><body>' +
-      '<div class="print-bar"><button class="btn" onclick="window.print()">🖨️ Imprimir / Guardar PDF (2 Páginas)</button></div>' +
+      '<div class="print-bar"><button class="btn" onclick="window.print()">🖨️ Imprimir / Guardar PDF (' + (hasPage3 ? '3 Páginas' : '2 Páginas') + ')</button></div>' +
       '<div class="page page-break">' +
         '<div class="hdr"><div><div class="eyebrow">GCO Gestión de Condominios · Informe Mensual Comité</div><h1>' + esc(g.nombre) + ' (' + esc(g.edificioId) + ')</h1><div style="font-size:12px;color:#475569;">' + esc(f.direccion || g.comuna || '') + ' · Fecha: ' + new Date().toLocaleDateString('es-CL') + '</div></div><div style="text-align:right;font-size:12px;"><strong>Ley 21.442: ' + leyScore + '%</strong><br>Póliza hasta: ' + esc(pol.vigenciaFin || '--') + '</div></div>' +
         '<h2>1. Balance Operativo y Trazabilidad en Terreno</h2>' +
@@ -8799,7 +9299,7 @@
           (acuerdos.length ? acuerdos.slice(0, 6).map((a) => '<tr><td><strong>' + esc(a.materia) + '</strong></td><td>' + esc(a.acuerdo) + '</td><td>' + esc(a.responsable || '--') + '</td><td>' + esc(a.estado) + '</td></tr>').join('') : '<tr><td colspan="4">Sin acuerdos registrados.</td></tr>') +
         '</tbody></table>' +
       '</div>' +
-      '<div class="page">' +
+      '<div class="page' + (hasPage3 ? ' page-break' : '') + '">' +
         '<div class="hdr"><div><div class="eyebrow">Página 2 · Rendición Financiera 100% Anonimizada (Sin RUTs ni Nombres)</div><h1>' + esc(g.nombre) + ' — Finanzas e IPC</h1></div><div style="font-size:12px;color:#475569;">Corte: ' + esc((lastFin && lastFin.periodo) || 'Vigente') + '</div></div>' +
         (lastFin ? (
           '<div class="kpis">' +
@@ -8815,7 +9315,7 @@
         egresosHtml +
         '<h2>6. Estado de Fondos de la Comunidad</h2>' +
         '<table><thead><tr><th>Fondo</th><th>Ref.</th><th>Cobrado</th><th>Recaudado</th><th>Saldo</th></tr></thead><tbody>' + fondosHtml + '</tbody></table>' +
-      '</div></body></html>';
+      '</div>' + page3Html + '</body></html>';
 
     win.document.open();
     win.document.write(html);
@@ -10109,11 +10609,93 @@
       ev.target.value = '';
     });
 
-    // Asistente Alta de Nuevo Edificio en 10 Minutos
+    // Asistente Alta de Nuevo Edificio en 15 Minutos (Wizard IA + Excel Prorrateos Local)
     $('btn-new-gemelo').addEventListener('click', () => {
+      const wizardState = {
+        fichaLegalExtra: {},
+        segurosGarantias: null,
+        calendarioHitos: [],
+        nivelesUnidades: [],
+        prorrateosFinanzas: null,
+        kbSeedText: '',
+      };
+
+      const readFileAsBase64 = (file) => new Promise((resolve, reject) => {
+        if (!file) return resolve('');
+        if (file.size > 8 * 1024 * 1024) return reject(new Error(file.name + ' supera 8 MB.'));
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || '').replace(/^data:[^;]+;base64,/, ''));
+        r.onerror = () => reject(new Error('No se pudo leer ' + file.name));
+        r.readAsDataURL(file);
+      });
+
+      const parseProrrateoExcelLocal = async (file) => {
+        if (!file || typeof XLSX === 'undefined') return null;
+        const ab = await file.arrayBuffer();
+        const wb = XLSX.read(ab, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+        let hdrIdx = -1;
+        let colU = -1;
+        let colP = -1;
+        for (let i = 0; i < Math.min(25, rows.length); i++) {
+          const r = rows[i] || [];
+          const normR = r.map((c) => norm(String(c || '')));
+          const iu = normR.findIndex((x) => /^(unidad|depto|departamento|propiedad|numero|nro|n°)/.test(x));
+          const ip = normR.findIndex((x) => /prorrateo|alicuota|alícuota|porcentaje/.test(x));
+          if (iu >= 0 && ip >= 0) {
+            hdrIdx = i; colU = iu; colP = ip; break;
+          }
+        }
+        if (hdrIdx < 0) {
+          throw new Error('No se encontraron columnas "Unidad/Depto" y "Prorrateo/Alícuota" en ' + file.name);
+        }
+        const items = [];
+        for (let i = hdrIdx + 1; i < rows.length; i++) {
+          const r = rows[i] || [];
+          const uRaw = String(r[colU] || '').trim();
+          if (!uRaw || /^total/i.test(uRaw)) continue;
+          const pRaw = r[colP];
+          let pct = Number(String(pRaw || '').replace('%', '').replace(',', '.'));
+          if (!Number.isFinite(pct) || pct <= 0) continue;
+          items.push({ u: uRaw, pctRaw: pct });
+        }
+        const sumRaw = items.reduce((a, x) => a + x.pctRaw, 0);
+        const isDecimal = sumRaw > 0 && sumRaw <= 1.5;
+        const normalized = items.map((x) => ({
+          u: x.u,
+          pct: Math.round((isDecimal ? x.pctRaw * 100 : x.pctRaw) * 10000) / 10000,
+        }));
+        const sumPct = Math.round(normalized.reduce((a, x) => a + x.pct, 0) * 100) / 100;
+        const byFloor = {};
+        normalized.forEach((it) => {
+          const digits = it.u.replace(/\D/g, '');
+          const floor = digits.length >= 3 ? digits.slice(0, digits.length - 2) : '1';
+          if (!byFloor[floor]) byFloor[floor] = [];
+          byFloor[floor].push({ numero: it.u, prorrateoPct: it.pct });
+        });
+        const niveles = Object.keys(byFloor).sort((a, b) => Number(a) - Number(b)).map((fl) => ({
+          nivel: 'Piso ' + fl,
+          unidades: byFloor[fl],
+        }));
+        return { count: normalized.length, sumPct, pisosCount: niveles.length, niveles, unidades: normalized };
+      };
+
       openModal(
-        '🚀 Alta Rápida de Nueva Comunidad (10 Min)',
-        '<p class="muted-text" style="margin-top:0;font-size:0.84rem;">Crea automáticamente la comunidad en Google Sheets, plantilla Ley 21.442, equipos con IDs normalizados y carpetas en Drive.</p>' +
+        '🧙‍♂️ Asistente Alta Rápida de Comunidad (Wizard 15 Min)',
+        '<p class="muted-text" style="margin-top:0;font-size:0.83rem;">Crea la comunidad en Sheets, equipos base, carpetas Drive, niveles/alícuotas, póliza, hitos y base IA inicial.</p>' +
+        '<div class="wizard-upload-box">' +
+          '<strong style="font-size:0.85rem;">📂 Paso 1 (Opcional): Autocompletar desde Documentos (IA + Excel Local)</strong>' +
+          '<div class="two-col-grid" style="margin-top:8px;">' +
+            '<label class="field"><span>Reglamento Copropiedad (.pdf)</span><input type="file" id="wiz-pdf-reg" accept=".pdf,application/pdf"></label>' +
+            '<label class="field"><span>Póliza de Seguro (.pdf)</span><input type="file" id="wiz-pdf-pol" accept=".pdf,application/pdf"></label>' +
+          '</div>' +
+          '<label class="field" style="margin-top:6px;"><span>Excel Unidades / Prorrateos CF o Kastor (.xlsx/.xls — 100% local, cero PII)</span><input type="file" id="wiz-xls-prorr" accept=".xlsx,.xls,.csv"></label>' +
+          '<div class="row-actions" style="margin-top:8px;justify-content:space-between;flex-wrap:wrap;">' +
+            '<button type="button" id="btn-wiz-analyze" class="btn-accent btn-sm">✨ Analizar y Autocompletar</button>' +
+            '<span id="wiz-status" class="muted-text" style="font-size:0.78rem;"></span>' +
+          '</div>' +
+        '</div>' +
         '<form id="new-gemelo-form" class="stack-form">' +
           '<div class="two-col-grid">' +
             '<label class="field"><span>Edificio_ID (código único)</span><input name="edificioId" placeholder="Ej. TH-COSTAMAR" required></label>' +
@@ -10129,6 +10711,82 @@
           '<button type="submit" id="btn-onboard-submit" class="btn-emerald">🚀 Crear Comunidad Completa</button>' +
         '</form>'
       );
+
+      const wizBtn = $('btn-wiz-analyze');
+      const wizStatus = $('wiz-status');
+      wizBtn.onclick = async () => {
+        const regFile = $('wiz-pdf-reg').files[0];
+        const polFile = $('wiz-pdf-pol').files[0];
+        const xlsFile = $('wiz-xls-prorr').files[0];
+        if (!regFile && !polFile && !xlsFile) {
+          wizStatus.textContent = 'Adjunta al menos un PDF o el Excel de unidades/prorrateos.';
+          return;
+        }
+        wizBtn.disabled = true;
+        wizBtn.textContent = 'Analizando...';
+        const msgs = [];
+        try {
+          const fm = $('new-gemelo-form');
+          if (xlsFile) {
+            const px = await parseProrrateoExcelLocal(xlsFile);
+            if (px) {
+              wizardState.nivelesUnidades = px.niveles;
+              wizardState.prorrateosFinanzas = { fuente: xlsFile.name, sumPct: px.sumPct, count: px.count, unidades: px.unidades };
+              if (fm && (!fm.totalUnidades.value || Number(fm.totalUnidades.value) === 0)) {
+                fm.totalUnidades.value = px.count;
+              }
+              msgs.push('Excel: ' + px.count + ' unid. (' + px.sumPct + '%, ' + px.pisosCount + ' pisos)');
+            }
+          }
+          if ((regFile || polFile) && state.backendSupportsIntranet) {
+            const [regB64, polB64] = await Promise.all([readFileAsBase64(regFile), readFileAsBase64(polFile)]);
+            const res = await apiPost({
+              action: 'aiExtractNewCommunityDraft',
+              token: state.token,
+              nombreHint: fm ? fm.nombre.value.trim() : '',
+              reglamentoBase64: regB64,
+              reglamentoMime: regFile ? (regFile.type || 'application/pdf') : '',
+              polizaBase64: polB64,
+              polizaMime: polFile ? (polFile.type || 'application/pdf') : '',
+            });
+            if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo extraer datos con IA.');
+            const d = res.draft || {};
+            if (d.nombre && fm && !fm.nombre.value.trim()) fm.nombre.value = d.nombre;
+            if (d.comuna && fm) fm.comuna.value = d.comuna;
+            if (d.direccion && fm && !fm.direccion.value.trim()) fm.direccion.value = d.direccion;
+            if (d.rutComunidad && fm && !fm.rutComunidad.value.trim()) fm.rutComunidad.value = d.rutComunidad;
+            if (d.totalUnidades && fm && !fm.totalUnidades.value) fm.totalUnidades.value = Number(d.totalUnidades);
+            if (d.plataformaFinanciera && fm) {
+              const pOpt = ['ComunidadFeliz', 'Kastor', 'Kastor / TCEL', 'Otra'].find((o) => norm(o).indexOf(norm(d.plataformaFinanciera)) !== -1);
+              if (pOpt) fm.plataformaFinanciera.value = pOpt;
+            }
+            if (d.banco || d.cuentaBancaria || d.correoPagos) {
+              wizardState.fichaLegalExtra.reglasConciliacion = {
+                bancoNombre: d.banco || '',
+                bancoCuenta: d.cuentaBancaria || '',
+                correoPagos: d.correoPagos || '',
+              };
+            }
+            if (d.poliza && (d.poliza.aseguradora || d.poliza.numeroPoliza || d.poliza.vigenciaFin)) {
+              wizardState.segurosGarantias = { poliza: d.poliza, siniestros: [] };
+            }
+            if (Array.isArray(d.hitosCalendario) && d.hitosCalendario.length > 0) {
+              wizardState.calendarioHitos = d.hitosCalendario;
+            }
+            if (d.resumenReglamento) {
+              wizardState.kbSeedText = d.resumenReglamento;
+            }
+            msgs.push('IA OK (' + (wizardState.calendarioHitos.length) + ' hitos)');
+          }
+          wizStatus.textContent = '✅ ' + msgs.join(' · ');
+        } catch (err) {
+          wizStatus.textContent = '⚠️ ' + err.message;
+        } finally {
+          wizBtn.disabled = false;
+          wizBtn.textContent = '✨ Analizar y Autocompletar';
+        }
+      };
+
       $('new-gemelo-form').onsubmit = async (e) => {
         e.preventDefault();
         const f = e.target;
@@ -10144,7 +10802,9 @@
         if (!state.backendSupportsIntranet) {
           const ng = createEmptyGemelo(id, nom);
           ng.comuna = com;
-          ng.fichaLegal = { direccion: dir, rutComunidad: rut, totalUnidades: tot, plataformaFinanciera: plat };
+          ng.fichaLegal = Object.assign({ direccion: dir, rutComunidad: rut, totalUnidades: tot, plataformaFinanciera: plat }, wizardState.fichaLegalExtra);
+          if (wizardState.nivelesUnidades.length) ng.nivelesUnidades = wizardState.nivelesUnidades;
+          if (wizardState.segurosGarantias) ng.segurosGarantias = wizardState.segurosGarantias;
           ng._localOnly = true;
           state.gemelosById[id] = ng;
           persistLocalGemelo(ng);
@@ -10170,6 +10830,12 @@
             plataformaFinanciera: plat,
             crearEquiposBase: Boolean(f.crearEquiposBase && f.crearEquiposBase.checked),
             crearCarpetaDrive: Boolean(f.crearCarpetaDrive && f.crearCarpetaDrive.checked),
+            fichaLegalExtra: wizardState.fichaLegalExtra,
+            segurosGarantias: wizardState.segurosGarantias,
+            calendarioHitos: wizardState.calendarioHitos,
+            nivelesUnidades: wizardState.nivelesUnidades,
+            prorrateosFinanzas: wizardState.prorrateosFinanzas,
+            kbSeedText: wizardState.kbSeedText,
           });
           if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo crear el edificio.');
           closeModal();
@@ -10720,6 +11386,11 @@
     // #4 Auditoría de Integridad 1-Clic en Cartera + Sync Masiva CF Cartera
     const btnAudit = $('btn-cartera-audit');
     if (btnAudit) btnAudit.addEventListener('click', openCarteraAuditModal);
+
+    const btnBotRefresh = $('btn-bot-refresh');
+    if (btnBotRefresh) btnBotRefresh.addEventListener('click', () => loadBotBridgeSummary());
+    const btnBotPubAviso = $('btn-bot-publish-aviso');
+    if (btnBotPubAviso) btnBotPubAviso.addEventListener('click', () => openPublishBotAvisoModal(getCurrentGemelo()));
 
     const btnSyncAllCf = $('btn-sync-all-cf');
     if (btnSyncAllCf) {
