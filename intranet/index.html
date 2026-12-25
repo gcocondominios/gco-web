@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261225c">
+  <link rel="stylesheet" href="intranet.css?v=20261225d">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -115,7 +115,6 @@
         <button type="button" id="btn-ai-assistant" class="btn-ghost btn-sm" title="Asistente IA documental entrenado con las carpetas y documentos de tus comunidades">🤖 Consultar IA</button>
         <button type="button" id="btn-global-search" class="btn-ghost btn-sm" title="Buscador global de unidades, equipos y contactos (Ctrl+K)">🔍 Buscar (Ctrl+K)</button>
         <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">GCO App ↗</a>
-        <a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Finanzas ↗</a>
         <button type="button" id="btn-import-seed" class="btn-ghost btn-sm" title="Importar ficha JSON local de un edificio">📥 Importar JSON</button>
         <button type="button" id="btn-sync-cloud" class="btn-emerald btn-sm hidden" title="Guardar ficha local en Google Sheets">☁️ Sincronizar Nube</button>
         <button type="button" id="btn-logout" class="btn-ghost btn-sm" title="Cerrar sesión">Salir</button>
@@ -409,8 +408,8 @@
               <p>Datos anonimizados por unidad (sin nombres ni RUTs) — apto para análisis gerencial y proyección en comité/asamblea</p>
             </div>
             <div class="row-actions" style="flex-wrap:wrap;gap:8px;">
-              <label class="btn-emerald btn-sm" style="cursor:pointer;" title="Sube Excel de Recaudación y/o Morosidad de ComunidadFeliz para actualizar deudas, morosidad, Diario Mural y Asamblea sin gastar API">
-                📊 Subir Recaudación / Morosidad CF
+              <label class="btn-emerald btn-sm" style="cursor:pointer;" title="Sube Excel de Recaudación/Morosidad de ComunidadFeliz o Planilla de Cobranza de Kastor para actualizar deudas, morosidad, Diario Mural y Asamblea sin gastar API">
+                📊 Subir Morosidad / Cobranza (CF o Kastor)
                 <input type="file" id="input-fin-cf-excel" accept=".xlsx,.xls,.csv" multiple class="hidden">
               </label>
               <button type="button" id="btn-fin-cf-sync-api" class="btn-ghost btn-sm" title="Sincronizar deudas y fondos desde API ComunidadFeliz">🔄 Sync API CF</button>
@@ -972,7 +971,7 @@
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
-  <script src="building3d.js?v=20261225c"></script>
-  <script src="intranet.js?v=20261225c"></script>
+  <script src="building3d.js?v=20261225d"></script>
+  <script src="intranet.js?v=20261225d"></script>
 </body>
 </html>

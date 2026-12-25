@@ -2455,9 +2455,9 @@
 
     const isAdmin = getEffectiveRole() === 'admin';
     const panelGcoBtn = isAdmin
-      ? '<a href="https://gcoadmin.cl/panel-gco/" target="_blank" rel="noopener noreferrer" class="w-full min-h-[42px] inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-secondary text-on-secondary font-label text-label-md hover:bg-primary transition-colors duration-state-change">' +
+      ? '<a href="https://gcoadmin.cl/intranet/" target="_blank" rel="noopener noreferrer" class="w-full min-h-[42px] inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-secondary text-on-secondary font-label text-label-md hover:bg-primary transition-colors duration-state-change">' +
           '<span class="material-symbols-outlined text-[18px]" aria-hidden="true">account_balance</span>' +
-          '<span>Abrir Conciliación Financiera (panel-gco)</span>' +
+          '<span>Abrir GCO Intranet (Finanzas y Gemelos)</span>' +
         '</a>'
       : '';
 

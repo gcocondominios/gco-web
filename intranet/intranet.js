@@ -1058,7 +1058,7 @@
       '<p class="muted-text" style="margin-bottom:10px;">Estado actual: <strong>' + esc(statusText) + '</strong></p>' +
       '<p class="muted-text" style="font-size:0.82rem;margin-bottom:12px;">' +
         'Tienes dos formas <strong>100% gratis ($0/mes)</strong> de compartir datos entre GCO Control y esta Intranet:<br>' +
-        '1) <strong>Automático en este navegador:</strong> si abriste <a href="../panel-gco/" target="_blank" rel="noopener noreferrer" style="color:var(--emerald);">GCO Control ↗</a> en este mismo navegador, la Intranet ya lee su estado y diccionario automáticamente.<br>' +
+        '1) <strong>Automático en este navegador:</strong> si existen datos locales previos de GCO Control en este navegador, la Intranet ya lee su estado y diccionario automáticamente.<br>' +
         '2) <strong>En la nube (multidispositivo / celular):</strong> pega abajo la URL y Anon/Service Key de tu proyecto Supabase para leer la tabla <code>gco_snapshots</code> directo desde Apps Script (se guardan solo en <code>PropertiesService</code> privado).' +
       '</p>' +
       '<form id="control-bridge-form" class="stack-form">' +
@@ -2168,6 +2168,11 @@
     state.concilBanks = [];
     state.concilLastLoadedDate = '';
     state.concilFilter = 'ALL';
+    state.finPeriod = '';
+    state.finMoraFilter = 'ALL';
+    state.egrYearFilter = 'ALL';
+    state.medSelectedUnit = '';
+    state.timelinePeriod = '';
     const bankSelReset = $('select-cf-bank');
     if (bankSelReset) {
       bankSelReset.innerHTML = '<option value="">(Cuenta por defecto CF)</option>';
@@ -3248,10 +3253,14 @@
   }
 
   function computeIpcAdjustedSeries(meses) {
-    const valid = (meses || [])
+    const curYm = new Date().toISOString().slice(0, 7);
+    const allSorted = (meses || [])
       .filter((m) => m && m.periodo)
       .slice()
       .sort((a, b) => String(a.periodo).localeCompare(String(b.periodo)));
+    // Excluir meses futuros proyectados para que la Curva IPC no deflacte el futuro con tasas estimadas
+    const realOnly = allSorted.filter((m) => String(m.periodo) <= curYm && !/^proy/i.test(String(m.etiqueta || '')));
+    const valid = realOnly.length >= 2 ? realOnly : allSorted;
     if (valid.length === 0) {
       return {
         refPeriodo: '',
@@ -3603,7 +3612,7 @@
           '</div>' +
           '<div class="row-actions">' +
             '<button type="button" id="btn-fin-connect-control" class="btn-emerald btn-sm">🔗 Conectar GCO Control</button>' +
-            '<a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO Control ↗</a>' +
+            '<button type="button" class="btn-ghost btn-sm" onclick="document.querySelector(\'[data-tab=conciliacion]\')?.click()">🏦 Ir a Conciliación</button>' +
           '</div>' +
         '</div>';
       const btnC = $('btn-fin-connect-control');
@@ -3628,7 +3637,7 @@
         '</div>' +
         '<div class="row-actions">' +
           '<button type="button" id="btn-fin-cfg-control" class="btn-ghost btn-sm">⚙️ Puente</button>' +
-          '<a href="../panel-gco/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO Control ↗</a>' +
+          '<button type="button" class="btn-ghost btn-sm" onclick="document.querySelector(\'[data-tab=conciliacion]\')?.click()">🏦 Ir a Conciliación</button>' +
         '</div>' +
       '</div>' +
       '<div class="kpi-strip">' +
@@ -4403,7 +4412,40 @@
     });
     picosList.sort((a, b) => b.m - a.m);
 
+    // Cruce automático: Morosos Crónicos (>=3 cuotas) × Medidor en 0 (>=3 meses consecutivos)
+    const finUnitsList = (fin && Array.isArray(fin.unidades)) ? fin.unidades : [];
+    const medUnitByKey = {};
+    units.forEach((mu) => { medUnitByKey[norm(String(mu.u || '').replace(/^depto\.?\s*/i, ''))] = mu; });
+    const cruceMorosoCero = [];
+    finUnitsList.forEach((fu) => {
+      const uk = norm(String(fu.unidad || '').replace(/^depto\.?\s*/i, ''));
+      const mu = medUnitByKey[uk];
+      if (!mu || mu.zc < 3) return;
+      const hKeys = Object.keys(fu.historial || {}).sort();
+      const lastH = hKeys.length ? fu.historial[hKeys[hKeys.length - 1]] : null;
+      const mm = lastH ? Number(hVal(lastH, 'mesesMora', 'mm') || 0) : 0;
+      const sp = lastH ? Number(hVal(lastH, 'saldoPendiente', 'sp') || 0) : 0;
+      const ca = lastH ? Number(hVal(lastH, 'capitalAtrasado', 'ca') || 0) : 0;
+      if (mm >= 3 && sp > 500) {
+        cruceMorosoCero.push({ u: mu.u, ca: ca || sp, mm, zc: mu.zc, l: mu.l });
+      }
+    });
+    cruceMorosoCero.sort((a, b) => b.ca - a.ca);
+    const cruceHtml = cruceMorosoCero.length
+      ? '<div class="u360-legal-box" style="border-color:rgba(239,68,68,0.45);background:rgba(127,29,29,0.22);margin-bottom:12px;">' +
+          '<strong style="color:#FCA5A5;">🚨 Alerta Cruce: Morosos ≥3 cuotas × Medidor en 0 m³ (posibles deshabitados)</strong>' +
+          '<div class="u360-pill-row" style="margin-top:6px;">' +
+            cruceMorosoCero.map((c) => (
+              '<button type="button" class="badge-pill badge-crit" style="cursor:pointer;border:none;" data-med-pick="' + esc(c.u) + '">' +
+                'Depto ' + esc(c.u) + ' · ' + fmtClp(c.ca) + ' (' + c.mm + 'm) · ' + c.zc + 'm en 0 m³' +
+              '</button>'
+            )).join(' ') +
+          '</div>' +
+        '</div>'
+      : '';
+
     wrap.innerHTML =
+      cruceHtml +
       '<div class="kpi-strip" style="margin-bottom:12px;">' +
         '<div class="kpi-box"><div class="kpi-label">Prom. Mensual GC (' + lastYr + ')</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(aLast.promGC || 0) + '</div><div class="kpi-sub">' + firstYr + ': ' + fmtClp(aFirst.promGC || 0) + ' (' + (gcDelta >= 0 ? '+' : '') + gcDelta + '%)</div></div>' +
         '<div class="kpi-box"><div class="kpi-label">Electricidad CGE (' + lastYr + ')</div><div class="kpi-val" style="font-size:1.25rem;color:var(--amber);">' + fmtClp(aLast.promCge || 0) + '</div><div class="kpi-sub">' + firstYr + ': ' + fmtClp(aFirst.promCge || 0) + ' (' + (cgeDelta >= 0 ? '+' : '') + cgeDelta + '%)</div></div>' +
@@ -4671,7 +4713,40 @@
         }).join('')
       : '<p class="muted-text" style="font-size:0.82rem;">Sin unidades en esta categoría.</p>';
 
+    // Cruce automático: Morosos Crónicos (>=3 cuotas) × Medidor en 0 (>=3 meses consecutivos)
+    const finUnitsList = (fin && Array.isArray(fin.unidades)) ? fin.unidades : [];
+    const medUnitByKey = {};
+    units.forEach((mu) => { medUnitByKey[norm(String(mu.u || '').replace(/^depto\.?\s*/i, ''))] = mu; });
+    const cruceMorosoCero = [];
+    finUnitsList.forEach((fu) => {
+      const uk = norm(String(fu.unidad || '').replace(/^depto\.?\s*/i, ''));
+      const mu = medUnitByKey[uk];
+      if (!mu || mu.zc < 3) return;
+      const hKeys = Object.keys(fu.historial || {}).sort();
+      const lastH = hKeys.length ? fu.historial[hKeys[hKeys.length - 1]] : null;
+      const mm = lastH ? Number(hVal(lastH, 'mesesMora', 'mm') || 0) : 0;
+      const sp = lastH ? Number(hVal(lastH, 'saldoPendiente', 'sp') || 0) : 0;
+      const ca = lastH ? Number(hVal(lastH, 'capitalAtrasado', 'ca') || 0) : 0;
+      if (mm >= 3 && sp > 500) {
+        cruceMorosoCero.push({ u: mu.u, ca: ca || sp, mm, zc: mu.zc, l: mu.l });
+      }
+    });
+    cruceMorosoCero.sort((a, b) => b.ca - a.ca);
+    const cruceHtml = cruceMorosoCero.length
+      ? '<div class="u360-legal-box" style="border-color:rgba(239,68,68,0.45);background:rgba(127,29,29,0.22);margin-bottom:12px;">' +
+          '<strong style="color:#FCA5A5;">🚨 Alerta Cruce: Morosos ≥3 cuotas × Medidor en 0 m³ (posibles deshabitados)</strong>' +
+          '<div class="u360-pill-row" style="margin-top:6px;">' +
+            cruceMorosoCero.map((c) => (
+              '<button type="button" class="badge-pill badge-crit" style="cursor:pointer;border:none;" data-med-pick="' + esc(c.u) + '">' +
+                'Depto ' + esc(c.u) + ' · ' + fmtClp(c.ca) + ' (' + c.mm + 'm) · ' + c.zc + 'm en 0 m³' +
+              '</button>'
+            )).join(' ') +
+          '</div>' +
+        '</div>'
+      : '';
+
     wrap.innerHTML =
+      cruceHtml +
       '<div class="kpi-strip" style="margin-bottom:12px;">' +
         '<div class="kpi-box"><div class="kpi-label">Último Mes (' + esc(lastM.p) + ')</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtM3(lastM.m3) + '</div><div class="kpi-sub">Con consumo: ' + lastM.act + ' · en 0: ' + lastM.zero + (lastM.parcial ? ' (sin boleta gas aún)' : '') + '</div></div>' +
         '<div class="kpi-box"><div class="kpi-label">Prom. Mensual (' + meses.length + 'm)</div><div class="kpi-val" style="font-size:1.25rem;color:#38BDF8;">' + avgM3All + ' m³</div><div class="kpi-sub">Acumulado: ' + fmtM3(totalM3All) + '</div></div>' +
@@ -5021,7 +5096,40 @@
     const units = Array.isArray(fin.unidades) ? fin.unidades.filter((u) => Number(u.prorrateoPct || 0) > 0) : [];
     const proys = Array.isArray(ppto.proyectos) ? ppto.proyectos : [];
 
+    // Cruce automático: Morosos Crónicos (>=3 cuotas) × Medidor en 0 (>=3 meses consecutivos)
+    const finUnitsList = (fin && Array.isArray(fin.unidades)) ? fin.unidades : [];
+    const medUnitByKey = {};
+    units.forEach((mu) => { medUnitByKey[norm(String(mu.u || '').replace(/^depto\.?\s*/i, ''))] = mu; });
+    const cruceMorosoCero = [];
+    finUnitsList.forEach((fu) => {
+      const uk = norm(String(fu.unidad || '').replace(/^depto\.?\s*/i, ''));
+      const mu = medUnitByKey[uk];
+      if (!mu || mu.zc < 3) return;
+      const hKeys = Object.keys(fu.historial || {}).sort();
+      const lastH = hKeys.length ? fu.historial[hKeys[hKeys.length - 1]] : null;
+      const mm = lastH ? Number(hVal(lastH, 'mesesMora', 'mm') || 0) : 0;
+      const sp = lastH ? Number(hVal(lastH, 'saldoPendiente', 'sp') || 0) : 0;
+      const ca = lastH ? Number(hVal(lastH, 'capitalAtrasado', 'ca') || 0) : 0;
+      if (mm >= 3 && sp > 500) {
+        cruceMorosoCero.push({ u: mu.u, ca: ca || sp, mm, zc: mu.zc, l: mu.l });
+      }
+    });
+    cruceMorosoCero.sort((a, b) => b.ca - a.ca);
+    const cruceHtml = cruceMorosoCero.length
+      ? '<div class="u360-legal-box" style="border-color:rgba(239,68,68,0.45);background:rgba(127,29,29,0.22);margin-bottom:12px;">' +
+          '<strong style="color:#FCA5A5;">🚨 Alerta Cruce: Morosos ≥3 cuotas × Medidor en 0 m³ (posibles deshabitados)</strong>' +
+          '<div class="u360-pill-row" style="margin-top:6px;">' +
+            cruceMorosoCero.map((c) => (
+              '<button type="button" class="badge-pill badge-crit" style="cursor:pointer;border:none;" data-med-pick="' + esc(c.u) + '">' +
+                'Depto ' + esc(c.u) + ' · ' + fmtClp(c.ca) + ' (' + c.mm + 'm) · ' + c.zc + 'm en 0 m³' +
+              '</button>'
+            )).join(' ') +
+          '</div>' +
+        '</div>'
+      : '';
+
     wrap.innerHTML =
+      cruceHtml +
       '<div class="kpi-strip" style="margin-bottom:12px;">' +
         '<div class="kpi-box"><div class="kpi-label">Ppto. Base Anual 2027</div><div class="kpi-val" style="font-size:1.25rem;">' + fmtClp(ppto.totalAnual) + '</div><div class="kpi-sub">Sin fondos legales</div></div>' +
         '<div class="kpi-box"><div class="kpi-label">Prom. Mensual Base</div><div class="kpi-val" style="font-size:1.25rem;color:var(--emerald);">' + fmtClp(ppto.promedioMensual) + '</div><div class="kpi-sub">' + (deltaVs26 !== null ? ('Vs. real 2026: ' + (deltaVs26 >= 0 ? '+' : '') + deltaVs26 + '%') : 'Base proyectada 2027') + '</div></div>' +
@@ -5738,12 +5846,13 @@
           const cMeses = findCol(['MESES MORA', 'MESES ADEUDADOS', 'CANTIDAD MESES', 'MESES']);
           const cCorte = findCol(['CORTE DE SUMINISTRO', 'CORTE']);
           const cTotalKastor = headers.lastIndexOf('TOTAL');
-          const isKastorPagos = cUnidad >= 0 && cFechaUlt >= 0 && cForma >= 0 && cSaldo < 0 && cDeudaVenc < 0 && cTotalKastor >= 0;
-          const isKastorUsuarios = !isKastorPagos && cUnidad >= 0 && cRes >= 0 && headers.indexOf('RUT') !== -1 && headers.indexOf('ROL') !== -1;
+          const isKastorCobranza = cUnidad >= 0 && headers.indexOf('FACTOR') !== -1 && cDeudaAnt >= 0 && headers.indexOf('GASTO COMUN') !== -1;
+          const isKastorPagos = !isKastorCobranza && cUnidad >= 0 && cFechaUlt >= 0 && cForma >= 0 && cSaldo < 0 && cDeudaVenc < 0 && cTotalKastor >= 0;
+          const isKastorUsuarios = !isKastorCobranza && !isKastorPagos && cUnidad >= 0 && cRes >= 0 && headers.indexOf('RUT') !== -1 && headers.indexOf('ROL') !== -1;
 
-          const isMorosidad = !isKastorPagos && !isKastorUsuarios && (cDeudaVenc >= 0 || (cMeses >= 0 && cPagado < 0));
-          if (!isKastorPagos && !isKastorUsuarios && cCobro < 0 && cPagado < 0 && cSaldo < 0 && cDeudaVenc < 0 && cMontoUlt < 0) {
-            throw new Error('No se detectaron columnas financieras (Cobro, Pagado, Saldo o Deuda) en "' + file.name + '". Verifica que sea un Excel de Boletas/Recaudación/Morosidad de CF o Pagos/Usuarios de Kastor.');
+          const isMorosidad = !isKastorCobranza && !isKastorPagos && !isKastorUsuarios && (cDeudaVenc >= 0 || (cMeses >= 0 && cPagado < 0));
+          if (!isKastorCobranza && !isKastorPagos && !isKastorUsuarios && cCobro < 0 && cPagado < 0 && cSaldo < 0 && cDeudaVenc < 0 && cMontoUlt < 0) {
+            throw new Error('No se detectaron columnas financieras (Cobro, Pagado, Saldo o Deuda) en "' + file.name + '". Verifica que sea un Excel de Boletas/Recaudación/Morosidad de CF o Cobranza/Pagos/Usuarios de Kastor.');
           }
           const period = detectCfExcelPeriod(file.name, rows);
 
@@ -5757,6 +5866,45 @@
             const unidad = normalizeCfExcelUnitName(g, rawU, rawT);
             if (!unidad) continue;
             const unitNorm = extractUnitFinKey(unidad);
+
+            if (isKastorCobranza) {
+              const cSF = headers.findIndex((h) => h.indexOf('SALDO A FAVOR') !== -1);
+              const cGC = headers.indexOf('GASTO COMUN');
+              const cFR = headers.findIndex((h) => h.indexOf('FONDO DE RESERVA') !== -1);
+              const cIng = headers.indexOf('INGRESO');
+              const cTotCob = headers.indexOf('TOTAL');
+              const cTotEnd = headers.lastIndexOf('TOTAL');
+              const sa = Math.round(cfParseClpAmount(row[cDeudaAnt]));
+              const sf = cSF >= 0 ? Math.round(cfParseClpAmount(row[cSF])) : 0;
+              const gc = cGC >= 0 ? Math.max(0, Math.round(cfParseClpAmount(row[cGC]))) : 0;
+              const fr = cFR >= 0 ? Math.max(0, Math.round(cfParseClpAmount(row[cFR]))) : 0;
+              let ca = Math.max(0, sa);
+              let sp = cTotEnd >= 0 ? Math.max(0, Math.round(cfParseClpAmount(row[cTotEnd]))) : 0;
+              if (sf < 0 && Math.abs(sf) >= sa) {
+                ca = 0;
+                if (norm(unidad) === 'lavanderia') sp = 0;
+              }
+              const cuotaBase = gc + fr;
+              const mm = sp <= 500 ? 0 : (cuotaBase > 0 ? Math.min(24, Math.floor(ca / cuotaBase)) : 0);
+              parsedRows.push({
+                unidad,
+                unitNorm,
+                residente: cRes >= 0 ? String(row[cRes] || '').trim() : '',
+                cobroMes: cTotCob >= 0 ? Math.max(0, Math.round(cfParseClpAmount(row[cTotCob]))) : (gc + fr),
+                deudaAnterior: ca,
+                pagadoMes: cIng >= 0 ? Math.max(0, Math.round(cfParseClpAmount(row[cIng]))) : 0,
+                saldoPendiente: sp,
+                deudaVencida: ca,
+                mesesMora: mm,
+                corteSuministro: mm >= 3,
+                fechaUltimoPago: '',
+                montoUltimoPago: 0,
+                folioUltimoPago: '',
+                formaPago: '',
+                payments: [],
+              });
+              continue;
+            }
 
             if (isKastorPagos) {
               const fe = cfParseBankDate(row[cFechaUlt]);
@@ -5852,7 +6000,7 @@
           }
           resolve({
             fileName: file.name,
-            fileType: isKastorPagos ? 'KASTOR_PAGOS' : (isKastorUsuarios ? 'KASTOR_USUARIOS' : (isMorosidad ? 'MOROSIDAD' : 'RECAUDACION')),
+            fileType: isKastorCobranza ? 'KASTOR_COBRANZA' : (isKastorPagos ? 'KASTOR_PAGOS' : (isKastorUsuarios ? 'KASTOR_USUARIOS' : (isMorosidad ? 'MOROSIDAD' : 'RECAUDACION'))),
             period: period,
             rows: finalRows,
           });
@@ -10816,16 +10964,18 @@
       let hasBalanceFile = false;
       for (const f of files) {
         const parsed = await parseCfExcelFile(f, g);
-        const tagLbl = parsed.fileType === 'MOROSIDAD'
-          ? 'Morosidad CF'
-          : (parsed.fileType === 'KASTOR_PAGOS'
-            ? 'Pagos Kastor'
-            : (parsed.fileType === 'KASTOR_USUARIOS' ? 'Nómina Kastor' : 'Recaudación CF'));
+        const tagLbl = parsed.fileType === 'KASTOR_COBRANZA'
+          ? 'Cobranza Kastor'
+          : (parsed.fileType === 'MOROSIDAD'
+            ? 'Morosidad CF'
+            : (parsed.fileType === 'KASTOR_PAGOS'
+              ? 'Pagos Kastor'
+              : (parsed.fileType === 'KASTOR_USUARIOS' ? 'Nómina Kastor' : 'Recaudación CF')));
         tagsSet.add(tagLbl);
-        if (parsed.fileType === 'MOROSIDAD' || parsed.fileType === 'RECAUDACION') hasBalanceFile = true;
+        if (parsed.fileType === 'MOROSIDAD' || parsed.fileType === 'RECAUDACION' || parsed.fileType === 'KASTOR_COBRANZA') hasBalanceFile = true;
         if (parsed.period) period = parsed.period;
         parsed.rows.forEach((r) => {
-          if (parsed.fileType === 'MOROSIDAD') morosidadKeysInBatch[r.unitNorm] = true;
+          if (parsed.fileType === 'MOROSIDAD' || parsed.fileType === 'KASTOR_COBRANZA') morosidadKeysInBatch[r.unitNorm] = true;
           const ex = unitsByKey[r.unitNorm] || {};
           const mergedPays = Array.isArray(ex.payments) ? ex.payments.slice() : [];
           if (Array.isArray(r.payments) && r.payments.length > 0) {
