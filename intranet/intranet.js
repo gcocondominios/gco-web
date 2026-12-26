@@ -125,6 +125,7 @@
     concilCloudMeta: null,
     concilCloudLoading: false,
     concilLastFileName: '',
+    concilNightlyEnabled: false,
     dirFilter: 'ALL',
     dirSearch: '',
     checkpointMonth: new Date().toISOString().slice(0, 7),
@@ -534,6 +535,7 @@
         state.cfDiccionario = res.cfDiccionario || [];
         state.cfLogPagos = res.cfLogPagos || [];
         state.concilPendingSummary = res.concilPendingSummary || {};
+        state.concilNightlyEnabled = Boolean(res.concilNightlyEnabled);
         loadControlStateFromResponse(res.gcoControl);
         showBanner('', false);
       } else {
@@ -7018,6 +7020,19 @@
     const saveBtn = $('btn-concil-save-cloud');
     const loadBtn = $('btn-concil-load-cloud');
     const clearBtn = $('btn-concil-clear-cloud');
+    const nightlyBtn = $('btn-concil-nightly-toggle');
+    if (nightlyBtn) {
+      nightlyBtn.classList.toggle('hidden', isGgccRole());
+      if (state.concilNightlyEnabled) {
+        nightlyBtn.textContent = '⏰ Auto 03:00 AM: ON';
+        nightlyBtn.style.borderColor = 'rgba(52,211,153,0.6)';
+        nightlyBtn.style.color = '#6EE7B7';
+      } else {
+        nightlyBtn.textContent = '⏰ Activar Auto 03:00 AM';
+        nightlyBtn.style.borderColor = '';
+        nightlyBtn.style.color = '';
+      }
+    }
     if (!statusEl || !g) return;
     const sum = getConcilCloudSummary(g.edificioId);
     const hasCloud = Boolean(sum && Number(sum.pendientesCount || 0) > 0);
@@ -12380,6 +12395,66 @@
         } finally {
           btnClearCloud.disabled = false;
           btnClearCloud.textContent = '🗑️ Limpiar Nube';
+        }
+      });
+    }
+
+    const btnRunNightly = $('btn-concil-run-nightly');
+    if (btnRunNightly) {
+      btnRunNightly.addEventListener('click', async () => {
+        if (!confirm('¿Ejecutar ahora el escaneo de Bandeja Drive (cartolas + recaudaciones) y el aprendizaje de comprobantes desde Gmail y Bot WhatsApp?')) return;
+        btnRunNightly.disabled = true;
+        const origTxt = btnRunNightly.textContent;
+        btnRunNightly.textContent = '🌙 Procesando...';
+        try {
+          const res = await apiPost({ action: 'concilRunNightlyNow', token: state.token });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo completar el proceso nocturno.');
+          await loadAllData();
+          const g = getCurrentGemelo();
+          if (g) {
+            state.concilItems = [];
+            renderTabConciliacion();
+            await loadCloudConcilInbox(g, { auto: true });
+          }
+          const banner = $('concil-result-banner');
+          if (banner) {
+            banner.textContent = res.message || 'Proceso completado.';
+            banner.className = 'alert-error concil-banner-ok';
+            banner.classList.remove('hidden');
+          }
+        } catch (err) {
+          alert('Error en proceso nocturno: ' + err.message);
+        } finally {
+          btnRunNightly.disabled = false;
+          btnRunNightly.textContent = origTxt;
+        }
+      });
+    }
+
+    const btnNightlyToggle = $('btn-concil-nightly-toggle');
+    if (btnNightlyToggle) {
+      btnNightlyToggle.addEventListener('click', async () => {
+        const nextEnable = !state.concilNightlyEnabled;
+        btnNightlyToggle.disabled = true;
+        try {
+          const res = await apiPost({
+            action: 'concilSetupNightlyTrigger',
+            token: state.token,
+            enable: nextEnable,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo cambiar el trigger automático.');
+          state.concilNightlyEnabled = Boolean(res.enabled);
+          renderConcilCloudBar(getCurrentGemelo());
+          const banner = $('concil-result-banner');
+          if (banner) {
+            banner.textContent = res.message || (state.concilNightlyEnabled ? 'Auto 03:00 AM activado.' : 'Auto 03:00 AM pausado.');
+            banner.className = 'alert-error concil-banner-ok';
+            banner.classList.remove('hidden');
+          }
+        } catch (err) {
+          alert('Error configurando Auto 03:00 AM: ' + err.message);
+        } finally {
+          btnNightlyToggle.disabled = false;
         }
       });
     }
