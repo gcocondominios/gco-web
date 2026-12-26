@@ -121,6 +121,10 @@
     gcoControlDict: [],
     cfDiccionario: [],
     cfLogPagos: [],
+    concilPendingSummary: {},
+    concilCloudMeta: null,
+    concilCloudLoading: false,
+    concilLastFileName: '',
     dirFilter: 'ALL',
     dirSearch: '',
     checkpointMonth: new Date().toISOString().slice(0, 7),
@@ -529,6 +533,7 @@
         state.novedadesTurno = res.novedadesTurno || [];
         state.cfDiccionario = res.cfDiccionario || [];
         state.cfLogPagos = res.cfLogPagos || [];
+        state.concilPendingSummary = res.concilPendingSummary || {};
         loadControlStateFromResponse(res.gcoControl);
         showBanner('', false);
       } else {
@@ -564,6 +569,7 @@
         state.bitacora = localBitacora;
         state.cfDiccionario = [];
         state.cfLogPagos = [];
+        state.concilPendingSummary = {};
         loadControlStateFromResponse(null);
         showBanner(
           'Conectado en vivo con GCO App (adminData). Para sincronizar Gemelos Digitales, Drive y puente Supabase en Google Sheets, actualiza backend/Code.gs en Apps Script.',
@@ -1377,6 +1383,18 @@
           badge: '🤝 ' + convsDue.length + ' Cuota Convenio',
           txt: edName + ': Unidad ' + convsDue[0].unidad + ' vence ' + convsDue[0].proximoVencimiento,
           cta: 'Ver Convenios →',
+        });
+      }
+
+      const sumConc = getConcilCloudSummary(edId);
+      if (sumConc && Number(sumConc.pendientesCount || 0) > 0) {
+        rows.push({
+          sev: 'warn',
+          edId,
+          tab: 'conciliacion',
+          badge: '🏦 ' + sumConc.pendientesCount + ' por conciliar',
+          txt: edName + ': ' + Number(sumConc.segurosCount || 0) + ' 🟢 Doble Candado · ' + fmtClp(sumConc.totalPendienteClp || 0) + ' pendientes (' + (sumConc.fuenteCartola || 'Cartola') + ')',
+          cta: 'Abrir Bandeja →',
         });
       }
 
@@ -2224,6 +2242,10 @@
       if (medN > 0) ggccBadges.push('<span class="comm-ggcc-pill">🔥 ' + medN + 'm medidores</span>');
       if (unitsFinN > 0 && Number(fin.sumaProrrateoPct || 0) >= 99) ggccBadges.push('<span class="comm-ggcc-pill">📐 ' + unitsFinN + ' alícuotas</span>');
       if (hasPpto27) ggccBadges.push('<span class="comm-ggcc-pill ppto">📅 Ppto 2027</span>');
+      const sumConc = getConcilCloudSummary(it.id);
+      if (sumConc && Number(sumConc.pendientesCount || 0) > 0) {
+        ggccBadges.push('<span class="comm-ggcc-pill" style="border-color:rgba(251,191,36,0.5);color:#FCD34D;">🏦 ' + Number(sumConc.pendientesCount) + ' pagos por conciliar</span>');
+      }
 
       return (
         '<div class="comm-item" data-open-id="' + esc(it.id) + '">' +
@@ -2270,6 +2292,9 @@
     state.concilBanks = [];
     state.concilLastLoadedDate = '';
     state.concilFilter = 'ALL';
+    state.concilCloudMeta = null;
+    state.concilCloudLoading = false;
+    state.concilLastFileName = '';
     state.finPeriod = '';
     state.finMoraFilter = 'ALL';
     state.egrYearFilter = 'ALL';
@@ -2328,6 +2353,9 @@
         const finTab = document.querySelector('.tab-btn[data-tab="finanzas"]');
         if (finTab) finTab.click();
       }
+    }
+    if (state.activeTab === 'conciliacion') {
+      maybeAutoLoadCloudConcilInbox(g);
     }
   }
 
@@ -6972,8 +7000,210 @@
     }
 
     renderCfExcelStatusBar(g);
+    renderConcilCloudBar(g);
     renderConciliacionBandeja();
     renderConcilDictionaryManager(g);
+  }
+
+  function getConcilCloudSummary(edificioId) {
+    if (!edificioId || !state.concilPendingSummary) return null;
+    if (state.concilPendingSummary[edificioId]) return state.concilPendingSummary[edificioId];
+    const target = norm(edificioId);
+    const key = Object.keys(state.concilPendingSummary).find((k) => norm(k) === target);
+    return key ? state.concilPendingSummary[key] : null;
+  }
+
+  function renderConcilCloudBar(g) {
+    const statusEl = $('concil-cloud-status');
+    const saveBtn = $('btn-concil-save-cloud');
+    const loadBtn = $('btn-concil-load-cloud');
+    const clearBtn = $('btn-concil-clear-cloud');
+    if (!statusEl || !g) return;
+    const sum = getConcilCloudSummary(g.edificioId);
+    const hasCloud = Boolean(sum && Number(sum.pendientesCount || 0) > 0);
+    const hasLocalItems = (state.concilItems || []).length > 0;
+    const hasLocalPend = (state.concilItems || []).some((i) => i.semaforo === 'SEGURO' || i.semaforo === 'REVISAR' || i.semaforo === 'CONFLICTO');
+
+    if (saveBtn) saveBtn.disabled = !hasLocalItems;
+    if (loadBtn) loadBtn.classList.toggle('hidden', !hasCloud);
+    if (clearBtn) clearBtn.classList.toggle('hidden', !hasCloud);
+
+    if (state.concilCloudLoading) {
+      statusEl.textContent = '☁️ Cargando bandeja compartida desde la nube...';
+      statusEl.className = 'badge-pill badge-blue';
+    } else if (hasCloud) {
+      const activeTxt = state.concilCloudMeta ? 'activa' : 'disponible';
+      statusEl.textContent = '☁️ Bandeja compartida ' + activeTxt + ': ' + sum.pendientesCount + ' pendiente(s) (' + Number(sum.segurosCount || 0) + ' 🟢) · act. por ' + (sum.actualizadoPor || 'GCO') + ' · ' + (sum.actualizadoEn || '') + (sum.fuenteCartola ? (' · ' + sum.fuenteCartola) : '');
+      statusEl.className = 'badge-pill badge-warn';
+    } else if (hasLocalPend) {
+      statusEl.textContent = '☁️ Bandeja local aún sin guardar en la nube (pulsa "Guardar Bandeja Nube" para compartir con Leoiness/Admin)';
+      statusEl.className = 'badge-pill badge-muted';
+    } else {
+      statusEl.textContent = '☁️ Sin bandeja pendiente en la nube para esta comunidad';
+      statusEl.className = 'badge-pill badge-muted';
+    }
+  }
+
+  function buildCloudConcilPayload(g, sourceOverride) {
+    const items = (state.concilItems || [])
+      .filter((it) => it && it.semaforo !== 'DUPLICADO' && it.semaforo !== 'IGNORAR')
+      .map((it) => {
+        const copy = Object.assign({}, it);
+        delete copy.splitOriginal;
+        return copy;
+      });
+    const units = (state.concilUnits || []).map((u) => ({
+      unitKey: u.unitKey || getConcilUnitKey(u),
+      propertyId: Number(u.propertyId || 0) || null,
+      unidad: String(u.unidad || ''),
+      deuda: Math.round(Number(u.deuda || 0)),
+      residente: String(u.residente || ''),
+    }));
+    const sourceLabel = String(
+      sourceOverride ||
+      state.concilLastFileName ||
+      (state.concilCloudMeta && state.concilCloudMeta.fuenteCartola) ||
+      ('Cartola ' + new Date().toISOString().slice(0, 10))
+    ).trim();
+    return {
+      sourceLabel,
+      lastLoadedDate: state.concilLastLoadedDate || '',
+      units,
+      items,
+    };
+  }
+
+  async function saveCloudConcilInbox(g, opts) {
+    if (!g || !state.backendSupportsIntranet) return null;
+    const o = opts || {};
+    const payload = buildCloudConcilPayload(g, o.sourceLabel);
+    const saveBtn = $('btn-concil-save-cloud');
+    if (saveBtn && !o.silent) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Guardando...';
+    }
+    try {
+      const res = await apiPost({
+        action: 'concilSavePendingInbox',
+        token: state.token,
+        edificioId: g.edificioId,
+        sourceLabel: payload.sourceLabel,
+        lastLoadedDate: payload.lastLoadedDate,
+        units: payload.units,
+        items: payload.items,
+        silent: Boolean(o.silent),
+      });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo guardar bandeja en la nube.');
+      if (res.summary) {
+        if (Number(res.summary.pendientesCount || 0) > 0) {
+          state.concilPendingSummary[g.edificioId] = res.summary;
+          state.concilCloudMeta = res.summary;
+        } else {
+          delete state.concilPendingSummary[g.edificioId];
+          state.concilCloudMeta = null;
+        }
+      }
+      renderConcilCloudBar(g);
+      renderCommunitiesList();
+      renderCarteraPriorityQueue();
+      if (!o.silent) {
+        const banner = $('concil-result-banner');
+        if (banner && res.summary) {
+          banner.textContent = Number(res.summary.pendientesCount || 0) > 0
+            ? ('☁️ Bandeja guardada en la nube (' + res.summary.pendientesCount + ' pendiente(s) · ' + res.summary.segurosCount + ' 🟢 Doble Candado) — visible ahora para Administración y Leoiness.')
+            : '☁️ Bandeja actualizada en la nube: 0 pagos pendientes.';
+          banner.className = 'alert-error concil-banner-ok';
+          banner.classList.remove('hidden');
+        }
+      }
+      return res;
+    } catch (err) {
+      if (!o.silent) alert('Error guardando bandeja en la nube: ' + err.message);
+      return null;
+    } finally {
+      if (saveBtn && !o.silent) {
+        saveBtn.textContent = '☁️ Guardar Bandeja Nube';
+        saveBtn.disabled = (state.concilItems || []).length === 0;
+      }
+    }
+  }
+
+  async function loadCloudConcilInbox(g, opts) {
+    if (!g || !state.backendSupportsIntranet || state.concilCloudLoading) return false;
+    const o = opts || {};
+    state.concilCloudLoading = true;
+    renderConcilCloudBar(g);
+    const loadBtn = $('btn-concil-load-cloud');
+    if (loadBtn) { loadBtn.disabled = true; loadBtn.textContent = 'Cargando...'; }
+    try {
+      const res = await apiPost({
+        action: 'concilGetPendingInbox',
+        token: state.token,
+        edificioId: g.edificioId,
+      });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo cargar la bandeja desde la nube.');
+      if (!res.found || !res.payload || !Array.isArray(res.payload.items)) {
+        delete state.concilPendingSummary[g.edificioId];
+        state.concilCloudMeta = null;
+        if (o.manual) alert('No hay pagos pendientes guardados en la nube para ' + (g.nombre || g.edificioId) + '.');
+        return false;
+      }
+      const loadedHashes = {};
+      const loadedByOp = {};
+      (state.cfLogPagos || []).forEach((lg) => {
+        if (norm(lg.edificioId) !== norm(g.edificioId)) return;
+        if (lg.hash) loadedHashes[String(lg.hash).trim()] = true;
+        if (lg.operacion && Number(lg.monto || 0) > 0) {
+          loadedByOp[cfNormStrict(lg.operacion) + '|' + Math.round(Number(lg.monto))] = lg;
+        }
+      });
+      const hydratedItems = res.payload.items.map((rawIt) => {
+        const it = Object.assign({}, rawIt, {
+          unitKey: rawIt.unitKey || getItemConcilUnitKey(rawIt),
+        });
+        const opKey = it.operacion ? (cfNormStrict(it.operacion) + '|' + Math.round(Number(it.monto || 0))) : '';
+        if (it.semaforo !== 'DUPLICADO' && ((it.hash && loadedHashes[String(it.hash).trim()]) || (opKey && loadedByOp[opKey]))) {
+          it.semaforo = 'DUPLICADO';
+          it.checked = false;
+          it.motivo = 'Ya cargado en CF_Log_Pagos';
+        }
+        return it;
+      });
+      state.concilUnits = (res.payload.units || []).map((u) => Object.assign({}, u, {
+        unitKey: u.unitKey || getConcilUnitKey(u),
+      }));
+      state.concilItems = hydratedItems;
+      state.concilLastLoadedDate = res.payload.lastLoadedDate || '';
+      state.concilCloudMeta = res.summary || null;
+      state.concilLastFileName = (res.summary && res.summary.fuenteCartola) || res.payload.sourceLabel || '';
+      if (res.summary) state.concilPendingSummary[g.edificioId] = res.summary;
+      state.concilFilter = 'ALL';
+      state.concilCloudLoading = false;
+      renderTabConciliacion();
+      const banner = $('concil-result-banner');
+      if (banner) {
+        const s = res.summary || {};
+        banner.textContent = '☁️ Bandeja compartida cargada desde la nube (actualizada por ' + (s.actualizadoPor || 'GCO') + ' el ' + (s.actualizadoEn || '--') + (s.fuenteCartola ? (' · ' + s.fuenteCartola) : '') + ') — lista para revisar, exportar y marcar cargados.';
+        banner.className = 'alert-error concil-banner-ok';
+        banner.classList.remove('hidden');
+      }
+      return true;
+    } catch (err) {
+      if (o.manual) alert('Error cargando bandeja en la nube: ' + err.message);
+      return false;
+    } finally {
+      state.concilCloudLoading = false;
+      if (loadBtn) { loadBtn.disabled = false; loadBtn.textContent = '🔄 Cargar Bandeja Nube'; }
+      renderConcilCloudBar(g);
+    }
+  }
+
+  function maybeAutoLoadCloudConcilInbox(g) {
+    if (!g || (state.concilItems || []).length > 0 || state.concilCloudLoading) return;
+    const sum = getConcilCloudSummary(g.edificioId);
+    if (sum && Number(sum.pendientesCount || 0) > 0) {
+      loadCloudConcilInbox(g, { auto: true });
+    }
   }
 
   function detectSpecialBankItem(g, it) {
@@ -7529,6 +7759,7 @@
     const subBtn = $('btn-cf-submit-payments');
     const batchGmailBtn = $('btn-concil-batch-gmail');
     const gCur = getCurrentGemelo();
+    renderConcilCloudBar(gCur);
 
     if (items.length === 0) {
       kpiBox.classList.add('hidden');
@@ -10551,6 +10782,10 @@
         }
         if (tab === 'directorio') renderTabDirectorio();
         if (tab === 'calendario') renderTabCalendario();
+        if (tab === 'conciliacion') {
+          renderTabConciliacion();
+          maybeAutoLoadCloudConcilInbox(getCurrentGemelo());
+        }
       });
     });
 
@@ -11738,6 +11973,12 @@
         banner.className = isOkBanner ? 'alert-error concil-banner-ok' : 'alert-error';
         banner.classList.remove('hidden');
       }
+      const gCurSave = getCurrentGemelo();
+      const chkAutoCloud = $('chk-concil-autosave-cloud');
+      const hasPendSave = state.concilItems.some((i) => i.semaforo === 'SEGURO' || i.semaforo === 'REVISAR' || i.semaforo === 'CONFLICTO');
+      if (gCurSave && chkAutoCloud && chkAutoCloud.checked && hasPendSave && state.backendSupportsIntranet) {
+        saveCloudConcilInbox(gCurSave, { silent: false, sourceLabel: state.concilLastFileName || undefined });
+      }
     };
 
     const handleCfExcelFilesUpload = async (files, g, autoSyncFinanzas) => {
@@ -12094,6 +12335,55 @@
       });
     }
 
+    const btnSaveCloud = $('btn-concil-save-cloud');
+    if (btnSaveCloud) {
+      btnSaveCloud.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (g) saveCloudConcilInbox(g, { silent: false });
+      });
+    }
+    const btnLoadCloud = $('btn-concil-load-cloud');
+    if (btnLoadCloud) {
+      btnLoadCloud.addEventListener('click', () => {
+        const g = getCurrentGemelo();
+        if (g) loadCloudConcilInbox(g, { manual: true });
+      });
+    }
+    const btnClearCloud = $('btn-concil-clear-cloud');
+    if (btnClearCloud) {
+      btnClearCloud.addEventListener('click', async () => {
+        const g = getCurrentGemelo();
+        if (!g) return;
+        if (!confirm('¿Limpiar la bandeja pendiente compartida en la nube para ' + (g.nombre || g.edificioId) + '? (No borra pagos ya cargados en CF_Log_Pagos.)')) return;
+        btnClearCloud.disabled = true;
+        btnClearCloud.textContent = 'Limpiando...';
+        try {
+          const res = await apiPost({
+            action: 'concilClearPendingInbox',
+            token: state.token,
+            edificioId: g.edificioId,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo limpiar la bandeja.');
+          delete state.concilPendingSummary[g.edificioId];
+          state.concilCloudMeta = null;
+          renderConcilCloudBar(g);
+          renderCommunitiesList();
+          renderCarteraPriorityQueue();
+          const banner = $('concil-result-banner');
+          if (banner) {
+            banner.textContent = '🗑️ Bandeja compartida en la nube limpiada para ' + (g.nombre || g.edificioId) + '.';
+            banner.className = 'alert-error concil-banner-ok';
+            banner.classList.remove('hidden');
+          }
+        } catch (err) {
+          alert('Error limpiando bandeja nube: ' + err.message);
+        } finally {
+          btnClearCloud.disabled = false;
+          btnClearCloud.textContent = '🗑️ Limpiar Nube';
+        }
+      });
+    }
+
     const btnBatchGmail = $('btn-concil-batch-gmail');
     if (btnBatchGmail) {
       btnBatchGmail.addEventListener('click', async () => {
@@ -12129,6 +12419,10 @@
             if (items[idx]) items[idx].gmailHint = hints[k];
           });
           renderTabConciliacion();
+          const hasCloudSync1 = Boolean(state.concilCloudMeta || (getConcilCloudSummary(g.edificioId) && Number(getConcilCloudSummary(g.edificioId).pendientesCount || 0) > 0));
+          if (hasCloudSync1) {
+            saveCloudConcilInbox(g, { silent: true });
+          }
           const banner = $('concil-result-banner');
           if (banner) {
             banner.textContent = res.message || 'Búsqueda en Gmail completada.';
@@ -12165,6 +12459,7 @@
         if (movimientos.length === 0) throw new Error('No se encontraron abonos mayores a $0 en la cartola.');
         state.lastCartolaMovimientos = movimientos;
         state.lastCartolaEdificioId = g.edificioId;
+        state.concilLastFileName = file.name;
 
         const runLocalFallback = (prefixMsg) => {
           const localRes = reconcileStatementLocal(g, movimientos);
@@ -12325,6 +12620,10 @@
             }
           });
           renderTabConciliacion();
+          const hasCloudSync1 = Boolean(state.concilCloudMeta || (getConcilCloudSummary(g.edificioId) && Number(getConcilCloudSummary(g.edificioId).pendientesCount || 0) > 0));
+          if (hasCloudSync1) {
+            saveCloudConcilInbox(g, { silent: true });
+          }
           const banner = $('concil-result-banner');
           if (banner) {
             banner.textContent = res.message;
@@ -12382,6 +12681,10 @@
           }
         });
         renderTabConciliacion();
+        const hasCloudSync2 = Boolean(state.concilCloudMeta || (getConcilCloudSummary(g.edificioId) && Number(getConcilCloudSummary(g.edificioId).pendientesCount || 0) > 0));
+        if (hasCloudSync2) {
+          saveCloudConcilInbox(g, { silent: true });
+        }
         banner.textContent = res.message || 'Proceso finalizado.';
         banner.classList.remove('hidden');
       } catch (err) {
