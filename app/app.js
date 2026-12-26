@@ -2365,7 +2365,7 @@
     renderAdminCotizaciones(json.cotizaciones || [], json.equipos || []);
     renderAdminEquipos(json.equipos || []);
     renderAdminBodega(json.inventario || []);
-    renderAdminDocumentos(json.documentos || (state.data && state.data.documentos) || []);
+    renderAdminDocumentos(Array.isArray(json.documentos) ? json.documentos : []);
     renderAdminAvisos(json.avisos || (state.data && state.data.avisos) || []);
     renderAdminComunidad(json.comunidad || (state.data && state.data.comunidad) || null);
     renderAdminAuditoria(json.auditoria || []);
@@ -2627,17 +2627,24 @@
         '<button type="submit" id="btn-add-doc-submit" class="min-h-[40px] rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-secondary transition-colors duration-state-change">Guardar en Repositorio</button>' +
       '</form>';
 
-    const listHtml = (!docs || docs.length === 0)
+    const activeEd = String(state.edificioId || '').trim();
+    const filteredDocs = (activeEd && activeEd.toUpperCase() !== 'ALL')
+      ? (docs || []).filter(function (d) { return !d.edificioId || String(d.edificioId).trim().toLowerCase() === activeEd.toLowerCase(); })
+      : (docs || []);
+
+    const listHtml = filteredDocs.length === 0
       ? '<p class="font-body text-body-sm text-on-surface-variant">Sin documentos registrados en esta comunidad.</p>'
-      : docs.map(function (d) {
+      : filteredDocs.map(function (d) {
           const badgeCls = d.colorVencimiento === 'rojo'
             ? 'bg-error-container text-on-error-container'
             : (d.colorVencimiento === 'amarillo' ? 'bg-warning-container text-on-warning-container' : 'bg-success-container text-on-success-container');
+          const edKey = String(d.edificioId || '').trim();
+          const edLabel = edKey ? ((state.knownEdificios && state.knownEdificios[edKey.toLowerCase()]) || edKey) : '';
           return (
             '<article class="w-full bg-surface-subtle rounded-lg border border-outline p-gutter-md flex items-center justify-between gap-gutter-sm">' +
               '<div class="flex flex-col gap-0.5 min-w-0">' +
                 '<span class="font-title text-title-sm text-on-surface truncate">' + escapeHtml(d.titulo) + '</span>' +
-                '<span class="font-label text-label-sm text-on-surface-variant truncate">' + escapeHtml(d.categoria) + (d.fechaVencimiento ? ' · Vence ' + escapeHtml(formatShortDate(d.fechaVencimiento)) : '') + '</span>' +
+                '<span class="font-label text-label-sm text-on-surface-variant truncate">' + (edLabel ? ('[' + escapeHtml(edLabel) + '] · ') : '') + escapeHtml(d.categoria) + (d.fechaVencimiento ? ' · Vence ' + escapeHtml(formatShortDate(d.fechaVencimiento)) : '') + '</span>' +
               '</div>' +
               '<div class="flex items-center gap-gutter-xs shrink-0">' +
                 (d.linkPdf ? '<a href="' + escapeHtml(d.linkPdf) + '" target="_blank" rel="noopener noreferrer" class="px-gutter-sm py-1 rounded-sm bg-primary-container text-on-primary-container font-label text-[11px]">PDF</a>' : '') +

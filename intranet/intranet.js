@@ -9376,7 +9376,7 @@
       '<p class="muted-text">Buscando correos de los últimos 21 días con PDFs técnicos adjuntos...</p>'
     );
     try {
-      const res = await apiPost({ action: 'scanGmailTechnicalPdfs', token: state.token });
+      const res = await apiPost({ action: 'scanGmailTechnicalPdfs', token: state.token, edificioId: g ? g.edificioId : '' });
       if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo escanear Gmail.');
       const pdfs = res.pdfs || [];
       if (pdfs.length === 0) {
@@ -9384,22 +9384,56 @@
         return;
       }
 
+      let showOtherComs = false;
       const renderPdfList = () => {
+        const curEdId = g ? norm(g.edificioId) : '';
+        const otherCount = curEdId
+          ? pdfs.filter((p) => p.detectedEdificioId && norm(p.detectedEdificioId) !== curEdId).length
+          : 0;
+        const visiblePdfs = (curEdId && !showOtherComs)
+          ? pdfs.filter((p) => !p.detectedEdificioId || norm(p.detectedEdificioId) === curEdId)
+          : pdfs;
+
+        const filterBar = otherCount > 0
+          ? ('<div class="row-actions" style="justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">' +
+              '<span class="muted-text" style="font-size:0.78rem;">Filtrando para <strong>' + esc(g.nombre || g.edificioId) + '</strong> (' + otherCount + ' PDF de otra(s) comunidad(es) oculto(s)).</span>' +
+              '<button type="button" id="btn-pdf-toggle-others" class="btn-ghost btn-sm">' + (showOtherComs ? 'Ocultar otras comunidades' : ('Mostrar también ' + otherCount + ' de otras comunidades')) + '</button>' +
+            '</div>')
+          : '';
+
         $('modal-body').innerHTML =
           '<p class="muted-text" style="margin-top:0;font-size:0.82rem;">' + esc(res.message) + ' Haz clic en <strong>✨ Leer con IA y Archivar</strong> para clasificar y subir a Drive + GCO App:</p>' +
-          pdfs.map((p, i) => (
-            '<div class="pdf-scan-card">' +
-              '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
-                '<strong>📄 ' + esc(p.fileName) + ' <span class="muted-text" style="font-size:0.75rem;">(' + p.sizeKb + ' KB)</span></strong>' +
-                '<span class="muted-text" style="font-size:0.76rem;">' + esc(p.fecha) + '</span>' +
-              '</div>' +
-              '<div class="muted-text" style="font-size:0.78rem;margin:3px 0;">Asunto: ' + esc(p.asunto) + ' · De: ' + esc(p.remitente) + '</div>' +
-              '<div class="row-actions" style="margin-top:6px;">' +
-                '<button type="button" class="btn-emerald btn-sm pdf-ai-btn" data-pidx="' + i + '">✨ Leer con IA y Archivar</button>' +
-                '<a href="' + esc(p.linkGmail) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Ver correo ↗</a>' +
-              '</div>' +
-            '</div>'
-          )).join('');
+          filterBar +
+          (visiblePdfs.length === 0
+            ? '<p class="muted-text">No hay PDFs recientes detectados para esta comunidad. Usa el botón de arriba para ver otras comunidades.</p>'
+            : visiblePdfs.map((p) => {
+                const origIdx = pdfs.indexOf(p);
+                const isOther = Boolean(curEdId && p.detectedEdificioId && norm(p.detectedEdificioId) !== curEdId);
+                const badgeHtml = p.detectedEdificioId
+                  ? ('<span class="badge-pill ' + (isOther ? 'badge-warn' : '') + '" style="font-size:0.7rem;">🏷️ ' + esc(p.detectedEdificioNombre || p.detectedEdificioId) + '</span>')
+                  : '<span class="badge-pill badge-muted" style="font-size:0.7rem;">Sin comunidad detectada</span>';
+                return (
+                  '<div class="pdf-scan-card">' +
+                    '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+                      '<strong>📄 ' + esc(p.fileName) + ' <span class="muted-text" style="font-size:0.75rem;">(' + p.sizeKb + ' KB)</span></strong>' +
+                      '<span class="row-actions" style="gap:6px;">' + badgeHtml + '<span class="muted-text" style="font-size:0.76rem;">' + esc(p.fecha) + '</span></span>' +
+                    '</div>' +
+                    '<div class="muted-text" style="font-size:0.78rem;margin:3px 0;">Asunto: ' + esc(p.asunto) + ' · De: ' + esc(p.remitente) + '</div>' +
+                    '<div class="row-actions" style="margin-top:6px;">' +
+                      '<button type="button" class="btn-emerald btn-sm pdf-ai-btn" data-pidx="' + origIdx + '">✨ Leer con IA y Archivar</button>' +
+                      '<a href="' + esc(p.linkGmail) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Ver correo ↗</a>' +
+                    '</div>' +
+                  '</div>'
+                );
+              }).join(''));
+
+        const tgBtn = $('btn-pdf-toggle-others');
+        if (tgBtn) {
+          tgBtn.addEventListener('click', () => {
+            showOtherComs = !showOtherComs;
+            renderPdfList();
+          });
+        }
 
         $('modal-body').querySelectorAll('.pdf-ai-btn').forEach((btn) => {
           btn.addEventListener('click', async () => {
@@ -9418,22 +9452,33 @@
               const meta = prev.meta || {};
               const comList = getCommunityList();
               const sugNorm = controlNormKey(meta.edificioSugerido || '');
-              let matchedEdId = g ? g.edificioId : ((comList[0] && comList[0].id) || '');
-              if (sugNorm) {
+              let matchedEdId = '';
+              if (meta.detectedEdificioId && comList.some((c) => norm(c.id) === norm(meta.detectedEdificioId))) {
+                matchedEdId = comList.find((c) => norm(c.id) === norm(meta.detectedEdificioId)).id;
+              } else if (sugNorm) {
                 const sugFound = comList.find((c) => {
                   const cn = controlNormKey((c.gemelo && c.gemelo.nombre) || c.id);
                   return cn && (cn.indexOf(sugNorm) !== -1 || sugNorm.indexOf(cn) !== -1 || norm(c.id) === norm(meta.edificioSugerido));
                 });
                 if (sugFound) matchedEdId = sugFound.id;
               }
-              const comOpts = comList.map((c) => (
-                '<option value="' + esc(c.id) + '"' + (c.id === matchedEdId ? ' selected' : '') + '>' + esc(c.gemelo.nombre || c.id) + '</option>'
-              )).join('');
+              const mismatchOpenBuilding = Boolean(g && matchedEdId && norm(matchedEdId) !== norm(g.edificioId));
+              const comOpts = '<option value=""' + (!matchedEdId ? ' selected' : '') + '>-- Seleccionar comunidad destino --</option>' +
+                comList.map((c) => (
+                  '<option value="' + esc(c.id) + '"' + (c.id === matchedEdId ? ' selected' : '') + '>' + esc(c.gemelo.nombre || c.id) + '</option>'
+                )).join('');
               const buildEqOpts = (edId) => '<option value="">-- Seleccionar equipo --</option>' +
-                getEquiposForBuilding(edId).map((eq) => '<option value="' + esc(eq.equipoId) + '">' + esc(eq.nombre) + ' (' + esc(eq.empresa || '--') + ')</option>').join('');
+                (edId ? getEquiposForBuilding(edId) : []).map((eq) => '<option value="' + esc(eq.equipoId) + '">' + esc(eq.nombre) + ' (' + esc(eq.empresa || '--') + ')</option>').join('');
+
+              const warnHtml = mismatchOpenBuilding
+                ? '<div class="alert-error" style="margin:0 0 10px;">⚠️ Este PDF fue detectado como perteneciente a <strong>' + esc(meta.detectedEdificioNombre || meta.edificioSugerido || matchedEdId) + '</strong>, no a <strong>' + esc(g.nombre || g.edificioId) + '</strong>. Verifica Comunidad Destino antes de subir.</div>'
+                : (!matchedEdId
+                  ? '<div class="alert-error" style="margin:0 0 10px;border-color:rgba(251,191,36,0.5);color:#FCD34D;">⚠️ No se pudo detectar automáticamente la comunidad. Selecciona manualmente la Comunidad Destino antes de subir.</div>'
+                  : '');
 
               $('modal-body').innerHTML =
                 '<div class="status-banner" style="margin:0 0 12px;">' + (prev.aiUsed ? '✨ <span>Gemini analizó el PDF y pre-llenó los campos.' : '📄 <span>Metadatos del correo cargados (revisa antes de guardar).') + '</span></div>' +
+                warnHtml +
                 '<form id="pdf-archive-form" class="stack-form">' +
                   '<div class="two-col-grid">' +
                     '<label class="field"><span>Comunidad Destino</span><select id="arch-edif" name="edificioId" required>' + comOpts + '</select></label>' +
