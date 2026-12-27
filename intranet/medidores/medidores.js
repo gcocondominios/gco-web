@@ -1219,6 +1219,7 @@
 
     state.unassigned.push({
       id: `UA-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
       fileName: file.name,
       objectUrl: url,
       qrRaw,
@@ -1706,7 +1707,7 @@
       const noteTxt = ua.qrWarning || (ua.aiResult?.unidad_etiqueta ? `Etiqueta IA: ${ua.aiResult.unidad_etiqueta}` : (ua.qrRaw ? `QR: ${ua.qrRaw}` : 'Sin QR'));
       return `
         <div class="unassigned-card">
-          <img src="${ua.objectUrl}" alt="${escapeHtml(ua.fileName)}" />
+          <img src="${ua.objectUrl}" alt="${escapeHtml(ua.fileName)}" data-ua-preview="${escapeHtml(ua.id)}" title="Clic para ampliar" />
           <div class="ua-meta"><strong>${escapeHtml(ua.fileName)}</strong><br/>${escapeHtml(lecturaTxt)} · ${escapeHtml(noteTxt)}</div>
           <div class="inline-flex">
             <select data-ua-select="${escapeHtml(ua.id)}" style="flex:1;min-width:0">${opts}</select>
@@ -2530,7 +2531,7 @@ function doPost(e){var lock=LockService.getScriptLock();try{lock.waitLock(25000)
       if (row.currentReading !== null && !row.method) row.method = 'Manual';
       if (row.currentReading !== null) row.confidence = 'alta';
       row.status = evaluateRowStatus(row);
-      renderReadingsTable(); renderExportSummary(); scheduleSaveSession();
+      renderReadingsTable(); renderExportSummary(); renderAuditTab(); scheduleSaveSession();
     });
     tbody.addEventListener('click', (e) => { if (e.target.closest('input')) return; const tr = e.target.closest('tr[data-unit]'); if (tr) openInspector(tr.dataset.unit); });
 
@@ -2543,6 +2544,7 @@ function doPost(e){var lock=LockService.getScriptLock();try{lock.waitLock(25000)
       const ua = state.unassigned.splice(idx, 1)[0];
       const uk = normKey(row.unit);
       state.photoUrls.set(uk, ua.objectUrl);
+      if (ua.file) state.photoFiles.set(uk, ua.file);
       appendToGallery(uk, { url: ua.objectUrl, fileName: ua.fileName, label: 'Asignada', aiResult: ua.aiResult });
       row.photoName = ua.fileName; row.method = 'Asignada manual';
       if (ua.aiResult) {
@@ -2554,9 +2556,24 @@ function doPost(e){var lock=LockService.getScriptLock();try{lock.waitLock(25000)
         row.notes = ua.aiResult.observacion || '';
       }
       row.status = evaluateRowStatus(row);
-      renderReadingsTable(); renderUnassignedTray(); renderExportSummary(); scheduleSaveSession();
+      renderReadingsTable(); renderUnassignedTray(); renderExportSummary(); renderAuditTab(); scheduleSaveSession();
     });
     document.getElementById('unassignedGrid').addEventListener('click', (e) => {
+      const prevImg = e.target.closest('[data-ua-preview]');
+      if (prevImg) {
+        const ua = state.unassigned.find((x) => x.id === prevImg.dataset.uaPreview);
+        if (ua) {
+          document.getElementById('uaPreviewTitle').textContent = ua.fileName;
+          const aiVal = ua.aiResult ? (ua.aiResult.lectura_decimal ?? ua.aiResult.lectura_entera) : null;
+          document.getElementById('uaPreviewSub').textContent =
+            (aiVal != null ? `Lectura IA: ${formatCL(aiVal)} m³` : 'Sin lectura') +
+            (ua.qrWarning ? ` · ${ua.qrWarning}` : '') +
+            (ua.aiResult?.unidad_etiqueta ? ` · Etiqueta IA: ${ua.aiResult.unidad_etiqueta}` : '');
+          document.getElementById('uaPreviewImg').src = ua.objectUrl;
+          document.getElementById('uaPreviewModal').classList.remove('hidden');
+        }
+        return;
+      }
       const rm = e.target.closest('[data-ua-remove]');
       if (!rm) return;
       const idx = state.unassigned.findIndex((x) => x.id === rm.dataset.uaRemove);
@@ -2588,14 +2605,19 @@ function doPost(e){var lock=LockService.getScriptLock();try{lock.waitLock(25000)
     };
     document.getElementById('btnInspPrev').addEventListener('click', () => navInsp(-1));
     document.getElementById('btnInspNext').addEventListener('click', () => navInsp(1));
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('inspectorModal').classList.add('hidden'); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.getElementById('inspectorModal').classList.add('hidden');
+        document.getElementById('uaPreviewModal').classList.add('hidden');
+      }
+    });
     document.getElementById('btnInspClearPhoto').addEventListener('click', () => {
       const row = state.rows.find((r) => normKey(r.unit) === state.inspectorKey); if (!row) return;
       const u = state.photoUrls.get(state.inspectorKey); if (u) URL.revokeObjectURL(u);
       state.photoUrls.delete(state.inspectorKey); state.photoFiles.delete(state.inspectorKey); state.photoGallery.delete(state.inspectorKey);
       row.currentReading = null; row.status = 'Pendiente'; row.method = ''; row.confidence = ''; row.notes = ''; row.photoName = ''; row.rawComplete = null;
       document.getElementById('inspectorModal').classList.add('hidden');
-      renderReadingsTable(); renderExportSummary(); scheduleSaveSession();
+      renderReadingsTable(); renderExportSummary(); renderAuditTab(); scheduleSaveSession();
     });
 
     // Tab 3
