@@ -81,6 +81,7 @@
   const state = {
     edificioId: '',
     equipoId: '',
+    zonaSlug: '',
     data: null,
     session: loadSession(),
     reportCategory: 'Ruido inusual',
@@ -167,6 +168,7 @@
     }
     const paramEdificio = (params.get('edificio') || '').trim();
     state.equipoId = (params.get('equipo') || '').trim();
+    state.zonaSlug = (params.get('zona') || '').trim().toLowerCase();
     const user = state.session && state.session.user ? state.session.user : null;
     const effRol = getEffectiveRole();
 
@@ -762,7 +764,7 @@
     const todayRonda = isOpsOrAdmin ? getTodayRondaStatusMap(data.edificio.id) : null;
 
     const list = document.getElementById('directory-list');
-    list.innerHTML = data.equipos.map(function (eq) {
+    list.innerHTML = data.equipos.map(function (eq, idx) {
       const sem = eq.semaforo;
       const isOk = sem.color === 'verde';
       const dataState = isOk ? 'ok' : (sem.color === 'gris' ? 'pending' : 'alert');
@@ -800,7 +802,7 @@
       }
 
       return (
-        '<button type="button" data-equipo-id="' + escapeHtml(eq.id) + '" data-state="' + dataState + '" class="dir-asset-item text-left w-full bg-surface-card text-on-surface-card rounded-lg border border-outline-subtle ' + borderLeft + ' p-gutter-md lg:p-gutter-lg shadow-gco flex items-center justify-between gap-gutter-sm hover:bg-surface-subtle transition-colors duration-state-change">' +
+        '<button type="button" data-equipo-id="' + escapeHtml(eq.id) + '" data-state="' + dataState + '" data-color="' + escapeHtml(sem.color) + '" data-orig-idx="' + idx + '" class="dir-asset-item text-left w-full bg-surface-card text-on-surface-card rounded-lg border border-outline-subtle ' + borderLeft + ' p-gutter-md lg:p-gutter-lg shadow-gco flex items-center justify-between gap-gutter-sm hover:bg-surface-subtle transition-colors duration-state-change">' +
           '<div class="flex items-center gap-gutter-sm lg:gap-gutter-md min-w-0 flex-1">' +
             '<div class="w-10 h-10 rounded-md ' + iconBg + ' flex items-center justify-center shrink-0" aria-hidden="true">' +
               '<span class="material-symbols-outlined text-[20px]">' + guessEquipmentIcon(eq.nombre, eq.id) + '</span>' +
@@ -842,9 +844,53 @@
     renderDirectoryCalendar(data);
     renderDirectoryDocuments(data);
     renderCommunityProfileView(data);
+    renderQrZoneBanner();
 
     updateSessionUI();
     showView('directory');
+  }
+
+  function renderQrZoneBanner() {
+    const el = document.getElementById('qr-zone-banner');
+    if (!el) return;
+    const slug = String(state.zonaSlug || '').trim().toLowerCase();
+    if (!slug) {
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+      return;
+    }
+    const labels = {
+      'conserjeria': 'Conserjería 24/7',
+      'sala-bombas': 'Sala de Bombas y Estanques',
+      'generador': 'Grupo Electrógeno',
+      'tge-electrico': 'TGE / Sala Eléctrica',
+      'ascensores': 'Ascensores / Sala Máquinas',
+      'sala-basura': 'Sala de Basura / Shaft',
+      'sala-calderas': 'Sala de Calderas (Gassur)',
+      'piscina-cooking-p8': 'Piscina & Cooking Center P8',
+    };
+    const label = labels[slug] || slug.replace(/-/g, ' ');
+    const btns = [];
+    const btnRonda = document.getElementById('btn-open-ronda');
+    if (btnRonda && !btnRonda.classList.contains('hidden')) btns.push('<button type="button" data-qr-act="btn-open-ronda" class="px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-[11px]">📋 Iniciar Ronda</button>');
+    const btnNov = document.getElementById('btn-open-novedad');
+    if (btnNov && !btnNov.classList.contains('hidden')) btns.push('<button type="button" data-qr-act="btn-open-novedad" class="px-gutter-md py-1 rounded-full bg-secondary text-on-secondary font-label text-[11px]">📝 Novedad</button>');
+    const btnRep = document.getElementById('btn-open-report');
+    if (btnRep && !btnRep.classList.contains('hidden')) btns.push('<button type="button" data-qr-act="btn-open-report" class="px-gutter-md py-1 rounded-full bg-warning-container text-on-warning-container font-label text-[11px]">⚠️ Reportar</button>');
+    el.innerHTML =
+      '<div class="font-label text-label-sm"><strong>🏷️ Zona Técnica QR:</strong> ' + label.replace(/[<>]/g, '') + '</div>' +
+      '<div class="flex items-center gap-2 flex-wrap">' + btns.join('') +
+      '<button type="button" id="btn-qr-zone-close" class="px-2 py-1 text-xs rounded-full border border-outline">✕</button></div>';
+    el.classList.remove('hidden');
+    el.classList.add('flex');
+    el.querySelectorAll('[data-qr-act]').forEach(function (b) {
+      b.onclick = function () {
+        const target = document.getElementById(b.getAttribute('data-qr-act'));
+        if (target) target.click();
+      };
+    });
+    const closeBtn = document.getElementById('btn-qr-zone-close');
+    if (closeBtn) closeBtn.onclick = function () { state.zonaSlug = ''; renderQrZoneBanner(); };
   }
 
   function renderDirectoryNotices(avisos) {
@@ -1544,20 +1590,61 @@
     }
   }
 
+  function setDirectoryFilter(filter) {
+    state.dirFilter = filter || 'all';
+    document.querySelectorAll('.dir-filter-chip').forEach(function (c) {
+      const isAct = c.getAttribute('data-filter') === state.dirFilter;
+      c.className = isAct
+        ? 'dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change'
+        : 'dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-sm hover:bg-surface-subtle transition-colors duration-state-change';
+    });
+    document.querySelectorAll('.dir-kpi-card').forEach(function (card) {
+      const isAct = card.getAttribute('data-kpi-filter') === state.dirFilter;
+      card.className = isAct
+        ? 'dir-kpi-card text-left cursor-pointer bg-surface-subtle rounded-md border border-primary p-gutter-md shadow-sm flex flex-col gap-gutter-xs transition-colors duration-state-change'
+        : 'dir-kpi-card text-left cursor-pointer bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs hover:bg-surface-subtle transition-colors duration-state-change';
+    });
+    applyDirectoryFilters();
+  }
+
   function applyDirectoryFilters() {
-    const activeChip = document.querySelector('.dir-filter-chip.bg-primary');
-    const filter = activeChip ? activeChip.getAttribute('data-filter') : 'all';
+    const filter = state.dirFilter || 'all';
     const searchEl = document.getElementById('dir-search-input');
     const query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    const list = document.getElementById('directory-list');
+    const items = Array.from(document.querySelectorAll('.dir-asset-item'));
 
-    document.querySelectorAll('.dir-asset-item').forEach(function (item) {
+    if (list && items.length > 0) {
+      const rank = { rojo: 0, amarillo: 1, gris: 2, verde: 3 };
+      items.sort(function (a, b) {
+        if (state.dirSortPriority) {
+          const ra = rank[a.getAttribute('data-color')] !== undefined ? rank[a.getAttribute('data-color')] : 4;
+          const rb = rank[b.getAttribute('data-color')] !== undefined ? rank[b.getAttribute('data-color')] : 4;
+          if (ra !== rb) return ra - rb;
+        }
+        return Number(a.getAttribute('data-orig-idx') || 0) - Number(b.getAttribute('data-orig-idx') || 0);
+      });
+      items.forEach(function (el) { list.appendChild(el); });
+    }
+
+    let visibleCount = 0;
+    items.forEach(function (item) {
       const st = item.getAttribute('data-state');
-      const matchState = filter === 'all' || filter === st;
+      const col = item.getAttribute('data-color');
+      let matchState = false;
+      if (filter === 'all') matchState = true;
+      else if (filter === 'warn') matchState = col === 'amarillo';
+      else if (filter === 'err') matchState = col === 'rojo';
+      else matchState = filter === st;
       const matchText = !query || (item.textContent || '').toLowerCase().indexOf(query) !== -1;
       const show = matchState && matchText;
       item.classList.toggle('hidden', !show);
       item.classList.toggle('flex', show);
+      if (show) visibleCount++;
     });
+
+    const emptyEl = document.getElementById('dir-filter-empty');
+    if (emptyEl) emptyEl.classList.toggle('hidden', visibleCount > 0 || items.length === 0);
   }
 
   function bindEvents() {
@@ -1633,13 +1720,34 @@
 
     document.querySelectorAll('.dir-filter-chip').forEach(function (chip) {
       chip.addEventListener('click', function () {
-        document.querySelectorAll('.dir-filter-chip').forEach(function (c) {
-          c.className = 'dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-md hover:bg-surface-subtle transition-colors duration-state-change';
-        });
-        chip.className = 'dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change';
-        applyDirectoryFilters();
+        setDirectoryFilter(chip.getAttribute('data-filter') || 'all');
       });
     });
+
+    document.querySelectorAll('.dir-kpi-card').forEach(function (card) {
+      card.addEventListener('click', function () {
+        const target = card.getAttribute('data-kpi-filter') || 'all';
+        const nextFilter = state.dirFilter === target ? 'all' : target;
+        switchDirectoryTab('equipos');
+        setDirectoryFilter(nextFilter);
+        const panel = document.getElementById('dir-panel-equipos');
+        if (panel && panel.scrollIntoView) {
+          panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    });
+
+    const btnSortPriority = document.getElementById('btn-dir-sort-priority');
+    if (btnSortPriority) {
+      btnSortPriority.addEventListener('click', function () {
+        state.dirSortPriority = !state.dirSortPriority;
+        btnSortPriority.setAttribute('aria-pressed', state.dirSortPriority ? 'true' : 'false');
+        btnSortPriority.className = state.dirSortPriority
+          ? 'inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change'
+          : 'inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-sm hover:bg-surface-subtle transition-colors duration-state-change';
+        applyDirectoryFilters();
+      });
+    }
 
     function openReportWithOutageCheck() {
       openModal('modal-report');
@@ -3675,6 +3783,9 @@
           const fotosBtn = rd.carpetaDrive
             ? '<a href="' + escapeHtml(rd.carpetaDrive) + '" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md bg-primary-container text-on-primary-container border border-primary/20 font-label text-label-sm hover:bg-outline transition-colors duration-state-change"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">photo_library</span><span>Ver Fotos</span></a>'
             : '';
+          const waRoundBtn = rd.linkPdf
+            ? '<a href="https://wa.me/?text=' + encodeURIComponent('Informe de Ronda GCO — ' + data.edificio.nombre + ' (' + formatShortDate(rd.fecha) + '): ' + rd.linkPdf) + '" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md bg-success-container text-on-success-container border border-success/40 font-label text-label-sm hover:opacity-90 transition-colors duration-state-change"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">share</span><span>WhatsApp</span></a>'
+            : '';
           const chips = [];
           chips.push('<span class="px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-[11px] tabular-nums">' + (rd.conformes || 0) + ' conforme(s)</span>');
           if (rd.observaciones > 0) {
@@ -3692,8 +3803,8 @@
                 '</div>' +
                 '<div class="flex flex-wrap items-center gap-gutter-xs">' + chips.join('') + '</div>' +
               '</div>' +
-              ((pdfBtn || fotosBtn)
-                ? '<div class="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs border-t border-outline-subtle">' + pdfBtn + fotosBtn + '</div>'
+              ((pdfBtn || fotosBtn || waRoundBtn)
+                ? '<div class="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs border-t border-outline-subtle">' + pdfBtn + fotosBtn + waRoundBtn + '</div>'
                 : '') +
             '</article>'
           );
@@ -3701,8 +3812,17 @@
       }
     }
 
-    document.getElementById('committee-equipment-list').innerHTML = data.equipos.map(function (eq) {
+    const commSevRank = { rojo: 0, amarillo: 1, gris: 2, verde: 3 };
+    const sortedCommEquipos = (data.equipos || []).slice().sort(function (a, b) {
+      const ra = commSevRank[a.semaforo && a.semaforo.color] !== undefined ? commSevRank[a.semaforo.color] : 4;
+      const rb = commSevRank[b.semaforo && b.semaforo.color] !== undefined ? commSevRank[b.semaforo.color] : 4;
+      return ra - rb;
+    });
+
+    const commEqListEl = document.getElementById('committee-equipment-list');
+    commEqListEl.innerHTML = sortedCommEquipos.map(function (eq) {
       const sem = eq.semaforo;
+      const eqState = sem.color === 'verde' ? 'ok' : (sem.color === 'gris' ? 'pending' : 'alert');
       const badgeClass = sem.color === 'rojo'
         ? 'bg-error-container text-on-error-container'
         : (sem.color === 'amarillo'
@@ -3717,7 +3837,7 @@
         : '<span class="font-label text-label-sm text-on-surface-variant">Sin PDF</span>';
 
       return (
-        '<article class="w-full bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-xs">' +
+        '<article data-comm-eq-state="' + eqState + '" class="w-full bg-surface-subtle rounded-lg border border-outline p-gutter-md flex flex-col gap-gutter-xs">' +
           '<div class="flex items-center justify-between gap-gutter-sm">' +
             '<span class="font-title text-title-sm text-on-surface truncate">' + escapeHtml(eq.nombre) + '</span>' +
             '<span class="px-gutter-sm py-gutter-xs rounded-full ' + badgeClass + ' font-label text-label-sm shrink-0">' + escapeHtml(sem.etiquetaCorta) + '</span>' +
@@ -3730,6 +3850,72 @@
         '</article>'
       );
     }).join('');
+
+    function applyCommEqFilter(target) {
+      document.querySelectorAll('.comm-eq-filter-chip').forEach(function (c) {
+        const isAct = c.getAttribute('data-comm-eq-filter') === target;
+        c.className = isAct
+          ? 'comm-eq-filter-chip px-gutter-sm py-0.5 rounded-full bg-primary text-on-primary font-label text-[11px]'
+          : 'comm-eq-filter-chip px-gutter-sm py-0.5 rounded-full bg-surface-subtle border border-outline text-on-surface-variant font-label text-[11px]';
+      });
+      commEqListEl.querySelectorAll('[data-comm-eq-state]').forEach(function (card) {
+        const st = card.getAttribute('data-comm-eq-state');
+        const show = target === 'all' || (target === 'ok' ? st === 'ok' : (st === 'alert' || st === 'pending'));
+        card.classList.toggle('hidden', !show);
+        card.classList.toggle('flex', show);
+      });
+    }
+    document.querySelectorAll('.comm-eq-filter-chip').forEach(function (c) {
+      c.onclick = function () {
+        applyCommEqFilter(c.getAttribute('data-comm-eq-filter') || 'all');
+      };
+    });
+    applyCommEqFilter('all');
+
+    const btnCommWa = document.getElementById('btn-committee-whatsapp');
+    if (btnCommWa) {
+      btnCommWa.onclick = function () {
+        const pctAlDia = r.totalEquipos > 0 ? Math.round((r.operativos / r.totalEquipos) * 100) : 0;
+        const topAlerts = sortedCommEquipos.filter(function (eq) {
+          return eq.semaforo && (eq.semaforo.color === 'rojo' || eq.semaforo.color === 'amarillo');
+        }).slice(0, 5);
+        const rondasList = Array.isArray(data.rondas) ? data.rondas : [];
+        const latestRonda = rondasList[0] || null;
+        const pendQuotes = (data.cotizaciones || []).filter(function (c) {
+          return String(c.estado || '').toLowerCase() === 'pendiente';
+        }).length;
+        const pendAgr = (data.acuerdos || []).filter(function (a) {
+          return String(a.estado || '').toLowerCase() !== 'cumplido';
+        }).length;
+        const lines = [
+          '*Resumen Operativo GCO — ' + data.edificio.nombre + '*',
+          'Actualizado: ' + formatShortDate(data.generadoEn) + ' · Cumplimiento: *' + pctAlDia + '% al día*',
+          '• Operativos: ' + r.operativos + '/' + r.totalEquipos,
+          '• Observación: ' + r.observacion,
+          '• Alerta / Vencida: ' + r.fueraServicio,
+          '• Por programar: ' + (r.porProgramar || 0),
+        ];
+        if (topAlerts.length > 0) {
+          lines.push('', '*Focos prioritarios:*');
+          topAlerts.forEach(function (eq) {
+            lines.push('– ' + eq.nombre + ' (' + eq.semaforo.etiquetaCorta + (eq.empresa ? ' · ' + eq.empresa : '') + ')');
+          });
+        }
+        if (pendQuotes > 0 || pendAgr > 0) {
+          lines.push('', 'Pendientes comité: ' + pendQuotes + ' cotización(es) · ' + pendAgr + ' acuerdo(s).');
+        }
+        if (latestRonda && latestRonda.linkPdf) {
+          lines.push('', 'Última ronda PDF (' + formatShortDate(latestRonda.fecha) + '): ' + latestRonda.linkPdf);
+        }
+        lines.push('', 'Portal del edificio: https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(data.edificio.id));
+        const waMsg = lines.join('\n');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(waMsg).catch(function () {});
+        }
+        window.open('https://wa.me/?text=' + encodeURIComponent(waMsg), '_blank', 'noopener,noreferrer');
+        showToast('Resumen listo para compartir en WhatsApp');
+      };
+    }
 
     document.getElementById('committee-quotes-list').innerHTML = renderQuotesCardsHtml(data.cotizaciones || [], true);
     bindQuoteStatusButtons(document.getElementById('committee-quotes-list'), function () {
@@ -5083,9 +5269,12 @@
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
 
+    if (t.includes('desrat') || t.includes('plaga') || t.includes('fumig') || t.includes('sanitiz')) return 'pest_control';
+    if (t.includes('sensor') || t.includes('detector') || t.includes('humo')) return 'sensors';
+    if (t.includes('sello verde') && !t.includes('gas')) return 'verified';
     if (t.includes('ascensor') || t.includes('asc')) return 'elevator';
     if (t.includes('estanque')) return 'water_drop';
-    if (t.includes('bomba') || t.includes('agua') || t.includes('bmb')) return 'water_pump';
+    if (t.includes('bomba') || t.includes('agua') || t.includes('bmb') || t.includes('peas')) return 'water_pump';
     if (t.includes('generador') || t.includes('gen')) return 'power';
     if (t.includes('electr') || t.includes('tablero')) return 'bolt';
     if (t.includes('basura') || t.includes('recicl')) return 'recycling';
@@ -5098,6 +5287,7 @@
     if (t.includes('porton') || t.includes('prt')) return 'garage';
     if (t.includes('jardin') || t.includes('riego')) return 'local_florist';
     if (t.includes('quincho') || t.includes('cooking') || t.includes('cook-') || t.includes('evento') || t.includes('asado')) return 'outdoor_grill';
+    if (t.includes('multiuso') || t.includes('salon')) return 'meeting_room';
     if (t.includes('gimnasio') || t.includes('gym')) return 'fitness_center';
     if (t.includes('camara') || t.includes('cctv')) return 'videocam';
     if (t.includes('lavander')) return 'local_laundry_service';
@@ -5890,6 +6080,28 @@
         saveRondaDraft();
       });
     });
+
+    // Botón rápido "Siguiente pendiente"
+    const btnNextPending = document.getElementById('btn-ronda-next-pending');
+    if (btnNextPending) {
+      btnNextPending.addEventListener('click', function () {
+        const opts = getRondaAreaOptions();
+        const doneSet = {};
+        (state.rondaItems || []).forEach(function (it) {
+          if (it && it.espacio) doneSet[String(it.espacio).toLowerCase()] = true;
+        });
+        const nextArea = opts.find(function (o) { return !doneSet[o.toLowerCase()]; });
+        if (!nextArea) {
+          showToast('¡Todos los espacios de esta ronda ya están revisados!');
+          return;
+        }
+        state.rondaEditingIdx = -1;
+        const sel = document.getElementById('ronda-area-select');
+        if (sel) sel.value = nextArea;
+        renderRondaVisualMap(opts);
+        showToast('Siguiente pendiente: ' + nextArea);
+      });
+    }
 
     // Botón rápido "Todo OK (1 toque)"
     const btnQuickOk = document.getElementById('btn-ronda-quick-ok');

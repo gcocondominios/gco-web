@@ -13,7 +13,7 @@
 
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Red+Hat+Mono:wght@500&family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=20261226a">
+  <link rel="stylesheet" href="./style.css?v=20261227a">
 </head>
 <body class="bg-surface text-on-surface font-body antialiased">
 
@@ -87,6 +87,9 @@
       </div>
       <button id="btn-ronda-resume" type="button" class="px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-[11px] hover:bg-secondary transition-colors duration-state-change shrink-0">Continuar ronda</button>
     </div>
+
+    <!-- Banner Deep-Link QR Zona Técnica -->
+    <div id="qr-zone-banner" class="hidden flex-wrap items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-primary/10 border border-primary/30 text-on-surface"></div>
 
     <!-- Banner global de Cortes y Contingencias activas (visible en comunidad/equipo) -->
     <section id="active-outages-banner" class="hidden flex-col gap-gutter-xs" aria-label="Contingencias activas"></section>
@@ -387,34 +390,34 @@
         </section>
 
         <div class="grid grid-cols-2 gap-gutter-sm">
-          <div class="bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs">
+          <button type="button" data-kpi-filter="ok" class="dir-kpi-card text-left cursor-pointer bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs hover:bg-surface-subtle transition-colors duration-state-change">
             <div class="flex items-center gap-gutter-xs">
               <span class="w-2.5 h-2.5 rounded-full bg-success shrink-0" aria-hidden="true"></span>
               <span class="font-label text-label-sm text-on-surface-variant">Operativos</span>
             </div>
             <span id="dir-count-ok" class="font-headline text-headline-md text-on-surface tabular-nums">0</span>
-          </div>
-          <div class="bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs">
+          </button>
+          <button type="button" data-kpi-filter="warn" class="dir-kpi-card text-left cursor-pointer bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs hover:bg-surface-subtle transition-colors duration-state-change">
             <div class="flex items-center gap-gutter-xs">
               <span class="w-2.5 h-2.5 rounded-full bg-warning shrink-0" aria-hidden="true"></span>
               <span class="font-label text-label-sm text-on-surface-variant">Observación</span>
             </div>
             <span id="dir-count-warn" class="font-headline text-headline-md text-on-surface tabular-nums">0</span>
-          </div>
-          <div class="bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs">
+          </button>
+          <button type="button" data-kpi-filter="err" class="dir-kpi-card text-left cursor-pointer bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs hover:bg-surface-subtle transition-colors duration-state-change">
             <div class="flex items-center gap-gutter-xs">
               <span class="w-2.5 h-2.5 rounded-full bg-error shrink-0" aria-hidden="true"></span>
               <span class="font-label text-label-sm text-on-surface-variant">Alerta</span>
             </div>
             <span id="dir-count-err" class="font-headline text-headline-md text-on-surface tabular-nums">0</span>
-          </div>
-          <div class="bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs">
+          </button>
+          <button type="button" data-kpi-filter="pending" class="dir-kpi-card text-left cursor-pointer bg-surface-card rounded-md border border-outline-subtle p-gutter-md shadow-sm flex flex-col gap-gutter-xs hover:bg-surface-subtle transition-colors duration-state-change">
             <div class="flex items-center gap-gutter-xs">
               <span class="w-2.5 h-2.5 rounded-full bg-outline shrink-0" aria-hidden="true"></span>
               <span class="font-label text-label-sm text-on-surface-variant">Por programar</span>
             </div>
             <span id="dir-count-pending" class="font-headline text-headline-md text-on-surface tabular-nums">0</span>
-          </div>
+          </button>
         </div>
 
         <div class="bg-surface-card rounded-md border border-outline p-gutter-xs grid grid-cols-4 gap-gutter-xs" role="tablist" aria-label="Vista del edificio">
@@ -441,11 +444,17 @@
             <span class="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
             <input id="dir-search-input" type="search" placeholder="Buscar equipo o código (ej. Ascensor, BMB-01)..." class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm pl-9 pr-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
           </div>
-          <div class="flex items-center gap-gutter-sm flex-wrap" role="tablist" aria-label="Filtrar equipos por estado">
-            <button type="button" data-filter="all" class="dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change">Todos</button>
-            <button type="button" data-filter="ok" class="dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-md hover:bg-surface-subtle transition-colors duration-state-change">Operativos</button>
-            <button type="button" data-filter="alert" class="dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-md hover:bg-surface-subtle transition-colors duration-state-change">Con alertas</button>
+          <div class="flex items-center gap-gutter-xs flex-wrap" role="tablist" aria-label="Filtrar equipos por estado">
+            <button type="button" data-filter="all" class="dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change">Todos</button>
+            <button type="button" data-filter="ok" class="dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-sm hover:bg-surface-subtle transition-colors duration-state-change">Operativos</button>
+            <button type="button" data-filter="alert" class="dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-sm hover:bg-surface-subtle transition-colors duration-state-change">Con alertas</button>
+            <button type="button" data-filter="pending" class="dir-filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-sm hover:bg-surface-subtle transition-colors duration-state-change">Por programar</button>
+            <button type="button" id="btn-dir-sort-priority" aria-pressed="false" class="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full bg-surface-card border border-outline text-on-surface-variant font-label text-label-sm hover:bg-surface-subtle transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">swap_vert</span>
+              <span>Urgentes primero</span>
+            </button>
           </div>
+          <p id="dir-filter-empty" class="hidden bg-surface-card rounded-md border border-outline-subtle p-gutter-md font-body text-body-sm text-on-surface-variant text-center">No hay equipos que coincidan con este filtro.</p>
           <section id="directory-list" class="flex flex-col md:grid md:grid-cols-2 gap-gutter-md" aria-label="Lista de equipos">
           </section>
         </div>
@@ -948,10 +957,16 @@
           <span class="font-label text-label-lg">Resumen Ejecutivo con IA</span>
         </button>
       </div>
-      <button id="btn-committee-send-monthly" type="button" class="hidden w-full min-h-[40px] items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded-md bg-secondary text-on-secondary font-label text-label-sm hover:bg-primary transition-colors duration-state-change">
-        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">mark_email_read</span>
-        <span>Enviar Resumen Mensual por Correo al Comité</span>
-      </button>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm">
+        <button id="btn-committee-whatsapp" type="button" class="w-full min-h-[40px] inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded-md bg-success-container text-on-success-container border border-success/40 font-label text-label-sm hover:opacity-90 transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">share</span>
+          <span>Compartir Resumen por WhatsApp</span>
+        </button>
+        <button id="btn-committee-send-monthly" type="button" class="hidden w-full min-h-[40px] items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded-md bg-secondary text-on-secondary font-label text-label-sm hover:bg-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">mark_email_read</span>
+          <span>Enviar Resumen Mensual por Correo</span>
+        </button>
+      </div>
 
       <form id="committee-ai-ask-form" class="flex items-center gap-gutter-sm">
         <input id="committee-ai-question" type="text" required placeholder="Preguntar a GCO IA sobre este edificio (ej. ¿Qué vence este mes?)" class="flex-1 rounded-md border border-outline bg-surface-subtle text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
@@ -979,7 +994,14 @@
       </div>
 
       <div class="flex flex-col gap-gutter-sm">
-        <h3 class="font-headline text-title-sm text-on-surface">Estado de Equipos y Sectores</h3>
+        <div class="flex items-center justify-between gap-gutter-sm flex-wrap">
+          <h3 class="font-headline text-title-sm text-on-surface">Estado de Equipos y Sectores</h3>
+          <div class="flex items-center gap-gutter-xs flex-wrap" role="tablist" aria-label="Filtrar equipos del comité">
+            <button type="button" data-comm-eq-filter="all" class="comm-eq-filter-chip px-gutter-sm py-0.5 rounded-full bg-primary text-on-primary font-label text-[11px]">Todos</button>
+            <button type="button" data-comm-eq-filter="alert" class="comm-eq-filter-chip px-gutter-sm py-0.5 rounded-full bg-surface-subtle border border-outline text-on-surface-variant font-label text-[11px]">Con alertas</button>
+            <button type="button" data-comm-eq-filter="ok" class="comm-eq-filter-chip px-gutter-sm py-0.5 rounded-full bg-surface-subtle border border-outline text-on-surface-variant font-label text-[11px]">Operativos</button>
+          </div>
+        </div>
         <div id="committee-equipment-list" class="flex flex-col gap-gutter-sm">
           <p class="font-body text-body-sm text-on-surface-variant">Cargando estado de la comunidad...</p>
         </div>
@@ -1064,10 +1086,16 @@
         <div class="flex flex-col gap-gutter-xs">
           <div class="flex items-center justify-between gap-gutter-xs flex-wrap">
             <label for="ronda-area-select" class="font-label text-label-sm text-on-surface">1. Espacio o equipo revisado</label>
-            <button type="button" id="btn-ronda-quick-ok" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-success-container text-on-success-container border border-success/40 font-label text-[11px] hover:opacity-90">
-              <span class="material-symbols-outlined text-[14px]">check_circle</span>
-              <span>Todo OK (1 toque)</span>
-            </button>
+            <div class="flex items-center gap-gutter-xs flex-wrap">
+              <button type="button" id="btn-ronda-next-pending" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-primary-container text-on-primary-container border border-primary/20 font-label text-[11px] hover:opacity-90">
+                <span class="material-symbols-outlined text-[14px]">skip_next</span>
+                <span>Siguiente pendiente</span>
+              </button>
+              <button type="button" id="btn-ronda-quick-ok" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-success-container text-on-success-container border border-success/40 font-label text-[11px] hover:opacity-90">
+                <span class="material-symbols-outlined text-[14px]">check_circle</span>
+                <span>Todo OK (1 toque)</span>
+              </button>
+            </div>
           </div>
           <select id="ronda-area-select" required class="w-full rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary"></select>
         </div>
@@ -1606,7 +1634,7 @@
     <span id="toast-message" class="font-label text-label-md truncate">Acción registrada</span>
   </div>
 
-  <script src="./qrcode.min.js?v=20261226a"></script>
-  <script src="./app.js?v=20261226a"></script>
+  <script src="./qrcode.min.js?v=20261227a"></script>
+  <script src="./app.js?v=20261227a"></script>
 </body>
 </html>
