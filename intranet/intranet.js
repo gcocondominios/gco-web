@@ -1280,10 +1280,117 @@
     renderEcosystemBar();
     renderCarteraSemaforo60s();
     renderCarteraPriorityQueue();
+    renderCarteraBenchmark();
     renderCarteraCalendar();
     initOrUpdateMap(items);
     renderCommunitiesList();
     renderCarteraCheckpoints();
+  }
+
+  function buildCarteraBenchmarkRows() {
+    const items = getCommunityList();
+    return items.map((it) => {
+      const g = it.gemelo;
+      const f = g.fichaLegal || {};
+      const fin = g.finanzasGC || {};
+      const finMeses = Array.isArray(fin.meses) ? fin.meses : [];
+      const lastFinPer = pickDefaultFinPeriod(finMeses);
+      const lastFin = finMeses.find((m) => m.periodo === lastFinPer) || (finMeses.length ? finMeses[finMeses.length - 1] : null);
+      const unitsCount = Number(f.totalUnidades || (Array.isArray(fin.unidades) ? fin.unidades.length : 0) || (g.nivelesUnidades || []).reduce((a, n) => a + ((n.unidades || []).length), 0));
+      const mora3Plus = lastFin ? Number(lastFin.unidadesMora3Plus || 0) : 0;
+      const cSum = getConcilCloudSummary(it.id);
+      const concilPend = cSum ? Number(cSum.pendientesCount || 0) : 0;
+      const concilMonto = cSum ? Number(cSum.pendientesMonto || 0) : 0;
+      const equipos = getEquiposForBuilding(it.id);
+      const eqOk = equipos.filter((e) => e.semaforo && e.semaforo.color === 'verde').length;
+      const leyItems = (g.emergenciasChecklist && g.emergenciasChecklist.ley21442) || DEFAULT_LEY_ITEMS;
+      const leyPct = Math.round((leyItems.filter((x) => x.estado === 'Cumple').length / Math.max(1, leyItems.length)) * 100);
+      const evs = collectBuildingCalendarEvents(g, state.carteraCalMonth)
+        .filter((e) => e.diasRestantes !== null)
+        .sort((a, b) => a.diasRestantes - b.diasRestantes);
+      const nextEv = evs[0] || null;
+      const archs = (g.planos && Array.isArray(g.planos.archivos)) ? g.planos.archivos : [];
+      const planosReales = archs.filter((a) => a.tipo !== 'plano_generico_2d').length;
+      const hasGeneric = archs.some((a) => a.tipo === 'plano_generico_2d');
+      return {
+        edificioId: it.id,
+        nombre: g.nombre || it.id,
+        plataforma: f.plataformaFinanciera || 'ComunidadFeliz',
+        unidades: unitsCount,
+        mora3Plus,
+        concilPend,
+        concilMonto,
+        eqOk,
+        eqTot: equipos.length,
+        leyPct,
+        proxVencTxt: nextEv ? (nextEv.fechaIso + ' · ' + nextEv.titulo.slice(0, 34)) : '--',
+        proxVencDays: nextEv ? nextEv.diasRestantes : null,
+        planosTxt: planosReales > 0 ? (planosReales + ' PDF(s)') : (hasGeneric ? 'Esquema 2D/3D' : 'Pendiente'),
+        gemelo: g,
+      };
+    });
+  }
+
+  function renderCarteraBenchmark() {
+    const wrap = $('cartera-benchmark-wrap');
+    if (!wrap) return;
+    const rows = buildCarteraBenchmarkRows();
+    if (!rows.length) {
+      wrap.innerHTML = '<p class="muted-text">Sin comunidades cargadas aún.</p>';
+      return;
+    }
+    let html =
+      '<table class="fin-table"><thead><tr>' +
+        '<th>Comunidad</th><th>Plataforma</th><th>Unid.</th><th>Mora 3+m</th><th>Concil. Nube</th><th>Equipos OK</th><th>Ley 21.442</th><th>Planos</th><th>Próximo Hito</th><th>Acción</th>' +
+      '</tr></thead><tbody>';
+    rows.forEach((r) => {
+      const moraBadge = r.mora3Plus > 0 ? 'badge-crit' : 'badge-pill';
+      const concilBadge = r.concilPend > 0 ? 'badge-warn' : 'badge-pill';
+      const leyBadge = r.leyPct >= 80 ? 'badge-pill' : (r.leyPct >= 50 ? 'badge-warn' : 'badge-crit');
+      const vencColor = (r.proxVencDays !== null && r.proxVencDays < 0) ? 'color:#FCA5A5;' : ((r.proxVencDays !== null && r.proxVencDays <= 45) ? 'color:#FDE68A;' : '');
+      html += '<tr>' +
+        '<td><strong>' + esc(r.nombre) + '</strong><div class="muted-text" style="font-size:0.72rem;">' + esc(r.edificioId) + '</div></td>' +
+        '<td><span class="badge-pill badge-blue">' + esc(r.plataforma) + '</span></td>' +
+        '<td>' + r.unidades + '</td>' +
+        '<td><span class="badge-pill ' + moraBadge + '">' + r.mora3Plus + '</span></td>' +
+        '<td><span class="badge-pill ' + concilBadge + '">' + (r.concilPend ? (r.concilPend + ' · ' + fmtClp(r.concilMonto)) : 'Al día') + '</span></td>' +
+        '<td>' + r.eqOk + ' / ' + r.eqTot + '</td>' +
+        '<td><span class="badge-pill ' + leyBadge + '">' + r.leyPct + '%</span></td>' +
+        '<td style="font-size:0.78rem;">' + esc(r.planosTxt) + '</td>' +
+        '<td style="font-size:0.77rem;max-width:220px;white-space:normal;' + vencColor + '">' + esc(r.proxVencTxt) + '</td>' +
+        '<td><div class="row-actions" style="gap:4px;"><button type="button" class="btn-ghost btn-sm bmk-open" data-bmk-id="' + esc(r.edificioId) + '">Abrir</button><button type="button" class="btn-ghost btn-sm bmk-pdf" data-bmk-id="' + esc(r.edificioId) + '" title="Informe Comité PDF">📑</button></div></td>' +
+      '</tr>';
+    });
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+    wrap.querySelectorAll('.bmk-open').forEach((b) => {
+      b.onclick = () => openBuilding(b.getAttribute('data-bmk-id'));
+    });
+    wrap.querySelectorAll('.bmk-pdf').forEach((b) => {
+      b.onclick = () => {
+        const it = getCommunityList().find((x) => x.id === b.getAttribute('data-bmk-id'));
+        if (it && it.gemelo) exportCommitteeExecutivePdf(it.gemelo);
+      };
+    });
+  }
+
+  function exportCarteraBenchmarkCsv() {
+    const rows = buildCarteraBenchmarkRows();
+    const hdr = ['Edificio_ID', 'Nombre', 'Plataforma', 'Unidades', 'Mora_3Plus', 'Concil_Pendientes', 'Concil_Monto_CLP', 'Equipos_OK', 'Equipos_Total', 'Ley_21442_Pct', 'Planos', 'Proximo_Hito'];
+    const csvEsc = (v) => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"';
+    const lines = [hdr.map(csvEsc).join(';')];
+    rows.forEach((r) => {
+      lines.push([r.edificioId, r.nombre, r.plataforma, r.unidades, r.mora3Plus, r.concilPend, r.concilMonto, r.eqOk, r.eqTot, r.leyPct, r.planosTxt, r.proxVencTxt].map(csvEsc).join(';'));
+    });
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'GCO_Resumen_Cartera_' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function renderCarteraSemaforo60s() {
@@ -10118,8 +10225,15 @@
     const ctrl = findControlDataForGemelo(g);
     const meta = (ctrl && ctrl.communityMeta) || {};
     const f = g.fichaLegal || {};
+    const rc = f.reglasConciliacion || {};
     const dir = f.direccion || g.comuna || '';
-    const bancoTxt = meta.banco ? (meta.banco + ' · Cuenta ' + (meta.cuenta || '--') + ' · RUT ' + (f.rutComunidad || meta.rut || '--')) : ('RUT Comunidad: ' + (f.rutComunidad || '--'));
+    const platNombre = f.plataformaFinanciera || 'ComunidadFeliz';
+    const mailPagos = rc.correoPagos || f.correoPagos || meta.correoPagos || 'gco.condominios@gmail.com';
+    const bancoTxt = rc.bancoNombre
+      ? (rc.bancoNombre + (rc.bancoTipoCuenta ? (' ' + rc.bancoTipoCuenta) : '') + ' N° ' + (rc.bancoCuenta || '--') + ' · RUT ' + (f.rutComunidad || meta.rut || '--'))
+      : (meta.banco
+        ? (meta.banco + ' · Cuenta ' + (meta.cuenta || '--') + ' · RUT ' + (f.rutComunidad || meta.rut || '--'))
+        : (f.banco ? (f.banco + ' · RUT ' + (f.rutComunidad || '--')) : ('RUT Comunidad: ' + (f.rutComunidad || '--'))));
     const qrUrl = 'https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(g.edificioId);
 
     const templates = {
@@ -10139,10 +10253,10 @@
         subject: '[' + g.nombre + '] Recordatorio de Vencimiento Gasto Común',
         body:
           'Estimados copropietarios y residentes de ' + g.nombre + ':\n\n' +
-          'Recordamos que el vencimiento del Gasto Común del mes en curso es el día ' + (meta.diaVencimiento || '[DÍA]') + '.\n\n' +
+          'Recordamos que el vencimiento del Gasto Común del mes en curso es el día ' + (meta.diaVencimiento || '[DÍA]') + ' (plataforma oficial: ' + platNombre + ').\n\n' +
           'Datos de transferencia:\n' +
           '• ' + bancoTxt + '\n' +
-          '• Indicar en el asunto o comentario el número de Departamento/Unidad y enviar comprobante a gco.condominios@gmail.com para agilizar su conciliación.\n\n' +
+          '• Indicar en el asunto o comentario el número de Departamento/Unidad y enviar comprobante a ' + mailPagos + ' (o WhatsApp +56 9 3347 5257) para agilizar su conciliación.\n\n' +
           'Saludos cordiales,\nAdministración GCO Gestión de Condominios',
       },
       mantencion: {
@@ -10160,10 +10274,68 @@
         subject: '[' + g.nombre + '] Aviso Amistoso de Saldo Pendiente de Gasto Común',
         body:
           'Estimado(a) residente / copropietario de la Unidad [DEPTO]:\n\n' +
-          'Junto con saludar, le informamos que según nuestros registros en ComunidadFeliz presenta un saldo pendiente de gasto común.\n' +
-          'Si ya efectuó el pago, por favor reenvíenos el comprobante indicando su unidad. De lo contrario, le invitamos a regularizar o solicitar un convenio de pago escribiendo a gco.condominios@gmail.com.\n\n' +
+          'Junto con saludar, le informamos que según nuestros registros en ' + platNombre + ' presenta un saldo pendiente de gasto común.\n' +
+          'Si ya efectuó el pago, por favor reenvíenos el comprobante indicando su unidad a ' + mailPagos + '. De lo contrario, le invitamos a regularizar o solicitar un convenio de pago escribiendo a gco.condominios@gmail.com.\n\n' +
           'Datos de pago: ' + bancoTxt + '\n\n' +
           'Atentamente,\nAdministración GCO — ' + g.nombre,
+      },
+      corte_art5: {
+        label: '⚡ Aviso Corte Art. 5° (3+m)',
+        subject: '[' + g.nombre + '] Aviso Formal de Regularización — Art. 5° Ley 21.442 (Unidad [DEPTO])',
+        body:
+          'Estimado(a) copropietario(a) / residente de la Unidad [DEPTO] (' + g.nombre + '):\n\n' +
+          'Conforme al Artículo 5° de la Ley N° 21.442 de Copropiedad Inmobiliaria y acuerdo del Comité de Administración, le informamos que la unidad registra 3 o más cuotas de gasto común impagas en ' + platNombre + '.\n\n' +
+          'Para evitar la solicitud de suspensión del suministro eléctrico, le solicitamos regularizar la deuda o proponer un convenio de pago formal antes del [FECHA LÍMITE] escribiendo a ' + mailPagos + ' (c/c gco.condominios@gmail.com).\n\n' +
+          'Datos de transferencia:\n• ' + bancoTxt + '\n\n' +
+          'Atentamente,\nAdministración GCO Gestión de Condominios',
+      },
+      citacion_asamblea: {
+        label: '🗳️ Citación Asamblea',
+        subject: '[' + g.nombre + '] Citación a Asamblea de Copropietarios — Ley N° 21.442',
+        body:
+          'Estimados copropietarios de ' + g.nombre + ' (' + dir + '):\n\n' +
+          'Se cita a Asamblea [ORDINARIA / EXTRAORDINARIA] de Copropietarios para el día [FECHA]:\n' +
+          '• 1ª Citación: [HORA 1] hrs (quórum legal según Ley 21.442)\n' +
+          '• 2ª Citación: [HORA 2] hrs (mín. 30 min después)\n' +
+          '• Lugar / Modalidad: [SALÓN MULTIUSO / ZOOM]\n\n' +
+          'Tabla:\n1. Verificación de quórum\n2. [PUNTO 2]\n3. [PUNTO 3]\n4. Varios y acuerdos\n\n' +
+          'En caso de no poder asistir, recuerde enviar poder simple adjuntando copia de cédula de identidad. Recuerde estar al día en GGCC para ejercer derecho a voto.\n\n' +
+          'Atentamente,\nComité de Administración y GCO Gestión de Condominios',
+      },
+      multa_descargos: {
+        label: '⚖️ Multa + Descargos',
+        subject: '[' + g.nombre + '] Notificación de Infracción y Plazo de Descargos — Unidad [DEPTO]',
+        body:
+          'Estimado(a) copropietario(a) / residente de la Unidad [DEPTO]:\n\n' +
+          'Por medio del presente se notifica una presunta infracción al Reglamento Interno ocurrida el [FECHA / HORA]: [DESCRIPCIÓN BREVE].\n' +
+          '• Sanción referencial: [1 UF / 2 UF / 1 UTM] según cláusula aplicable.\n' +
+          '• Plazo formal de descargos: 5 días hábiles desde esta notificación, enviando antecedentes a gco.condominios@gmail.com.\n\n' +
+          'Atentamente,\nAdministración GCO — ' + g.nombre,
+      },
+      sello_gas: {
+        label: '🔥 Sello Verde Gas SEC',
+        subject: '[' + g.nombre + '] Calendario de Inspección Sello Verde Gas SEC',
+        body:
+          'Estimada comunidad de ' + g.nombre + ':\n\n' +
+          'En el marco de la certificación obligatoria SEC (D.S. 66), la entidad certificadora [EMPRESA] realizará inspección de gas los días [FECHAS] entre [HORARIO].\n\n' +
+          'Es fundamental permitir el acceso a cada departamento para obtener/mantener el Sello Verde y optar a la vigencia extendida de 4 años.\n\n' +
+          'Consultas y coordinación: gco.condominios@gmail.com · WhatsApp +56 9 3347 5257.\n\n' +
+          'Administración GCO Gestión de Condominios',
+      },
+      bienvenida: {
+        label: '👋 Bienvenida / Canales',
+        subject: '[' + g.nombre + '] Canales Oficiales de Administración GCO',
+        body:
+          'Estimado(a) copropietario(a) / residente de ' + g.nombre + ' (' + dir + '):\n\n' +
+          'Compartimos nuestros canales oficiales vigentes:\n' +
+          '• Plataforma oficial: ' + platNombre + '\n' +
+          '• Pagos y comprobantes GGCC: ' + mailPagos + ' | WhatsApp +56 9 3347 5257 (L-V 09:00–18:00)\n' +
+          '• Datos transferencia: ' + bancoTxt + '\n' +
+          '• Administración / Reclamos: gco.condominios@gmail.com\n' +
+          '• Mudanzas: gco.mudanzas@gmail.com (solicitar con anticipación reglamentaria)\n' +
+          '• Portal Técnico y Reportes QR: ' + qrUrl + '\n' +
+          '• Emergencias nacionales: SAMU 131 · Bomberos 132 · Carabineros 133 · PDI 134\n\n' +
+          '¡Bienvenido(a) a la comunidad!\nAdministración GCO Gestión de Condominios',
       },
       comite: {
         label: '📲 Resumen Comité',
@@ -12834,7 +13006,133 @@
     const btnEditRules = $('btn-edit-concil-rules');
     if (btnEditRules) btnEditRules.addEventListener('click', () => openConcilRulesModal(getCurrentGemelo()));
 
+  function openQuorumCalculatorModal(g) {
+    if (!g) return;
+    const unitMap = {};
+    const addUnit = (rawCode, rawPct) => {
+      const code = String(rawCode || '').trim();
+      if (!code || /estac|bodega|cooking|lavand/i.test(code)) return;
+      const key = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const pct = Number(rawPct || 0);
+      if (!unitMap[key]) unitMap[key] = { key, label: code.replace(/^Depto\s+/i, ''), pct };
+      else if (pct > 0 && unitMap[key].pct <= 0) unitMap[key].pct = pct;
+    };
+    (g.nivelesUnidades || []).forEach((nv) => {
+      (nv.unidades || []).forEach((u) => addUnit(u.codigo, u.prorrateoPct || (u.prorrateo ? Number(u.prorrateo) * 100 : 0)));
+    });
+    ((g.finanzasGC && g.finanzasGC.unidades) || []).forEach((u) => addUnit(u.unidad, u.prorrateoPct || 0));
+    const units = Object.values(unitMap).sort((a, b) => {
+      const na = parseInt(a.label.replace(/\D/g, ''), 10) || 99999;
+      const nb = parseInt(b.label.replace(/\D/g, ''), 10) || 99999;
+      return na - nb || a.label.localeCompare(b.label);
+    });
+    const totalPctBase = units.reduce((a, u) => a + (Number(u.pct) || 0), 0);
+    const hasPct = totalPctBase > 1;
+    const selectedKeys = new Set();
+
+    openModal(
+      '⚖️ Calculadora Quórum Ley 21.442 — ' + esc(g.nombre || g.edificioId),
+      '<p class="muted-text" style="margin-top:0;font-size:0.8rem;">Marca unidades presentes (solo N° unidad, 0 datos personales). ' + (hasPct ? ('Base alícuotas cargada: <strong>' + totalPctBase.toFixed(2) + '%</strong>.') : 'Sin prorrateo cargado: calcula por proporción de unidades.') + '</p>' +
+      '<div class="row-actions" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">' +
+        '<input type="text" id="qcalc-paste" class="search-input" style="flex:1;min-width:190px;" placeholder="Pegar lista: ej. 101, 204, 305, Local 1">' +
+        '<button type="button" id="qcalc-btn-mark" class="btn-emerald btn-sm">Marcar lista</button>' +
+        '<button type="button" id="qcalc-btn-all" class="btn-ghost btn-sm">Todas</button>' +
+        '<button type="button" id="qcalc-btn-clear" class="btn-ghost btn-sm">Limpiar</button>' +
+      '</div>' +
+      '<div id="qcalc-summary" class="quorum-summary"></div>' +
+      '<div id="qcalc-grid" class="quorum-grid">' +
+        units.map((u) => (
+          '<label class="quorum-chip" data-qchip="' + esc(u.key) + '">' +
+            '<input type="checkbox" data-qchk="' + esc(u.key) + '">' +
+            '<span><strong>' + esc(u.label) + '</strong>' + (u.pct > 0 ? (' <span class="muted-text" style="font-size:0.68rem;">' + u.pct.toFixed(2) + '%</span>') : '') + '</span>' +
+          '</label>'
+        )).join('') +
+      '</div>' +
+      '<div class="row-actions" style="justify-content:space-between;margin-top:10px;flex-wrap:wrap;">' +
+        '<span class="muted-text" style="font-size:0.75rem;">Ordinaria 1ª: ≥33% · Extraord. Simple: ≥50% · Calificada: ≥66%</span>' +
+        '<button type="button" id="qcalc-btn-copy" class="btn-emerald btn-sm">📋 Copiar Acta de Quórum</button>' +
+      '</div>'
+    );
+
+    const refresh = () => {
+      let presCount = 0;
+      let presPct = 0;
+      units.forEach((u) => {
+        if (selectedKeys.has(u.key)) {
+          presCount++;
+          presPct += hasPct ? (Number(u.pct) || 0) : (100 / Math.max(1, units.length));
+        }
+      });
+      const normPct = hasPct && totalPctBase > 0 ? (presPct / totalPctBase) * 100 : presPct;
+      const pctDisp = Math.round(normPct * 100) / 100;
+      const badge = (ok, lbl, sub) => '<div class="kpi-box" style="padding:8px;border-color:' + (ok ? 'rgba(52,211,153,0.55)' : 'rgba(148,163,184,0.28)') + ';"><div class="kpi-label" style="font-size:0.66rem;">' + lbl + '</div><div class="kpi-val" style="font-size:1rem;">' + (ok ? '✅ CUMPLE' : '⏳ FALTA') + '</div><div class="kpi-sub" style="font-size:0.68rem;">' + sub + '</div></div>';
+      $('qcalc-summary').innerHTML =
+        '<div class="kpi-box" style="padding:8px;"><div class="kpi-label" style="font-size:0.66rem;">Presentes</div><div class="kpi-val" style="font-size:1.05rem;">' + presCount + ' / ' + units.length + '</div><div class="kpi-sub" style="font-size:0.72rem;"><strong>' + pctDisp.toFixed(2) + '%</strong> derechos</div></div>' +
+        badge(pctDisp >= 33, 'Ord. 1ª Cit.', 'Mín. 33%') +
+        badge(pctDisp >= 50, 'Extra. Simple', 'Mín. 50%+1') +
+        badge(pctDisp >= 66, 'Extra. Calif.', 'Mín. 66%');
+
+      document.querySelectorAll('[data-qchk]').forEach((chk) => {
+        const k = chk.getAttribute('data-qchk');
+        const on = selectedKeys.has(k);
+        chk.checked = on;
+        const lbl = chk.closest('.quorum-chip');
+        if (lbl) lbl.classList.toggle('checked', on);
+      });
+      return { presCount, pctDisp };
+    };
+
+    document.querySelectorAll('[data-qchk]').forEach((chk) => {
+      chk.onchange = () => {
+        const k = chk.getAttribute('data-qchk');
+        if (chk.checked) selectedKeys.add(k);
+        else selectedKeys.delete(k);
+        refresh();
+      };
+    });
+    $('qcalc-btn-mark').onclick = () => {
+      const tokens = String($('qcalc-paste').value || '').split(/[,;\n\r]+/).map((s) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')).filter(Boolean);
+      tokens.forEach((tk) => {
+        const hit = units.find((u) => u.key === tk || u.key.endsWith(tk) || ('DEPTO' + tk) === u.key);
+        if (hit) selectedKeys.add(hit.key);
+      });
+      refresh();
+    };
+    $('qcalc-btn-all').onclick = () => { units.forEach((u) => selectedKeys.add(u.key)); refresh(); };
+    $('qcalc-btn-clear').onclick = () => { selectedKeys.clear(); refresh(); };
+    $('qcalc-btn-copy').onclick = () => {
+      const st = refresh();
+      const txt = 'CONSTANCIA DE QUÓRUM — ' + (g.nombre || g.edificioId) + ' (' + new Date().toLocaleDateString('es-CL') + ')\n' +
+        'Unidades presentes: ' + st.presCount + ' / ' + units.length + ' (' + st.pctDisp.toFixed(2) + '% de derechos).\n' +
+        '• Asamblea Ordinaria 1ª Cit. (≥33%): ' + (st.pctDisp >= 33 ? 'CUMPLE' : 'NO CUMPLE (pasa a 2ª citación)') + '\n' +
+        '• Asamblea Extraordinaria Simple (≥50%): ' + (st.pctDisp >= 50 ? 'CUMPLE' : 'NO CUMPLE') + '\n' +
+        '• Asamblea Extraordinaria Calificada (≥66%): ' + (st.pctDisp >= 66 ? 'CUMPLE' : 'NO CUMPLE');
+      if (navigator.clipboard) navigator.clipboard.writeText(txt);
+      $('qcalc-btn-copy').textContent = '✓ Copiado al portapapeles';
+      setTimeout(() => { if ($('qcalc-btn-copy')) $('qcalc-btn-copy').textContent = '📋 Copiar Acta de Quórum'; }, 1800);
+    };
+    refresh();
+  }
+
+  const btnExportCarteraCsv = $('btn-export-cartera-csv');
+  if (btnExportCarteraCsv) btnExportCarteraCsv.addEventListener('click', exportCarteraBenchmarkCsv);
+
+  // Atajos de teclado globales (Ctrl+K busca / Esc cierra modal)
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && String(ev.key || '').toLowerCase() === 'k') {
+      if (state.token && $('btn-global-search')) {
+        ev.preventDefault();
+        $('btn-global-search').click();
+      }
+    } else if (ev.key === 'Escape') {
+      const mo = $('modal-overlay');
+      if (mo && !mo.classList.contains('hidden')) closeModal();
+    }
+  });
+
     // Modo Asamblea
+    const quorumCalcBtn = $('btn-asamblea-quorum-calc');
+    if (quorumCalcBtn) quorumCalcBtn.addEventListener('click', () => openQuorumCalculatorModal(getCurrentGemelo()));
     const cfgAsambBtn = $('btn-asamblea-config');
     if (cfgAsambBtn) {
       cfgAsambBtn.addEventListener('click', () => {

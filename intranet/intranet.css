@@ -2141,3 +2141,43 @@ input[type="checkbox"], input[type="radio"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== CALCULADORA QUÓRUM LEY 21.442 ===== */
+.quorum-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.quorum-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(11, 26, 19, 0.72);
+  border: 1px solid var(--border);
+}
+.quorum-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(15, 36, 26, 0.65);
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+.quorum-chip.checked {
+  border-color: var(--emerald);
+  background: rgba(52, 211, 153, 0.16);
+  color: #ECFDF5;
+}
+@media (max-width: 720px) {
+  .quorum-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

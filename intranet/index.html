@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261226b">
+  <link rel="stylesheet" href="intranet.css?v=20261227a">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -159,6 +159,19 @@
           </div>
         </div>
         <div id="cartera-priority-list" class="priority-list"></div>
+      </section>
+
+      <section id="cartera-benchmark-panel" class="panel-card" style="margin-bottom:16px;">
+        <div class="card-head">
+          <div>
+            <h2>📊 Matriz Comparativa de Cartera (Todas las Comunidades)</h2>
+            <p>Vista lado a lado para control ejecutivo (4 a 15 edificios): morosidad, conciliación nube, equipos, Ley 21.442 y próximo vencimiento</p>
+          </div>
+          <div class="row-actions">
+            <button type="button" id="btn-export-cartera-csv" class="btn-ghost btn-sm">📥 Exportar Resumen (.csv)</button>
+          </div>
+        </div>
+        <div id="cartera-benchmark-wrap" class="fin-table-wrap"></div>
       </section>
 
       <section id="cartera-bot-bridge-panel" class="panel-card" style="margin-bottom:16px;">
@@ -1014,6 +1027,7 @@
               <h2 id="asamblea-slide-title">Presentación</h2>
             </div>
             <div class="row-actions">
+              <button type="button" id="btn-asamblea-quorum-calc" class="btn-emerald btn-sm no-print">⚖️ Calculadora Quórum Ley 21.442</button>
               <button type="button" id="btn-asamblea-config" class="btn-ghost btn-sm no-print">⚙️ Configurar</button>
               <button type="button" id="btn-asamblea-prev" class="btn-ghost btn-sm">← Anterior</button>
               <span id="asamblea-counter" class="muted-text">1 / 7</span>
@@ -1045,6 +1059,6 @@
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
   <script src="building3d.js?v=20261226c"></script>
-  <script src="intranet.js?v=20261226f"></script>
+  <script src="intranet.js?v=20261227a"></script>
 </body>
 </html>
