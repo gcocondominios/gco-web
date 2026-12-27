@@ -1000,71 +1000,63 @@
     });
 
     if (isDonFelipe && rank >= 3 && habs.length === 10) {
-      var dfSlotsX = [-5.8, -2.9, 0, 2.9, 5.8];
-      var dfUnitW = 2.45;
-      var dfUnitD = 1.92;
-      for (var dni = 0; dni < 5; dni++) {
+      // Planta real en "H" perpendicular a Av. Bernardo O'Higgins 1142 (slab 9.8 x 14.8)
+      // Cuerpo Norte (frente O'Higgins, z < 0): 2 esquina norte + 2 ala norte
+      var dfHSlots = [
+        { x: -2.55, z: -5.85, w: 3.55, d: 2.25, facing: -1 },
+        { x:  2.55, z: -5.85, w: 3.55, d: 2.25, facing: -1 },
+        { x: -3.00, z: -3.15, w: 2.65, d: 2.20, facing: -1 },
+        { x:  3.00, z: -3.15, w: 2.65, d: 2.20, facing: -1 },
+        // Cuerpo Sur (tras núcleo central 4 ascensores Roca en z ∈ [-1.3, 1.3]): 6 deptos
+        { x: -3.00, z:  2.55, w: 2.65, d: 1.90, facing: 1 },
+        { x:  3.00, z:  2.55, w: 2.65, d: 1.90, facing: 1 },
+        { x: -3.00, z:  4.55, w: 2.65, d: 1.45, facing: 1 },
+        { x:  3.00, z:  4.55, w: 2.65, d: 1.45, facing: 1 },
+        { x: -2.55, z:  6.35, w: 3.55, d: 1.55, facing: 1 },
+        { x:  2.55, z:  6.35, w: 3.55, d: 1.55, facing: 1 },
+      ];
+      for (var dhi = 0; dhi < 10; dhi++) {
+        var sl = dfHSlots[dhi];
         placements.push({
-          unit: habs[dni],
-          kind: classifyUnitKind(habs[dni]),
-          x: dfSlotsX[dni],
-          z: -(slabD * 0.27),
-          w: dfUnitW,
-          d: dfUnitD,
-          facing: -1,
-        });
-      }
-      for (var dsi = 0; dsi < 5; dsi++) {
-        placements.push({
-          unit: habs[5 + dsi],
-          kind: classifyUnitKind(habs[5 + dsi]),
-          x: dfSlotsX[dsi],
-          z: slabD * 0.27,
-          w: dfUnitW,
-          d: dfUnitD,
-          facing: 1,
+          unit: habs[dhi],
+          kind: classifyUnitKind(habs[dhi]),
+          x: sl.x,
+          z: sl.z,
+          w: sl.w,
+          d: sl.d,
+          facing: sl.facing,
         });
       }
       return placements;
     }
 
     if (isDonFelipe && rank === 2 && habs.length === 6) {
-      // Zona técnica / doble altura locales P1 + Hall ascensores norponiente exclusivo 210
+      // Podio/terraza sobre Locales O'Higgins P1 + Hall ascensores norponiente exclusivo 210
       placements.push({
         isServiceBlock: true,
-        x: -3.2,
-        z: -(slabD * 0.27),
-        w: 6.8,
-        d: 1.92,
+        x: 0,
+        z: -5.85,
+        w: 8.4,
+        d: 2.15,
       });
-      placements.push({
-        unit: habs[0],
-        kind: classifyUnitKind(habs[0]),
-        x: 2.9,
-        z: -(slabD * 0.27),
-        w: 2.45,
-        d: 1.92,
-        facing: -1,
-      });
-      placements.push({
-        unit: habs[1],
-        kind: classifyUnitKind(habs[1]),
-        x: 5.8,
-        z: -(slabD * 0.27),
-        w: 2.45,
-        d: 1.92,
-        facing: -1,
-      });
-      var df2SouthX = [-4.65, -1.55, 1.55, 4.65];
-      for (var d2s = 0; d2s < 4; d2s++) {
+      var df2Slots = [
+        { x: -3.00, z: -3.15, w: 2.65, d: 2.10, facing: -1 },
+        { x:  3.00, z: -3.15, w: 2.65, d: 2.10, facing: -1 },
+        { x: -3.00, z:  2.85, w: 2.65, d: 2.15, facing: 1 },
+        { x:  3.00, z:  2.85, w: 2.65, d: 2.15, facing: 1 },
+        { x: -2.55, z:  5.75, w: 3.55, d: 2.15, facing: 1 },
+        { x:  2.55, z:  5.75, w: 3.55, d: 2.15, facing: 1 },
+      ];
+      for (var d2i = 0; d2i < 6; d2i++) {
+        var s2 = df2Slots[d2i];
         placements.push({
-          unit: habs[2 + d2s],
-          kind: classifyUnitKind(habs[2 + d2s]),
-          x: df2SouthX[d2s],
-          z: slabD * 0.27,
-          w: 2.65,
-          d: 1.92,
-          facing: 1,
+          unit: habs[d2i],
+          kind: classifyUnitKind(habs[d2i]),
+          x: s2.x,
+          z: s2.z,
+          w: s2.w,
+          d: s2.d,
+          facing: s2.facing,
         });
       }
       return placements;
@@ -1673,63 +1665,118 @@
         targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
       });
     } else if (isDonFelipe) {
-      // Edificio Don Felipe — Av. Bernardo O'Higgins 1142, Concepción (24 pisos + Locales 1 y 2)
+      // Edificio Don Felipe — Av. Bernardo O'Higgins 1142, Concepción (huella profunda en "H" 9.8 x 14.8 + Placa Comercial)
       var dfLot = new THREE.Mesh(
-        new THREE.BoxGeometry(27, 0.08, 18),
+        new THREE.BoxGeometry(24, 0.08, 28),
         new THREE.MeshStandardMaterial({ color: 0x0d231a, roughness: 0.9, transparent: true, opacity: 0.72 })
       );
-      dfLot.position.set(0, -0.05, 0.4);
+      dfLot.position.set(0, -0.05, 0.2);
       dfLot.receiveShadow = true;
       targetGroup.add(dfLot);
 
-      // Wide boulevard Av. Bernardo O'Higgins 1142 (north front)
+      // Vereda y Av. Bernardo O'Higgins 1142 (frente norte)
+      var dfSidewalk = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 0.12, 2.2),
+        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85 })
+      );
+      dfSidewalk.position.set(0, 0.02, -9.2);
+      targetGroup.add(dfSidewalk);
+
       var dfStreet = new THREE.Mesh(
-        new THREE.PlaneGeometry(27, 3.2),
+        new THREE.PlaneGeometry(24, 3.6),
         new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
       );
       dfStreet.rotation.x = -Math.PI / 2;
-      dfStreet.position.set(0, -0.01, -7.1);
+      dfStreet.position.set(0, 0.01, -11.4);
       targetGroup.add(dfStreet);
-      targetGroup.add(createMicroLabel("Av. Bernardo O'Higgins 1142", 0, 1.35, -7.1, '#94a3b8'));
+      targetGroup.add(createMicroLabel("Av. Bernardo O'Higgins 1142", 0, 1.45, -11.4, '#94a3b8'));
 
-      // Locales Comerciales street front (Local 2 O'Higgins 1140 & Local 1 O'Higgins 1144)
-      [
-        { x: -4.6, lbl: 'Local 2 (1140)', detail: 'Local comercial piso 1 · uso exclusivo clima AUG-L' },
-        { x: 4.6, lbl: 'Local 1 (1144)', detail: 'Local comercial piso 1 · uso exclusivo clima AUG-M' },
-      ].forEach(function (loc) {
-        var lm = new THREE.Mesh(
-          new THREE.BoxGeometry(4.2, 0.9, 1.8),
-          new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, depthWrite: false })
+      // Pórtico / Marquesina Blanca en voladizo 1142 (acceso vidriado doble altura)
+      var dfPodiumWhite = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
+      var dfPodiumGlass = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, transparent: true, opacity: 0.56, roughness: 0.15, depthWrite: false });
+      var dfPodiumBrick = new THREE.MeshStandardMaterial({ color: 0xb85237, roughness: 0.82 });
+
+      var porticoCanopy = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.28, 2.1), dfPodiumWhite);
+      porticoCanopy.position.set(0, 1.85, -8.25);
+      porticoCanopy.userData = {
+        type: 'mep',
+        title: '🏢 Pórtico Acceso Principal 1142',
+        subtitle: 'Edificio Don Felipe · Hall doble altura',
+        detail: 'Acceso peatonal vidriado bajo marquesina blanca · Conserjería 24/7',
+      };
+      targetGroup.add(porticoCanopy);
+      interactiveMeshes.push(porticoCanopy);
+
+      var porticoGlass = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.72, 0.18), dfPodiumGlass);
+      porticoGlass.position.set(0, 0.9, -7.6);
+      targetGroup.add(porticoGlass);
+      [-1.55, 1.55].forEach(function (px) {
+        var pCol = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.88, 0.42), dfPodiumBrick);
+        pCol.position.set(px, 0.94, -8.25);
+        targetGroup.add(pCol);
+      });
+      targetGroup.add(createMicroLabel('Acceso 1142', 0, 2.6, -8.3, '#f1f5f9'));
+
+      // Jardineras laterales del pórtico
+      [-2.1, 2.1].forEach(function (jx) {
+        var planter = new THREE.Mesh(
+          new THREE.BoxGeometry(0.85, 0.34, 0.85),
+          new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.9 })
         );
-        lm.position.set(loc.x, 0.48, -4.3);
+        planter.position.set(jx, 0.18, -8.4);
+        targetGroup.add(planter);
+      });
+
+      // Locales Comerciales placa P1 (Local 2 poniente 1140 + Local 1 oriente 1144)
+      [
+        { x: -3.8, lbl: 'Local 2 (1140)', detail: 'Local comercial piso 1 poniente · uso exclusivo clima AUG-L' },
+        { x: 3.8, lbl: 'Local 1 (1144)', detail: 'Local comercial piso 1 oriente doble altura · uso exclusivo clima AUG-M' },
+      ].forEach(function (loc) {
+        var lm = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.65, 1.55), dfPodiumGlass);
+        lm.position.set(loc.x, 0.85, -7.8);
         lm.add(new THREE.LineSegments(
-          new THREE.EdgesGeometry(new THREE.BoxGeometry(4.2, 0.9, 1.8)),
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(3.2, 1.65, 1.55)),
           new THREE.LineBasicMaterial({ color: 0x7dd3fc })
         ));
         lm.userData = {
           type: 'mep',
           title: '🏪 ' + loc.lbl,
-          subtitle: 'Edificio Don Felipe · Frente O\'Higgins',
+          subtitle: 'Placa Comercial Av. O\'Higgins',
           detail: loc.detail,
         };
         targetGroup.add(lm);
         interactiveMeshes.push(lm);
-        targetGroup.add(createMicroLabel(loc.lbl, loc.x, 1.75, -4.3, '#7dd3fc'));
+
+        // Faja blanca continua sobre local
+        var fascia = new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.24, 1.75), dfPodiumWhite);
+        fascia.position.set(loc.x, 1.78, -7.82);
+        targetGroup.add(fascia);
+        targetGroup.add(createMicroLabel(loc.lbl, loc.x, 2.55, -7.8, '#7dd3fc'));
       });
 
-      // 11 Surface parking bays (AUG-A..K)
+      // Acceso vehicular poniente (costado izquierdo 1140)
+      var vehAccess = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.6, 16.5),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 })
+      );
+      vehAccess.rotation.x = -Math.PI / 2;
+      vehAccess.position.set(-6.4, 0.02, -0.4);
+      targetGroup.add(vehAccess);
+      targetGroup.add(createMicroLabel('Acceso Vehicular', -6.4, 1.35, -7.8, '#f87171'));
+
+      // 11 Surface parking bays (AUG-A..K) en patio sur posterior (z = 10.2)
       for (var dpx = -8.25; dpx <= 8.25; dpx += 1.65) {
         var dpb = createParkingBayMesh(1.3, 1.95, null, stallTexDefault, 0);
-        dpb.group.position.set(dpx, 0.03, 6.2);
+        dpb.group.position.set(dpx, 0.03, 10.2);
         targetGroup.add(dpb.group);
       }
-      targetGroup.add(createMicroLabel('Estacionamientos AUG-A a AUG-K (P1)', 0, 1.3, 7.6, '#cbd5e1'));
+      targetGroup.add(createMicroLabel('Estacionamientos AUG-A a AUG-K (P1 Sur)', 0, 1.35, 11.7, '#cbd5e1'));
 
-      targetMepGroup.add(createSafetyRingMesh(0, 0.42, -4.3, 1.15, 'Acceso / Zona Seguridad', 'Conserjería O\'Higgins · Portones SEA'));
-      [[-10.5, -5.3], [-4.5, -5.3], [4.5, -5.3], [10.5, -5.3], [10.8, 5.2], [-10.8, 5.2]].forEach(function (pt) {
-        targetGroup.add(createTreeMesh(pt[0], 0.01, pt[1], 0.95));
+      targetMepGroup.add(createSafetyRingMesh(0, 0.42, -9.2, 1.15, 'Zona Seguridad 1142', 'Punto reunión vereda Av. O\'Higgins'));
+      [[-9.5, -9.0], [9.5, -9.0], [9.8, 8.8], [-9.8, 8.8]].forEach(function (pt) {
+        targetGroup.add(createTreeMesh(pt[0], 0.01, pt[1], 1.05));
       });
-      [[-9.5, -5.6], [0, -5.6], [9.5, -5.6], [-6.5, 5.0], [6.5, 5.0]].forEach(function (pt) {
+      [[-8.5, -9.6], [0, -9.6], [8.5, -9.6], [-6.5, 8.5], [6.5, 8.5]].forEach(function (pt) {
         targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
       });
     } else {
@@ -1926,8 +1973,13 @@
     }
 
     var towerStats = {};
-    var slabWidthDefault = isDonFelipe ? 15.6 : (multiTower || isAnibal ? 14.4 : 13.8);
-    var slabDepthDefault = isDonFelipe ? 6.2 : (multiTower || isAnibal ? 5.6 : 5.8);
+    var slabWidthDefault = isDonFelipe ? 9.8 : (multiTower || isAnibal ? 14.4 : 13.8);
+    var slabDepthDefault = isDonFelipe ? 14.8 : (multiTower || isAnibal ? 5.6 : 5.8);
+
+    // Materiales compartidos fachada real Don Felipe (ladrillo terracota + balcones blancos + franja vidriada)
+    var dfBrickMat = isDonFelipe ? new THREE.MeshStandardMaterial({ color: 0xb85237, roughness: 0.82 }) : null;
+    var dfWhiteMat = isDonFelipe ? new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 }) : null;
+    var dfGlassMat = isDonFelipe ? new THREE.MeshStandardMaterial({ color: 0x1e3a5f, transparent: true, opacity: 0.42, depthWrite: false }) : null;
 
     rankedItems.forEach(function (item) {
       if (item.ext) return;
@@ -2022,6 +2074,46 @@
         pil.position.set(pt[0], BASE_GAP / 2, pt[1]);
         floorGroup.add(pil);
       });
+
+      // Fachada real Don Felipe (fotos Av. O'Higgins 1142): ladrillo terracota + balcones corridos blancos en "L" + franja vidriada
+      if (isDonFelipe && item.rank >= 1) {
+        var brkPts = [
+          [-1.45, -slabD / 2], [1.45, -slabD / 2],
+          [-1.45,  slabD / 2], [1.45,  slabD / 2],
+          [-slabW / 2, -1.65], [slabW / 2, -1.65],
+          [-slabW / 2,  1.65], [slabW / 2,  1.65],
+        ];
+        var brkGeo = new THREE.BoxGeometry(0.52, BASE_GAP, 0.34);
+        brkPts.forEach(function (bp) {
+          var brk = new THREE.Mesh(brkGeo, dfBrickMat);
+          brk.position.set(bp[0], BASE_GAP / 2, bp[1]);
+          floorGroup.add(brk);
+        });
+        // Franja central vidriada fachada Norte (Av. O'Higgins)
+        var centerGlassN = new THREE.Mesh(new THREE.BoxGeometry(2.35, BASE_GAP * 0.92, 0.08), dfGlassMat);
+        centerGlassN.position.set(0, BASE_GAP / 2, -slabD / 2 - 0.02);
+        floorGroup.add(centerGlassN);
+        var centerGlassS = new THREE.Mesh(new THREE.BoxGeometry(2.35, BASE_GAP * 0.92, 0.08), dfGlassMat);
+        centerGlassS.position.set(0, BASE_GAP / 2, slabD / 2 + 0.02);
+        floorGroup.add(centerGlassS);
+
+        // Balcones corridos blancos en "L" envolviendo las 4 esquinas (P-3 a P-24)
+        if (item.rank >= 3) {
+          var bH = 0.42;
+          var bOff = 0.28;
+          [
+            [-1, -1], [1, -1], [-1, 1], [1, 1]
+          ].forEach(function (sg) {
+            var sx = sg[0], sz = sg[1];
+            var frontSeg = new THREE.Mesh(new THREE.BoxGeometry(3.25, bH, 0.14), dfWhiteMat);
+            frontSeg.position.set(sx * (slabW / 2 - 1.5), slabH / 2 + bH / 2, sz * (slabD / 2 + bOff));
+            floorGroup.add(frontSeg);
+            var sideSeg = new THREE.Mesh(new THREE.BoxGeometry(0.14, bH, 3.1), dfWhiteMat);
+            sideSeg.position.set(sx * (slabW / 2 + bOff), slabH / 2 + bH / 2, sz * (slabD / 2 - 1.35));
+            floorGroup.add(sideSeg);
+          });
+        }
+      }
 
       var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, item.rank, isDonFelipe);
       placements.forEach(function (pl) {
@@ -2259,18 +2351,18 @@
         mepFloorGroups.push(vpMep);
       }
 
-      // Don Felipe MEP & Amenities (24 pisos + Calderas + Generador Emaresa + 4 Ascensores Roca)
+      // Don Felipe MEP & Amenities (huella 9.8 x 14.8 · 24 pisos + Calderas + Generador Emaresa + 4 Ascensores Roca)
       if (isDonFelipe) {
         var dfMep = new THREE.Group();
         dfMep.visible = !!camState.showMep;
         if (item.rank === 1) {
-          dfMep.add(createTrashRoom3D(2.35, slabH / 2, 1.8, 'Don Felipe · P1 (Sala de Basura)', 'Descarga vertical de ducto de basura'));
-          dfMep.add(createMeterBankRoom3D(-2.35, slabH / 2, 1.8, 'Don Felipe · P1 (Medidores Eléctricos)', 'Banco de medidores eléctricos edificio'));
+          dfMep.add(createTrashRoom3D(2.6, slabH / 2, 2.2, 'Don Felipe · P1 (Sala de Basura)', 'Descarga vertical de ducto de basura'));
+          dfMep.add(createMeterBankRoom3D(-2.6, slabH / 2, 2.2, 'Don Felipe · P1 (Medidores Eléctricos)', 'Banco de medidores eléctricos edificio'));
           var sumBox = new THREE.Mesh(
-            new THREE.BoxGeometry(3.2, 0.85, 1.6),
+            new THREE.BoxGeometry(3.8, 0.85, 2.2),
             new THREE.MeshStandardMaterial({ color: 0x34d399, transparent: true, opacity: 0.28, depthWrite: false })
           );
-          sumBox.position.set(0, slabH / 2 + 0.44, -1.75);
+          sumBox.position.set(0, slabH / 2 + 0.44, 4.9);
           sumBox.userData = {
             type: 'mep',
             title: '🏢 Salas Uso Múltiple (2) + Computación + Lavandería',
@@ -2281,10 +2373,10 @@
           interactiveMeshes.push(sumBox);
         } else if (item.rank === -1) {
           var boilerMesh = new THREE.Mesh(
-            new THREE.BoxGeometry(2.6, 1.15, 1.8),
+            new THREE.BoxGeometry(2.8, 1.15, 2.2),
             new THREE.MeshStandardMaterial({ color: 0xea580c, emissive: 0x9a3412, emissiveIntensity: 0.35, roughness: 0.45 })
           );
-          boilerMesh.position.set(-4.0, slabH / 2 + 0.6, 1.45);
+          boilerMesh.position.set(-2.6, slabH / 2 + 0.6, -4.4);
           boilerMesh.userData = {
             type: 'mep',
             title: '🔥 Sala de Calderas (Agua Caliente / Calefacción)',
@@ -2293,18 +2385,18 @@
           };
           dfMep.add(boilerMesh);
           interactiveMeshes.push(boilerMesh);
-          dfMep.add(createMicroLabel('Calderas (Gassur x2)', -4.0, slabH / 2 + 1.8, 1.45, '#fdba74'));
+          dfMep.add(createMicroLabel('Calderas (Gassur x2)', -2.6, slabH / 2 + 1.8, -4.4, '#fdba74'));
 
-          dfMep.add(createGenerator3D(1.0, slabH / 2, 1.45));
-          dfMep.add(createMicroLabel('Generador Emaresa (SIN MANT.)', 1.0, slabH / 2 + 1.75, 1.45, '#f87171'));
-          dfMep.add(createTgeCabinet3D(4.2, slabH / 2, 1.65, 'Don Felipe · P-1 (TGE / Sala Eléctrica)', 'Tablero general eléctrico y respaldo'));
+          dfMep.add(createGenerator3D(2.2, slabH / 2, -4.4));
+          dfMep.add(createMicroLabel('Generador Emaresa (SIN MANT.)', 2.2, slabH / 2 + 1.75, -4.4, '#f87171'));
+          dfMep.add(createTgeCabinet3D(2.6, slabH / 2, 2.4, 'Don Felipe · P-1 (TGE / Sala Eléctrica)', 'Tablero general eléctrico y respaldo'));
         } else if (item.rank === -2) {
           dfMep.add(createPumpRoom3D({
-            x: -3.2,
+            x: -1.8,
             y: slabH / 2,
-            z: 1.45,
-            w: 4.3,
-            d: 2.3,
+            z: -4.2,
+            w: 4.5,
+            d: 2.5,
             h: 1.25,
             pumpCount: 3,
             tankCount: 2,
@@ -2366,11 +2458,15 @@
       roofGroup.add(machMesh);
 
       if (isDonFelipe) {
+        // Coronamiento blanco y ladrillo sobre azotea + Nivel 25 AUG-N dentro de 9.8 x 14.8
+        var crownWhite = new THREE.Mesh(new THREE.BoxGeometry(slabWidthDefault + 0.5, 0.34, slabDepthDefault + 0.5), dfWhiteMat);
+        crownWhite.position.set(0, 0.12, 0);
+        roofGroup.add(crownWhite);
         var augN = new THREE.Mesh(
-          new THREE.BoxGeometry(2.2, 0.9, 1.8),
-          new THREE.MeshStandardMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.35, depthWrite: false })
+          new THREE.BoxGeometry(2.6, 0.9, 2.0),
+          new THREE.MeshStandardMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.42, depthWrite: false })
         );
-        augN.position.set(3.8, 0.48, 0);
+        augN.position.set(0, 0.62, 4.1);
         augN.userData = {
           type: 'mep',
           title: '📦 Nivel 25 — Espacio Exclusivo AUG-N',
@@ -2379,7 +2475,7 @@
         };
         roofGroup.add(augN);
         interactiveMeshes.push(augN);
-        roofGroup.add(createMicroLabel('Nivel 25 AUG-N', 3.8, 1.5, 0, '#c4b5fd'));
+        roofGroup.add(createMicroLabel('Nivel 25 AUG-N', 0, 1.65, 4.1, '#c4b5fd'));
       }
 
       rootGroup.add(roofGroup);
@@ -2423,7 +2519,7 @@
         new THREE.CylinderGeometry(0.11, 0.11, 1, 8),
         new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.5, roughness: 0.4, transparent: true, opacity: 0.72 })
       );
-      chute.position.set(isAnibal ? (ts.x + 2.15) : (ts.x + 1.35), 0, isAnibal ? (-slabDepthDefault * 0.23) : 1.75);
+      chute.position.set(isAnibal ? (ts.x + 2.15) : (ts.x + (isDonFelipe ? 2.15 : 1.35)), 0, isAnibal ? (-slabDepthDefault * 0.23) : (isDonFelipe ? 0.9 : 1.75));
       chute.userData = {
         type: 'mep',
         title: '🗑️ Ducto Vertical de Basura',
@@ -2529,7 +2625,7 @@
         ? '4 bombas + Generador + Red Seca'
         : (isVistaPlaza
           ? '3 bombas + Generador + Piscina + Cooking Center P8'
-          : (isDonFelipe ? '4 ascensores Roca + Calderas + Generador Emaresa + 3 bombas · Plano base esquemático' : 'Seguridad MEP')));
+          : (isDonFelipe ? 'Torre 24p ladrillo/balcones blancos · 4 ascensores Roca + Calderas + Generador Emaresa + 3 bombas · Calibrado c/ fotos reales' : 'Seguridad MEP')));
     updateHud(
       (towerCount >= 2 ? towerCount + ' Torres · ' : '') +
       'Niveles ' + rangeTxt + ' · ' +

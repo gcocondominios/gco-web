@@ -3352,50 +3352,84 @@
     const floorTag = nv.codigoCorto || nv.nivel;
 
     if (isDfPisoTipo) {
-      // Fachada Norte O'Higgins 1142 + 5 deptos (X01-X05) + pasillo/núcleo 4 ascensores Roca + 5 deptos sur (X06-X10)
-      bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(125,211,252,0.35)"/>';
-      bodySvg += '<text x="460" y="61" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700" letter-spacing="1.2">FACHADA NORTE · AV. BERNARDO O\'HIGGINS 1142 (PROYECTOS FACHADA ENE-2027)</text>';
-      const north = units.slice(0, 5);
-      const south = units.slice(5, 10);
-      north.forEach((u, i) => { bodySvg += drawUnitBox(u, 74 + i * 156, 104, 146, 122, 'top'); });
-      bodySvg += drawCoreStrip(240, 88, '4 Ascensores Roca', 'Ducto vertical P24→P1');
-      south.forEach((u, i) => { bodySvg += drawUnitBox(u, 74 + i * 156, 342, 146, 122, 'bottom'); });
-      bodySvg += '<text x="460" y="494" text-anchor="middle" fill="#94A3B8" font-size="10.5" letter-spacing="1">FACHADA SUR · PATIO INTERIOR / ESTACIONAMIENTOS SUPERFICIE (P1)</text>';
+      // Planta real en "H" perpendicular a Av. Bernardo O'Higgins 1142 (calibrada con fotos reales de fachada)
+      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.86)" stroke="rgba(125,211,252,0.38)"/>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#7DD3FC" font-size="10.8" font-weight="700" letter-spacing="1.2">FACHADA NORTE · AV. BERNARDO O\'HIGGINS 1142 (LADRILLO TERRACOTA + BALCONES BLANCOS EN "L")</text>';
+      // Silueta en "H" con retranqueos laterales (patios de luz) + balcones blancos en "L" en las 4 esquinas
+      bodySvg += '<path d="M 110 82 H 810 V 210 H 736 V 326 H 810 V 468 H 110 V 326 H 184 V 210 H 110 Z" fill="rgba(15,23,42,0.52)" stroke="#F1F5F9" stroke-width="2.6"/>';
+      // Pilares de ladrillo terracota icónicos
+      [[386,74,24,14],[510,74,24,14],[386,462,24,14],[510,462,24,14],[102,202,16,22],[802,202,16,22],[102,312,16,22],[802,312,16,22]].forEach(([bx,by,bw,bh]) => {
+        bodySvg += '<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="2" fill="#C25B3F" stroke="#FDBA74" stroke-width="0.6"/>';
+      });
+      // Balcones corridos blancos en "L" en 4 esquinas
+      bodySvg += '<path d="M 96 142 V 70 H 295" fill="none" stroke="#F8FAFC" stroke-width="6" stroke-linecap="square"/>';
+      bodySvg += '<path d="M 625 70 H 824 V 142" fill="none" stroke="#F8FAFC" stroke-width="6" stroke-linecap="square"/>';
+      bodySvg += '<path d="M 96 408 V 480 H 295" fill="none" stroke="#F8FAFC" stroke-width="6" stroke-linecap="square"/>';
+      bodySvg += '<path d="M 625 480 H 824 V 408" fill="none" stroke="#F8FAFC" stroke-width="6" stroke-linecap="square"/>';
+      // Patios de luz laterales
+      bodySvg += '<text x="147" y="272" text-anchor="middle" fill="#64748B" font-size="8.5" transform="rotate(-90 147 272)">PATIO LUZ PTE.</text>';
+      bodySvg += '<text x="773" y="272" text-anchor="middle" fill="#64748B" font-size="8.5" transform="rotate(90 773 272)">PATIO LUZ OTE.</text>';
+      // Cuerpo Norte (4 deptos: 2 esquina O'Higgins + 2 ala norte) + Núcleo central + Cuerpo Sur (6 deptos)
+      const hPos = [
+        [124, 92, 248, 86, 'top'], [548, 92, 248, 86, 'top'],
+        [198, 186, 174, 46, null], [548, 186, 174, 46, null],
+        [198, 306, 174, 46, null], [548, 306, 174, 46, null],
+        [124, 358, 200, 96, 'bottom'], [334, 358, 122, 96, 'bottom'],
+        [464, 358, 122, 96, 'bottom'], [596, 358, 200, 96, 'bottom']
+      ];
+      units.slice(0, 10).forEach((u, i) => { const p = hPos[i]; bodySvg += drawUnitBox(u, p[0], p[1], p[2], p[3], p[4]); });
+      // Núcleo Central retranqueado (4 Ascensores Roca + Caja Escala + Red Húmeda + Shaft)
+      bodySvg += drawRoom(384, 94, 152, 84, 'Franja Vidriada', 'Vista Av. O\'Higgins', 'rgba(30,58,95,0.45)', '#7DD3FC', '#BAE6FD');
+      bodySvg += drawRoom(198, 240, 188, 56, '4 Ascensores Roca', 'Núcleo central', 'rgba(56,189,248,0.20)', '#38BDF8', '#BAE6FD');
+      bodySvg += drawRoom(396, 240, 128, 56, 'Caja Escala', 'Presurización', 'rgba(34,197,94,0.18)', '#4ADE80', '#BBF7D0');
+      bodySvg += drawRoom(534, 240, 98, 56, 'Red Húm.', 'Gabinete', 'rgba(239,68,68,0.20)', '#F87171', '#FECACA');
+      bodySvg += drawRoom(642, 240, 80, 56, 'Shaft', 'Basura', 'rgba(148,163,184,0.20)', '#CBD5E1', '#E2E8F0');
+      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#94A3B8" font-size="10" letter-spacing="1">FACHADA SUR · PATIO INTERIOR / ESTACIONAMIENTOS SUPERFICIE (P1)</text>';
     } else if (isDfPiso2) {
-      bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(125,211,252,0.35)"/>';
-      bodySvg += '<text x="460" y="61" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700">FACHADA NORTE · PISO 2 TRANSICIÓN (SIN DEPTOS 201–204 · HALL EXCLUSIVO 210)</text>';
-      bodySvg += drawRoom(74, 104, 302, 122, 'Zona Técnica / Doble Altura Locales P1', 'Sobre Hall Acceso y Locales 1140–1144', 'rgba(100,116,139,0.22)', '#94A3B8', '#E2E8F0');
-      bodySvg += drawRoom(388, 104, 144, 122, 'Hall Asc. Norponiente', 'Uso exclusivo Depto 210', 'rgba(167,139,250,0.22)', '#C4B5FD', '#EDE9FE');
-      const u2North = units.slice(0, 2);
-      const u2South = units.slice(2, 6);
-      u2North.forEach((u, i) => { bodySvg += drawUnitBox(u, 544 + i * 156, 104, 146, 122, 'top'); });
-      bodySvg += drawCoreStrip(240, 88, '4 Ascensores Roca', 'Medidores / Acceso P2');
-      u2South.forEach((u, i) => { bodySvg += drawUnitBox(u, 74 + i * 195, 342, 182, 122, 'bottom'); });
-      bodySvg += '<text x="460" y="494" text-anchor="middle" fill="#94A3B8" font-size="10.5">Reglamento Rep. 7.170-2016: hall ascensores norponiente P2 de uso exclusivo Depto 210</text>';
+      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.86)" stroke="rgba(125,211,252,0.38)"/>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#7DD3FC" font-size="10.8" font-weight="700">PISO 2 TRANSICIÓN EN "H" · SOBRE PLACA COMERCIAL O\'HIGGINS (HALL EXCLUSIVO 210)</text>';
+      bodySvg += '<path d="M 110 82 H 810 V 210 H 736 V 326 H 810 V 468 H 110 V 326 H 184 V 210 H 110 Z" fill="rgba(15,23,42,0.52)" stroke="#F1F5F9" stroke-width="2.2"/>';
+      bodySvg += drawRoom(124, 92, 412, 86, 'Terraza / Losa Técnica sobre Placa Comercial P1', 'Sobre Local 2 (1140), Pórtico 1142 y Local 1 (1144)', 'rgba(100,116,139,0.24)', '#94A3B8', '#E2E8F0');
+      bodySvg += drawRoom(548, 92, 248, 86, 'Hall Asc. Norponiente', 'Uso exclusivo Depto 210 (Rep. 7.170)', 'rgba(167,139,250,0.24)', '#C4B5FD', '#EDE9FE');
+      const u2Pos = [
+        [198, 186, 174, 46, null], [548, 186, 174, 46, null],
+        [124, 344, 160, 110, 'bottom'], [294, 344, 160, 110, 'bottom'],
+        [464, 344, 160, 110, 'bottom'], [634, 344, 162, 110, 'bottom']
+      ];
+      units.slice(0, 6).forEach((u, i) => { const p = u2Pos[i]; bodySvg += drawUnitBox(u, p[0], p[1], p[2], p[3], p[4]); });
+      bodySvg += drawRoom(198, 240, 188, 56, '4 Ascensores Roca', 'Núcleo central', 'rgba(56,189,248,0.20)', '#38BDF8', '#BAE6FD');
+      bodySvg += drawRoom(396, 240, 128, 56, 'Caja Escala', 'Presurización', 'rgba(34,197,94,0.18)', '#4ADE80', '#BBF7D0');
+      bodySvg += drawRoom(534, 240, 98, 56, 'Red Húm.', 'Gabinete', 'rgba(239,68,68,0.20)', '#F87171', '#FECACA');
+      bodySvg += drawRoom(642, 240, 80, 56, 'Shaft', 'Basura', 'rgba(148,163,184,0.20)', '#CBD5E1', '#E2E8F0');
+      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#94A3B8" font-size="10">Sin departamentos 201–204 · Reglamento Rep. 7.170-2016</text>';
     } else if (isDfPiso1) {
-      bodySvg += '<rect x="54" y="42" width="812" height="34" rx="5" fill="rgba(15,23,42,0.88)" stroke="rgba(125,211,252,0.45)"/>';
-      bodySvg += '<text x="460" y="63" text-anchor="middle" fill="#7DD3FC" font-size="11.5" font-weight="700" letter-spacing="1.4">AV. BERNARDO O\'HIGGINS 1142 · ACCESO PRINCIPAL Y FRENTE COMERCIAL</text>';
+      bodySvg += '<rect x="54" y="34" width="812" height="32" rx="5" fill="rgba(15,23,42,0.9)" stroke="rgba(125,211,252,0.48)"/>';
+      bodySvg += '<text x="460" y="54" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700" letter-spacing="1.2">AV. BERNARDO O\'HIGGINS 1142 · FRENTE REAL PISO 1 (1140 | PÓRTICO 1142 | 1144)</text>';
       const local2 = units.find((u) => /local\s*2/i.test(u.codigo));
       const local1 = units.find((u) => /local\s*1/i.test(u.codigo));
       const lav = units.find((u) => /lavand/i.test(u.codigo));
-      if (local2) bodySvg += drawUnitBox(local2, 74, 96, 215, 96, null);
-      else bodySvg += drawRoom(74, 96, 215, 96, 'Local 2 (1140)', 'AUG-L Clima', 'rgba(14,165,233,0.28)', '#7DD3FC');
-      bodySvg += drawRoom(305, 96, 310, 96, 'Hall de Acceso & Conserjería 24/7', 'Prohibido custodia llaves Airbnb · Cotizar RFID', 'rgba(52,211,153,0.22)', '#6EE7B7', '#D1FAE5');
-      if (local1) bodySvg += drawUnitBox(local1, 631, 96, 215, 96, null);
-      else bodySvg += drawRoom(631, 96, 215, 96, 'Local 1 (1144)', 'AUG-M Clima', 'rgba(14,165,233,0.28)', '#7DD3FC');
+      bodySvg += drawRoom(66, 86, 98, 108, 'Acceso', 'Vehicular SEA', 'rgba(248,113,113,0.18)', '#F87171', '#FECACA');
+      if (local2) bodySvg += drawUnitBox(local2, 174, 86, 176, 108, null);
+      else bodySvg += drawRoom(174, 86, 176, 108, 'Local 2 (1140)', 'AUG-L Clima · Pte.', 'rgba(14,165,233,0.28)', '#7DD3FC');
+      // Pórtico blanco en voladizo 1142
+      bodySvg += '<rect x="360" y="78" width="220" height="122" rx="6" fill="none" stroke="#F8FAFC" stroke-width="3"/>';
+      bodySvg += drawRoom(368, 86, 204, 108, 'Pórtico Blanco 1142', 'Hall Doble Altura + Conserjería', 'rgba(52,211,153,0.24)', '#6EE7B7', '#D1FAE5');
+      if (local1) bodySvg += drawUnitBox(local1, 590, 86, 264, 108, null);
+      else bodySvg += drawRoom(590, 86, 264, 108, 'Local 1 (1144)', 'Doble altura Ote. · AUG-M Clima', 'rgba(14,165,233,0.28)', '#7DD3FC');
+      bodySvg += '<text x="470" y="213" text-anchor="middle" fill="#FDE68A" font-size="9">Marquesina blanca continua · Jardineras laterales · Prohibido custodia llaves Airbnb · Cotizar RFID</text>';
 
-      bodySvg += drawCoreStrip(208, 76, '4 Ascensores Roca', 'Sala Basura P1');
-      bodySvg += drawRoom(74, 298, 250, 90, 'Salas Uso Múltiple (2)', 'Pendiente instalar WiFi (23/12/2026)', 'rgba(250,204,21,0.16)', '#FACC15', '#FEF9C3');
-      bodySvg += drawRoom(338, 298, 162, 90, 'Sala Computación', 'Espacio común P1', 'rgba(56,189,248,0.15)', '#7DD3FC');
-      if (lav) bodySvg += drawUnitBox(lav, 514, 298, 148, 90, null);
-      else bodySvg += drawRoom(514, 298, 148, 90, 'Lavandería', 'Servicio común', 'rgba(148,163,184,0.22)', '#CBD5E1');
-      bodySvg += drawRoom(676, 298, 170, 90, 'Acceso Vehicular', 'Portones SEA · Luz pend.', 'rgba(248,113,113,0.18)', '#F87171', '#FECACA');
+      bodySvg += drawCoreStrip(224, 72, '4 Ascensores Roca', 'Sala Basura P1');
+      bodySvg += drawRoom(66, 308, 286, 86, 'Salas Uso Múltiple (2)', 'Pendiente instalar WiFi (23/12/2026)', 'rgba(250,204,21,0.16)', '#FACC15', '#FEF9C3');
+      bodySvg += drawRoom(366, 308, 170, 86, 'Sala Computación', 'Espacio común P1', 'rgba(56,189,248,0.15)', '#7DD3FC');
+      if (lav) bodySvg += drawUnitBox(lav, 550, 308, 148, 86, null);
+      else bodySvg += drawRoom(550, 308, 148, 86, 'Lavandería', 'Servicio común', 'rgba(148,163,184,0.22)', '#CBD5E1');
+      bodySvg += drawRoom(712, 308, 142, 86, 'Medidores / TGE', 'Piso 1', 'rgba(251,191,36,0.18)', '#FBBF24', '#FEF3C7');
 
       // 11 estacionamientos superficie AUG-A..K
-      bodySvg += '<text x="460" y="410" text-anchor="middle" fill="#94A3B8" font-size="10" font-weight="700">ESTACIONAMIENTOS SUPERFICIE (POLÍGONOS USO EXCLUSIVO AUG-A A AUG-K · MÁX. 15 KM/H · ALT. 2M)</text>';
+      bodySvg += '<text x="460" y="414" text-anchor="middle" fill="#94A3B8" font-size="10" font-weight="700">ESTACIONAMIENTOS SUPERFICIE PATIO SUR (AUG-A A AUG-K · MÁX. 15 KM/H · ALT. 2M)</text>';
       for (let i = 0; i < 11; i++) {
         const lbl = 'AUG-' + String.fromCharCode(65 + i);
-        bodySvg += drawRoom(74 + i * 70, 420, 64, 62, lbl, 'P1', 'rgba(56,189,248,0.14)', '#38BDF8', '#BAE6FD');
+        bodySvg += drawRoom(74 + i * 70, 424, 64, 58, lbl, 'P1', 'rgba(56,189,248,0.14)', '#38BDF8', '#BAE6FD');
       }
     } else if (isDfS1) {
       bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(251,191,36,0.38)"/>';
@@ -3475,7 +3509,7 @@
       '</svg>';
 
     const bannerHtml = isDF
-      ? '<div class="b2d-banner"><span><strong>📐 Plano Genérico Base (Esquemático)</strong> · Solicitud DOM <code>MU061T0010226</code> (resp. legal <strong>21/01/2027</strong>) — listo para mejorar al cargar los planos oficiales.</span><span>Sin datos personales (solo N° unidad)</span></div>'
+      ? '<div class="b2d-banner"><span><strong>📐 Plano Genérico 2D en "H" (calibrado con fotos reales de fachada Av. O\'Higgins 1142)</strong> · Pendiente planos oficiales DOM <code>MU061T0010226</code> (resp. <strong>21/01/2027</strong>).</span><span>Sin datos personales (solo N° unidad)</span></div>'
       : '<div class="b2d-banner"><span><strong>📐 Planta Esquemática 2D</strong> generada desde estructura de niveles y prorrateos. Puedes superponer un mapa real PNG/JPG cuando lo tengas.</span><span>Clic en unidad para historial</span></div>';
 
     const quickPills = nivelesVisibles.map((x) => (
