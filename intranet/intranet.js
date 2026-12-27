@@ -75,6 +75,8 @@
     selectedLevel: '',
     activeLayer: 'unidades',
     buildingViewMode: '3d',
+    plan2dOverlayUrl: null,
+    plan2dOverlayOpacity: 45,
     explode3d: 0,
     autoRotate3d: false,
     showSite3d: true,
@@ -2980,20 +2982,25 @@
     }
 
     const wrap3d = $('building-3d-wrap');
+    const wrap2d = $('building-2d-wrap');
     const stage3d = $('building-3d-stage');
     const can3d = !!(window.GcoBuilding3D && window.THREE && wrap3d && stage3d && nivelesVisibles.length > 0);
-    const use3d = can3d && state.buildingViewMode === '3d';
+    const use2d = !!(wrap2d && state.buildingViewMode === '2d' && nivelesVisibles.length > 0);
+    const use3d = can3d && !use2d && state.buildingViewMode === '3d';
+    const activeMode = use3d ? '3d' : (use2d ? '2d' : 'list');
     const modeBar = $('building-view-mode');
     if (modeBar) {
       modeBar.querySelectorAll('[data-view-mode]').forEach((b) => {
-        b.classList.toggle('active', b.getAttribute('data-view-mode') === (use3d ? '3d' : 'list'));
+        b.classList.toggle('active', b.getAttribute('data-view-mode') === activeMode);
       });
     }
     if (wrap3d) wrap3d.classList.toggle('hidden', !use3d);
-    stack.classList.toggle('hidden', use3d);
+    if (wrap2d) wrap2d.classList.toggle('hidden', !use2d);
+    stack.classList.toggle('hidden', use3d || use2d);
 
     if (nivelesVisibles.length === 0) {
       if (window.GcoBuilding3D) window.GcoBuilding3D.setActive(false);
+      if (wrap2d) wrap2d.innerHTML = '';
       stack.innerHTML = '<div class="lguc-item"><p>Este edificio aún no tiene estructura de pisos cargada.</p><button type="button" class="btn-emerald btn-sm" id="btn-seed-hint">📥 Importar JSON</button></div>';
       const hint = $('btn-seed-hint');
       if (hint) hint.onclick = () => $('hidden-json-input').click();
@@ -3002,8 +3009,12 @@
       const planosAll = (g.planos && g.planos.archivos) || [];
       const equiposAll = getEquiposForBuilding(g.edificioId);
       const activePer = state.timelinePeriod || pickDefaultFinPeriod(finMeses);
+      const currentNv = nivelesVisibles.find((n) => n.nivel === state.selectedLevel) || nivelesVisibles[0];
 
-      if (use3d) {
+      if (use2d) {
+        if (window.GcoBuilding3D) window.GcoBuilding3D.setActive(false);
+        renderBuilding2DBlueprint(g, currentNv, nivelesVisibles, finMap, activePer);
+      } else if (use3d) {
         const initOk = window.GcoBuilding3D.init(stage3d, {
           onSelectLevel: (nivel) => {
             state.selectedLevel = nivel;
@@ -3111,7 +3122,6 @@
         });
       });
 
-      const currentNv = nivelesVisibles.find((n) => n.nivel === state.selectedLevel) || nivelesVisibles[0];
       renderLevelDetail(currentNv, g);
     }
 
@@ -3236,6 +3246,361 @@
     }
   }
 
+  function getBlueprint2dUnitStyle(u, fu, h, activeLayer, maxGc) {
+    const dest = norm(u && u.destino);
+    const isEstac = dest.indexOf('estac') !== -1;
+    const isBod = dest.indexOf('bodega') !== -1;
+    const isLocal = dest.indexOf('local') !== -1;
+    const isSvc = dest.indexOf('servicio') !== -1 || dest.indexOf('comun') !== -1 || dest.indexOf('común') !== -1;
+
+    if (activeLayer === 'morosidad' && fu && h) {
+      const mora = hVal(h, 'mesesMora', 'mm');
+      if (mora >= 3) return { fill: 'rgba(239,68,68,0.48)', stroke: '#FCA5A5', text: '#FEF2F2', label: mora + 'm mora' };
+      if (mora === 2) return { fill: 'rgba(249,115,22,0.44)', stroke: '#FDBA74', text: '#FFF7ED', label: '2m mora' };
+      if (mora === 1) return { fill: 'rgba(234,179,8,0.38)', stroke: '#FDE047', text: '#FEFCE8', label: '1m mora' };
+      return { fill: 'rgba(34,197,94,0.36)', stroke: '#86EFAC', text: '#F0FDF4', label: 'Al día' };
+    }
+    if (activeLayer === 'gc' && fu && h) {
+      const tm = hVal(h, 'totalMes', 'tm');
+      const ratio = maxGc > 0 ? Math.max(0.18, Math.min(0.85, tm / maxGc)) : 0.35;
+      return { fill: 'rgba(52,211,153,' + (0.16 + ratio * 0.56).toFixed(2) + ')', stroke: '#6EE7B7', text: '#ECFDF5', label: fmtClp(tm) };
+    }
+    if (isEstac) return { fill: 'rgba(56,189,248,0.20)', stroke: '#38BDF8', text: '#E0F2FE', label: 'Estac.' };
+    if (isBod) return { fill: 'rgba(167,139,250,0.24)', stroke: '#C4B5FD', text: '#F5F3FF', label: 'Bodega' };
+    if (isLocal) return { fill: 'rgba(14,165,233,0.32)', stroke: '#7DD3FC', text: '#F0F9FF', label: 'Local' };
+    if (isSvc) return { fill: 'rgba(148,163,184,0.26)', stroke: '#CBD5E1', text: '#F1F5F9', label: 'Servicio' };
+    return { fill: 'rgba(16,185,129,0.26)', stroke: '#6EE7B7', text: '#ECFDF5', label: u && u.prorrateoPct ? (Number(u.prorrateoPct).toFixed(3) + '%') : 'Hab.' };
+  }
+
+  function renderBuilding2DBlueprint(g, nv, nivelesVisibles, finMap, activePer) {
+    const wrap2d = $('building-2d-wrap');
+    if (!wrap2d || !nv) return;
+
+    const isDF = String(g.edificioId || '').toUpperCase() === 'DF-1142C' || norm(g.nombre).indexOf('don felipe') !== -1;
+    const nivelStr = String(nv.nivel || '');
+    const levelIdx = nivelesVisibles.findIndex((x) => x.nivel === nv.nivel);
+    const units = nv.unidades || [];
+    const maxGc = units.reduce((acc, u) => {
+      const fu = finMap[extractUnitFinKey(u.codigo)];
+      const h = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
+      return h ? Math.max(acc, hVal(h, 'totalMes', 'tm')) : acc;
+    }, 0);
+
+    const isDfPisoTipo = isDF && /^P-([3-9]|1[0-9]|2[0-4])$/i.test(nivelStr);
+    const isDfPiso2 = isDF && /^P-2$/i.test(nivelStr);
+    const isDfPiso1 = isDF && /^P-1$/i.test(nivelStr);
+    const isDfS1 = isDF && /^S-1$/i.test(nivelStr);
+    const isDfS2 = isDF && /^S-2$/i.test(nivelStr);
+
+    const drawRoom = (x, y, w, h, title, sub, fill, stroke, txtColor) => (
+      '<g>' +
+        '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.4" stroke-dasharray="4 2"/>' +
+        '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 - (sub ? 6 : -3)) + '" text-anchor="middle" fill="' + (txtColor || '#E2E8F0') + '" font-size="11" font-weight="700">' + esc(title) + '</text>' +
+        (sub ? '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 10) + '" text-anchor="middle" fill="#CBD5E1" font-size="9.5">' + esc(sub) + '</text>' : '') +
+      '</g>'
+    );
+
+    const drawUnitBox = (u, x, y, w, h, balconySide) => {
+      const fu = finMap[extractUnitFinKey(u.codigo)];
+      const hi = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
+      const st = getBlueprint2dUnitStyle(u, fu, hi, state.activeLayer, maxGc);
+      const shortCode = String(u.codigo || '').replace(/^Depto\s+/i, '').replace(/^Estac\.\s*/i, 'E-');
+      const tipParts = [u.codigo, u.destino || ''];
+      if (u.prorrateoPct) tipParts.push('Prorr. ' + Number(u.prorrateoPct).toFixed(3) + '%');
+      if (hi) {
+        tipParts.push('Mes ' + fmtClp(hVal(hi, 'totalMes', 'tm')));
+        const m = hVal(hi, 'mesesMora', 'mm');
+        tipParts.push(m === 0 ? 'Al día' : (m + 'm mora · Saldo ' + fmtClp(hVal(hi, 'saldoPendiente', 'sp'))));
+      }
+      const subText = (state.activeLayer === 'morosidad' || state.activeLayer === 'gc')
+        ? st.label
+        : (u.prorrateoPct ? Number(u.prorrateoPct).toFixed(3) + '%' : st.label);
+      const balc = balconySide === 'top'
+        ? '<rect x="' + (x + 12) + '" y="' + (y - 9) + '" width="' + Math.max(20, w - 24) + '" height="9" rx="2" fill="rgba(125,211,252,0.12)" stroke="rgba(125,211,252,0.55)" stroke-width="1"/>'
+        : (balconySide === 'bottom'
+          ? '<rect x="' + (x + 12) + '" y="' + (y + h) + '" width="' + Math.max(20, w - 24) + '" height="9" rx="2" fill="rgba(125,211,252,0.12)" stroke="rgba(125,211,252,0.55)" stroke-width="1"/>'
+          : '');
+      const door = balconySide === 'top'
+        ? '<line x1="' + (x + w / 2 - 12) + '" y1="' + (y + h) + '" x2="' + (x + w / 2 + 12) + '" y2="' + (y + h) + '" stroke="#FEF08A" stroke-width="3"/>'
+        : (balconySide === 'bottom'
+          ? '<line x1="' + (x + w / 2 - 12) + '" y1="' + y + '" x2="' + (x + w / 2 + 12) + '" y2="' + y + '" stroke="#FEF08A" stroke-width="3"/>'
+          : '');
+      return (
+        '<g class="b2d-unit" data-b2d-unit="' + esc(u.codigo) + '">' +
+          '<title>' + esc(tipParts.join(' · ')) + '</title>' +
+          balc +
+          '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="5" fill="' + st.fill + '" stroke="' + st.stroke + '" stroke-width="1.6"/>' +
+          door +
+          '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 - (h >= 54 ? 5 : -3)) + '" text-anchor="middle" fill="' + st.text + '" font-size="' + (w >= 110 ? 13 : (w >= 72 ? 11 : 9.5)) + '" font-weight="800">' + esc(shortCode) + '</text>' +
+          (h >= 50 ? '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 13) + '" text-anchor="middle" fill="' + st.text + '" opacity="0.88" font-size="' + (w >= 110 ? 9.8 : 8.6) + '">' + esc(subText) + '</text>' : '') +
+        '</g>'
+      );
+    };
+
+    const drawCoreStrip = (y, h, ascLabel, extraLabel) => (
+      '<g>' +
+        '<rect x="74" y="' + y + '" width="772" height="' + h + '" rx="6" fill="rgba(15,23,42,0.58)" stroke="rgba(148,163,184,0.42)" stroke-width="1.2"/>' +
+        '<text x="92" y="' + (y + h / 2 + 4) + '" fill="#94A3B8" font-size="9.5" font-weight="600">PASILLO COMÚN</text>' +
+        drawRoom(228, y + 10, 178, h - 20, ascLabel, 'Núcleo vertical', 'rgba(56,189,248,0.18)', '#38BDF8', '#BAE6FD') +
+        drawRoom(418, y + 10, 132, h - 20, 'Caja Escala', 'Presurización / Evac.', 'rgba(34,197,94,0.16)', '#4ADE80', '#BBF7D0') +
+        drawRoom(562, y + 10, 118, h - 20, 'Red Húmeda/Seca', 'Gabinete + Manguera', 'rgba(239,68,68,0.18)', '#F87171', '#FECACA') +
+        drawRoom(692, y + 10, 132, h - 20, 'Shaft Basura', extraLabel || 'Doble bolsa sellada', 'rgba(148,163,184,0.18)', '#CBD5E1', '#E2E8F0') +
+      '</g>'
+    );
+
+    let bodySvg = '';
+    const floorTag = nv.codigoCorto || nv.nivel;
+
+    if (isDfPisoTipo) {
+      // Fachada Norte O'Higgins 1142 + 5 deptos (X01-X05) + pasillo/núcleo 4 ascensores Roca + 5 deptos sur (X06-X10)
+      bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(125,211,252,0.35)"/>';
+      bodySvg += '<text x="460" y="61" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700" letter-spacing="1.2">FACHADA NORTE · AV. BERNARDO O\'HIGGINS 1142 (PROYECTOS FACHADA ENE-2027)</text>';
+      const north = units.slice(0, 5);
+      const south = units.slice(5, 10);
+      north.forEach((u, i) => { bodySvg += drawUnitBox(u, 74 + i * 156, 104, 146, 122, 'top'); });
+      bodySvg += drawCoreStrip(240, 88, '4 Ascensores Roca', 'Ducto vertical P24→P1');
+      south.forEach((u, i) => { bodySvg += drawUnitBox(u, 74 + i * 156, 342, 146, 122, 'bottom'); });
+      bodySvg += '<text x="460" y="494" text-anchor="middle" fill="#94A3B8" font-size="10.5" letter-spacing="1">FACHADA SUR · PATIO INTERIOR / ESTACIONAMIENTOS SUPERFICIE (P1)</text>';
+    } else if (isDfPiso2) {
+      bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(125,211,252,0.35)"/>';
+      bodySvg += '<text x="460" y="61" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700">FACHADA NORTE · PISO 2 TRANSICIÓN (SIN DEPTOS 201–204 · HALL EXCLUSIVO 210)</text>';
+      bodySvg += drawRoom(74, 104, 302, 122, 'Zona Técnica / Doble Altura Locales P1', 'Sobre Hall Acceso y Locales 1140–1144', 'rgba(100,116,139,0.22)', '#94A3B8', '#E2E8F0');
+      bodySvg += drawRoom(388, 104, 144, 122, 'Hall Asc. Norponiente', 'Uso exclusivo Depto 210', 'rgba(167,139,250,0.22)', '#C4B5FD', '#EDE9FE');
+      const u2North = units.slice(0, 2);
+      const u2South = units.slice(2, 6);
+      u2North.forEach((u, i) => { bodySvg += drawUnitBox(u, 544 + i * 156, 104, 146, 122, 'top'); });
+      bodySvg += drawCoreStrip(240, 88, '4 Ascensores Roca', 'Medidores / Acceso P2');
+      u2South.forEach((u, i) => { bodySvg += drawUnitBox(u, 74 + i * 195, 342, 182, 122, 'bottom'); });
+      bodySvg += '<text x="460" y="494" text-anchor="middle" fill="#94A3B8" font-size="10.5">Reglamento Rep. 7.170-2016: hall ascensores norponiente P2 de uso exclusivo Depto 210</text>';
+    } else if (isDfPiso1) {
+      bodySvg += '<rect x="54" y="42" width="812" height="34" rx="5" fill="rgba(15,23,42,0.88)" stroke="rgba(125,211,252,0.45)"/>';
+      bodySvg += '<text x="460" y="63" text-anchor="middle" fill="#7DD3FC" font-size="11.5" font-weight="700" letter-spacing="1.4">AV. BERNARDO O\'HIGGINS 1142 · ACCESO PRINCIPAL Y FRENTE COMERCIAL</text>';
+      const local2 = units.find((u) => /local\s*2/i.test(u.codigo));
+      const local1 = units.find((u) => /local\s*1/i.test(u.codigo));
+      const lav = units.find((u) => /lavand/i.test(u.codigo));
+      if (local2) bodySvg += drawUnitBox(local2, 74, 96, 215, 96, null);
+      else bodySvg += drawRoom(74, 96, 215, 96, 'Local 2 (1140)', 'AUG-L Clima', 'rgba(14,165,233,0.28)', '#7DD3FC');
+      bodySvg += drawRoom(305, 96, 310, 96, 'Hall de Acceso & Conserjería 24/7', 'Prohibido custodia llaves Airbnb · Cotizar RFID', 'rgba(52,211,153,0.22)', '#6EE7B7', '#D1FAE5');
+      if (local1) bodySvg += drawUnitBox(local1, 631, 96, 215, 96, null);
+      else bodySvg += drawRoom(631, 96, 215, 96, 'Local 1 (1144)', 'AUG-M Clima', 'rgba(14,165,233,0.28)', '#7DD3FC');
+
+      bodySvg += drawCoreStrip(208, 76, '4 Ascensores Roca', 'Sala Basura P1');
+      bodySvg += drawRoom(74, 298, 250, 90, 'Salas Uso Múltiple (2)', 'Pendiente instalar WiFi (23/12/2026)', 'rgba(250,204,21,0.16)', '#FACC15', '#FEF9C3');
+      bodySvg += drawRoom(338, 298, 162, 90, 'Sala Computación', 'Espacio común P1', 'rgba(56,189,248,0.15)', '#7DD3FC');
+      if (lav) bodySvg += drawUnitBox(lav, 514, 298, 148, 90, null);
+      else bodySvg += drawRoom(514, 298, 148, 90, 'Lavandería', 'Servicio común', 'rgba(148,163,184,0.22)', '#CBD5E1');
+      bodySvg += drawRoom(676, 298, 170, 90, 'Acceso Vehicular', 'Portones SEA · Luz pend.', 'rgba(248,113,113,0.18)', '#F87171', '#FECACA');
+
+      // 11 estacionamientos superficie AUG-A..K
+      bodySvg += '<text x="460" y="410" text-anchor="middle" fill="#94A3B8" font-size="10" font-weight="700">ESTACIONAMIENTOS SUPERFICIE (POLÍGONOS USO EXCLUSIVO AUG-A A AUG-K · MÁX. 15 KM/H · ALT. 2M)</text>';
+      for (let i = 0; i < 11; i++) {
+        const lbl = 'AUG-' + String.fromCharCode(65 + i);
+        bodySvg += drawRoom(74 + i * 70, 420, 64, 62, lbl, 'P1', 'rgba(56,189,248,0.14)', '#38BDF8', '#BAE6FD');
+      }
+    } else if (isDfS1) {
+      bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(251,191,36,0.38)"/>';
+      bodySvg += '<text x="460" y="61" text-anchor="middle" fill="#FDE68A" font-size="11" font-weight="700">SUBTERRÁNEO -1 · SALA DE CALDERAS, GENERADOR EMARESA, TGE Y ESTACIONAMIENTOS</text>';
+      bodySvg += drawRoom(74, 92, 232, 118, '🔥 Sala de Calderas', '2 medidores Gassur · Cl. 15ª (30/35/35%)', 'rgba(234,88,12,0.28)', '#FB923C', '#FFEDD5');
+      bodySvg += drawRoom(322, 92, 224, 118, '⚡ Generador Emaresa', 'Diésel · ⚠️ SIN mantención vigente', 'rgba(239,68,68,0.28)', '#F87171', '#FEE2E2');
+      bodySvg += drawRoom(562, 92, 144, 118, 'TGE / Sala Eléctrica', 'Corte gral. + respaldo', 'rgba(250,204,21,0.20)', '#FACC15', '#FEF9C3');
+      bodySvg += drawRoom(722, 92, 124, 118, 'Rampa Vehicular', 'Bajada desde P1', 'rgba(148,163,184,0.20)', '#CBD5E1');
+      bodySvg += drawCoreStrip(226, 74, '4 Ascensores Roca', 'Ducto descarga');
+      units.forEach((u, i) => {
+        const col = i % 6;
+        const row = Math.floor(i / 6);
+        bodySvg += drawUnitBox(u, 74 + col * 129, 322 + row * 78, 120, 64, null);
+      });
+    } else if (isDfS2) {
+      bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(56,189,248,0.42)"/>';
+      bodySvg += '<text x="460" y="61" text-anchor="middle" fill="#BAE6FD" font-size="11" font-weight="700">SUBTERRÁNEO -2 · SALA DE BOMBAS, ESTANQUES ESSBIO, BODEGAS Y ESTACIONAMIENTOS</text>';
+      bodySvg += drawRoom(74, 92, 265, 118, '💧 Sala de Bombas', 'Mantención activa · revisar filtraciones', 'rgba(56,189,248,0.26)', '#38BDF8', '#E0F2FE');
+      bodySvg += drawRoom(355, 92, 255, 118, '🚰 Estanques Agua Potable', '5 medidores Essbio · sanitización anual', 'rgba(6,182,212,0.22)', '#22D3EE', '#CFFAFE');
+      bodySvg += drawRoom(626, 92, 220, 118, 'Bodegas Subterráneas', 'No guardar objetos de valor', 'rgba(167,139,250,0.20)', '#C4B5FD', '#EDE9FE');
+      bodySvg += drawCoreStrip(226, 74, '4 Ascensores Roca', 'Foso / Pozo drenaje');
+      units.forEach((u, i) => {
+        const col = i % 6;
+        const row = Math.floor(i / 6);
+        bodySvg += drawUnitBox(u, 74 + col * 129, 322 + row * 78, 120, 64, null);
+      });
+    } else {
+      // Generador universal para cualquier comunidad/nivel (AP, MM, VP o futuros edificios #5–15)
+      bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(125,211,252,0.35)"/>';
+      bodySvg += '<text x="460" y="61" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700">' + esc((g.nombre || g.edificioId) + ' · ' + (nv.nombre || nv.nivel)) + '</text>';
+      const half = Math.ceil(units.length / 2);
+      const topU = units.slice(0, half);
+      const botU = units.slice(half);
+      if (topU.length > 0) {
+        const uw = Math.max(46, Math.min(146, Math.floor((772 - (topU.length - 1) * 8) / topU.length)));
+        const step = topU.length > 1 ? (772 - uw) / (topU.length - 1) : 0;
+        const sx = topU.length === 1 ? 460 - uw / 2 : 74;
+        topU.forEach((u, i) => { bodySvg += drawUnitBox(u, sx + i * step, 102, uw, 118, 'top'); });
+      }
+      bodySvg += drawCoreStrip(236, 82, 'Ascensores', 'Descarga vertical');
+      if (botU.length > 0) {
+        const uw = Math.max(46, Math.min(146, Math.floor((772 - (botU.length - 1) * 8) / botU.length)));
+        const step = botU.length > 1 ? (772 - uw) / (botU.length - 1) : 0;
+        const sx = botU.length === 1 ? 460 - uw / 2 : 74;
+        botU.forEach((u, i) => { bodySvg += drawUnitBox(u, sx + i * step, 336, uw, 118, 'bottom'); });
+      }
+      const ecText = (nv.espaciosComunes || []).slice(0, 4).join(' · ') || 'Espacios comunes estándar';
+      bodySvg += '<text x="460" y="492" text-anchor="middle" fill="#94A3B8" font-size="10">' + esc(ecText) + '</text>';
+    }
+
+    const overlaySvg = state.plan2dOverlayUrl
+      ? '<image href="' + state.plan2dOverlayUrl + '" x="54" y="42" width="812" height="456" preserveAspectRatio="xMidYMid meet" opacity="' + ((Number(state.plan2dOverlayOpacity) || 45) / 100).toFixed(2) + '"/>'
+      : '';
+
+    const svgDoc =
+      '<svg id="b2d-svg" class="b2d-svg" viewBox="0 0 920 560" xmlns="http://www.w3.org/2000/svg">' +
+        '<defs>' +
+          '<pattern id="b2d-grid-sm" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(56,189,248,0.09)" stroke-width="0.6"/></pattern>' +
+          '<pattern id="b2d-grid-lg" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#b2d-grid-sm)"/><path d="M 100 0 L 0 0 0 100" fill="none" stroke="rgba(56,189,248,0.18)" stroke-width="1"/></pattern>' +
+        '</defs>' +
+        '<rect width="920" height="560" fill="#071923"/>' +
+        '<rect width="920" height="560" fill="url(#b2d-grid-lg)"/>' +
+        '<rect x="18" y="18" width="884" height="524" rx="10" fill="none" stroke="rgba(125,211,252,0.42)" stroke-width="1.5"/>' +
+        overlaySvg +
+        bodySvg +
+        // Brújula Norte + Cajetín técnico
+        '<g transform="translate(866, 512)">' +
+          '<circle cx="0" cy="-4" r="18" fill="rgba(15,23,42,0.82)" stroke="#7DD3FC" stroke-width="1.2"/>' +
+          '<polygon points="0,-19 5,-1 -5,-1" fill="#7CE089"/>' +
+          '<text x="0" y="10" text-anchor="middle" fill="#E2E8F0" font-size="9" font-weight="800">N</text>' +
+        '</g>' +
+        '<g transform="translate(34, 506)">' +
+          '<rect x="0" y="0" width="796" height="26" rx="4" fill="rgba(15,23,42,0.86)" stroke="rgba(125,211,252,0.35)"/>' +
+          '<text x="12" y="17" fill="#7CE089" font-size="10.2" font-weight="700">' + esc((g.nombre || g.edificioId).toUpperCase() + ' · ' + floorTag) + '</text>' +
+          '<text x="290" y="17" fill="#CBD5E1" font-size="9.5">' + esc(units.length + ' unidades · Capa: ' + state.activeLayer + ' · ' + (isDF ? 'ESQUEMA BASE DOM MU061T0010226 (resp. 21/01/2027)' : 'ESQUEMA GENÉRICO 2D INTERACTIVO')) + '</text>' +
+        '</g>' +
+      '</svg>';
+
+    const bannerHtml = isDF
+      ? '<div class="b2d-banner"><span><strong>📐 Plano Genérico Base (Esquemático)</strong> · Solicitud DOM <code>MU061T0010226</code> (resp. legal <strong>21/01/2027</strong>) — listo para mejorar al cargar los planos oficiales.</span><span>Sin datos personales (solo N° unidad)</span></div>'
+      : '<div class="b2d-banner"><span><strong>📐 Planta Esquemática 2D</strong> generada desde estructura de niveles y prorrateos. Puedes superponer un mapa real PNG/JPG cuando lo tengas.</span><span>Clic en unidad para historial</span></div>';
+
+    const quickPills = nivelesVisibles.map((x) => (
+      '<button type="button" class="chip-btn' + (x.nivel === nv.nivel ? ' active' : '') + '" data-b2d-lvl="' + esc(x.nivel) + '">' + esc(x.codigoCorto || x.nivel) + '</button>'
+    )).join('');
+
+    const optsHtml = nivelesVisibles.map((x) => (
+      '<option value="' + esc(x.nivel) + '"' + (x.nivel === nv.nivel ? ' selected' : '') + '>' + esc((x.codigoCorto || x.nivel) + ' — ' + (x.nombre || x.nivel)) + '</option>'
+    )).join('');
+
+    wrap2d.innerHTML =
+      '<div class="b2d-toolbar">' +
+        '<div class="b2d-nav-group">' +
+          '<button type="button" class="btn-ghost btn-sm" id="b2d-btn-up" title="Piso superior">⬆ Piso arriba</button>' +
+          '<select id="b2d-level-select" class="select-quick" style="min-width:190px;">' + optsHtml + '</select>' +
+          '<button type="button" class="btn-ghost btn-sm" id="b2d-btn-down" title="Piso inferior">⬇ Piso abajo</button>' +
+        '</div>' +
+        '<div class="b2d-action-group">' +
+          '<button type="button" class="btn-ghost btn-sm" id="b2d-btn-overlay">🗺️ Superponer mapa real (PNG/JPG)</button>' +
+          '<input type="file" id="b2d-overlay-input" accept="image/*" class="hidden">' +
+          '<button type="button" class="btn-emerald btn-sm" id="b2d-btn-print">🖨️ Imprimir / Descargar SVG</button>' +
+        '</div>' +
+      '</div>' +
+      (state.plan2dOverlayUrl
+        ? '<div class="b2d-overlay-controls"><span>🗺️ Mapa real superpuesto · Opacidad <strong id="b2d-opacity-val">' + (Number(state.plan2dOverlayOpacity) || 45) + '%</strong></span>' +
+          '<input type="range" id="b2d-overlay-opacity" min="0" max="100" value="' + (Number(state.plan2dOverlayOpacity) || 45) + '">' +
+          '<button type="button" class="btn-ghost btn-sm" id="b2d-btn-clear-overlay">✕ Quitar mapa</button></div>'
+        : '') +
+      bannerHtml +
+      '<div class="b2d-level-pills">' + quickPills + '</div>' +
+      '<div class="b2d-stage">' + svgDoc + '</div>' +
+      '<div class="b2d-legend">' +
+        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(16,185,129,0.5)"></i> Depto / Al día</span>' +
+        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(234,179,8,0.55)"></i> 1 mes mora</span>' +
+        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(249,115,22,0.55)"></i> 2 meses mora</span>' +
+        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(239,68,68,0.6)"></i> 3+ meses mora</span>' +
+        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(56,189,248,0.4)"></i> Estac. / Local / Ascensores</span>' +
+        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(167,139,250,0.45)"></i> Bodegas / Uso exclusivo</span>' +
+      '</div>';
+
+    // Bindings
+    const sel = $('b2d-level-select');
+    if (sel) sel.onchange = () => { state.selectedLevel = sel.value; renderTabEdificio(); };
+    const btnUp = $('b2d-btn-up');
+    if (btnUp) {
+      btnUp.disabled = levelIdx <= 0;
+      btnUp.onclick = () => { if (levelIdx > 0) { state.selectedLevel = nivelesVisibles[levelIdx - 1].nivel; renderTabEdificio(); } };
+    }
+    const btnDown = $('b2d-btn-down');
+    if (btnDown) {
+      btnDown.disabled = levelIdx < 0 || levelIdx >= nivelesVisibles.length - 1;
+      btnDown.onclick = () => { if (levelIdx >= 0 && levelIdx < nivelesVisibles.length - 1) { state.selectedLevel = nivelesVisibles[levelIdx + 1].nivel; renderTabEdificio(); } };
+    }
+    wrap2d.querySelectorAll('[data-b2d-lvl]').forEach((b) => {
+      b.onclick = () => { state.selectedLevel = b.getAttribute('data-b2d-lvl'); renderTabEdificio(); };
+    });
+    const ovBtn = $('b2d-btn-overlay');
+    const ovInput = $('b2d-overlay-input');
+    if (ovBtn && ovInput) {
+      ovBtn.onclick = () => ovInput.click();
+      ovInput.onchange = (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.plan2dOverlayUrl = String(reader.result || '');
+          renderTabEdificio();
+        };
+        reader.readAsDataURL(file);
+      };
+    }
+    const ovRange = $('b2d-overlay-opacity');
+    if (ovRange) {
+      ovRange.oninput = () => {
+        state.plan2dOverlayOpacity = Number(ovRange.value) || 0;
+        if ($('b2d-opacity-val')) $('b2d-opacity-val').textContent = state.plan2dOverlayOpacity + '%';
+        const imgEl = wrap2d.querySelector('#b2d-svg image');
+        if (imgEl) imgEl.setAttribute('opacity', (state.plan2dOverlayOpacity / 100).toFixed(2));
+      };
+    }
+    const ovClear = $('b2d-btn-clear-overlay');
+    if (ovClear) ovClear.onclick = () => { state.plan2dOverlayUrl = null; renderTabEdificio(); };
+    const printBtn = $('b2d-btn-print');
+    if (printBtn) {
+      printBtn.onclick = () => {
+        const svgEl = $('b2d-svg');
+        if (!svgEl) return;
+        const svgRaw = new XMLSerializer().serializeToString(svgEl);
+        const blob = new Blob([svgRaw], { type: 'image/svg+xml;charset=utf-8' });
+        const dlUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = dlUrl;
+        a.download = 'Plano_' + (g.edificioId || 'GCO') + '_' + String(floorTag).replace(/[^A-Za-z0-9_-]/g, '') + '.svg';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
+        const w = window.open('', '_blank', 'width=1020,height=680');
+        if (w) {
+          w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc(g.nombre + ' - ' + floorTag) + '</title><style>body{margin:0;padding:16px;background:#fff;font-family:sans-serif;text-align:center}svg{max-width:100%;height:auto;border:1px solid #cbd5e1}@media print{button{display:none}}</style></head><body><button onclick="window.print()" style="margin-bottom:10px;padding:8px 16px;cursor:pointer">🖨️ Imprimir Lámina A4</button>' + svgRaw + '</body></html>');
+          w.document.close();
+        }
+      };
+    }
+    wrap2d.querySelectorAll('[data-b2d-unit]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const unitCode = el.getAttribute('data-b2d-unit') || '';
+        const curFin = getFinUnitMap(g);
+        if (curFin[extractUnitFinKey(unitCode)]) {
+          openUnitHistoryModal(g, unitCode);
+        } else {
+          const tiles = $('level-detail-card').querySelectorAll('.unit-tile');
+          tiles.forEach((tile) => {
+            const st = tile.querySelector('strong');
+            tile.style.outline = '';
+            if (st && norm(st.textContent) === norm(unitCode)) {
+              tile.style.outline = '2px solid var(--emerald)';
+              tile.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+          });
+        }
+      });
+    });
+  }
+
   /* ======================================================================
      TAB 2: PLANOS & CARPETA CERO
      ====================================================================== */
@@ -3281,7 +3646,21 @@
     });
 
     if (list.length === 0) {
-      $('planos-table-wrap').innerHTML = '<p class="muted-text">No hay planos indexados con este filtro. Usa "Indexar desde Google Drive" o agrega un enlace manual.</p>';
+      $('planos-table-wrap').innerHTML =
+        '<div class="stack-col" style="gap:10px;">' +
+          '<p class="muted-text">No hay planos indexados con este filtro. Usa "Indexar desde Google Drive" o agrega un enlace manual.</p>' +
+          '<div><button type="button" class="btn-emerald btn-sm btn-open-generic-2d">📐 Abrir Plano Genérico 2D</button></div>' +
+        '</div>';
+      const emptyBtn = $('planos-table-wrap').querySelector('.btn-open-generic-2d');
+      if (emptyBtn) {
+        emptyBtn.addEventListener('click', () => {
+          state.activeTab = 'edificio';
+          state.buildingViewMode = '2d';
+          document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === 'edificio'));
+          document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-edificio'));
+          renderTabEdificio();
+        });
+      }
       return;
     }
 
@@ -3296,16 +3675,27 @@
           '<div class="muted-text" style="font-size:0.78rem;">' + esc(a.carpeta || '') + '</div>' +
         '</div>' +
         '<div class="row-actions">' +
-          (a.url
-            ? '<button type="button" class="btn-emerald btn-sm btn-preview-pdf" data-url="' + esc(a.previewUrl || a.url) + '" data-title="' + esc(a.nombre) + '">👁️ Previsualizar</button>' +
-              '<a href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Drive ↗</a>'
-            : '<span class="muted-text" style="font-size:0.76rem;">Falta indexar carpeta Drive para enlace directo</span>') +
+          (a.tipo === 'plano_generico_2d'
+            ? '<button type="button" class="btn-emerald btn-sm btn-open-generic-2d">📐 Abrir Plano Genérico 2D</button>'
+            : (a.url
+              ? '<button type="button" class="btn-emerald btn-sm btn-preview-pdf" data-url="' + esc(a.previewUrl || a.url) + '" data-title="' + esc(a.nombre) + '">👁️ Previsualizar</button>' +
+                '<a href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Drive ↗</a>'
+              : '<span class="muted-text" style="font-size:0.76rem;">Falta indexar carpeta Drive para enlace directo</span>')) +
         '</div>' +
       '</div>'
     )).join('');
 
     $('planos-table-wrap').querySelectorAll('.btn-preview-pdf').forEach((btn) => {
       btn.addEventListener('click', () => openPdfPreviewModal(btn.getAttribute('data-title'), btn.getAttribute('data-url')));
+    });
+    $('planos-table-wrap').querySelectorAll('.btn-open-generic-2d').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeTab = 'edificio';
+        state.buildingViewMode = '2d';
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === 'edificio'));
+        document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-edificio'));
+        renderTabEdificio();
+      });
     });
   }
 

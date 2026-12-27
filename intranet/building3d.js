@@ -986,7 +986,7 @@
     return 1 <= maxRank ? 1 : maxRank;
   }
 
-  function layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, rank) {
+  function layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, rank, isDonFelipe) {
     var placements = [];
     var habs = [];
     var bods = [];
@@ -998,6 +998,77 @@
       else if (k === 'estac') estacs.push(u);
       else habs.push(u);
     });
+
+    if (isDonFelipe && rank >= 3 && habs.length === 10) {
+      var dfSlotsX = [-5.8, -2.9, 0, 2.9, 5.8];
+      var dfUnitW = 2.45;
+      var dfUnitD = 1.92;
+      for (var dni = 0; dni < 5; dni++) {
+        placements.push({
+          unit: habs[dni],
+          kind: classifyUnitKind(habs[dni]),
+          x: dfSlotsX[dni],
+          z: -(slabD * 0.27),
+          w: dfUnitW,
+          d: dfUnitD,
+          facing: -1,
+        });
+      }
+      for (var dsi = 0; dsi < 5; dsi++) {
+        placements.push({
+          unit: habs[5 + dsi],
+          kind: classifyUnitKind(habs[5 + dsi]),
+          x: dfSlotsX[dsi],
+          z: slabD * 0.27,
+          w: dfUnitW,
+          d: dfUnitD,
+          facing: 1,
+        });
+      }
+      return placements;
+    }
+
+    if (isDonFelipe && rank === 2 && habs.length === 6) {
+      // Zona técnica / doble altura locales P1 + Hall ascensores norponiente exclusivo 210
+      placements.push({
+        isServiceBlock: true,
+        x: -3.2,
+        z: -(slabD * 0.27),
+        w: 6.8,
+        d: 1.92,
+      });
+      placements.push({
+        unit: habs[0],
+        kind: classifyUnitKind(habs[0]),
+        x: 2.9,
+        z: -(slabD * 0.27),
+        w: 2.45,
+        d: 1.92,
+        facing: -1,
+      });
+      placements.push({
+        unit: habs[1],
+        kind: classifyUnitKind(habs[1]),
+        x: 5.8,
+        z: -(slabD * 0.27),
+        w: 2.45,
+        d: 1.92,
+        facing: -1,
+      });
+      var df2SouthX = [-4.65, -1.55, 1.55, 4.65];
+      for (var d2s = 0; d2s < 4; d2s++) {
+        placements.push({
+          unit: habs[2 + d2s],
+          kind: classifyUnitKind(habs[2 + d2s]),
+          x: df2SouthX[d2s],
+          z: slabD * 0.27,
+          w: 2.65,
+          d: 1.92,
+          facing: 1,
+        });
+      }
+      return placements;
+    }
 
     if (isAnibal && habs.length >= 6 && habs.length <= 8) {
       var northCap = habs.length <= 7 ? 3 : 4;
@@ -1855,8 +1926,8 @@
     }
 
     var towerStats = {};
-    var slabWidthDefault = multiTower || isAnibal ? 14.4 : 13.8;
-    var slabDepthDefault = multiTower || isAnibal ? 5.6 : 5.8;
+    var slabWidthDefault = isDonFelipe ? 15.6 : (multiTower || isAnibal ? 14.4 : 13.8);
+    var slabDepthDefault = isDonFelipe ? 6.2 : (multiTower || isAnibal ? 5.6 : 5.8);
 
     rankedItems.forEach(function (item) {
       if (item.ext) return;
@@ -1952,7 +2023,7 @@
         floorGroup.add(pil);
       });
 
-      var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, item.rank);
+      var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, item.rank, isDonFelipe);
       placements.forEach(function (pl) {
         if (pl.isServiceBlock) {
           var svcMesh = new THREE.Mesh(
@@ -2458,7 +2529,7 @@
         ? '4 bombas + Generador + Red Seca'
         : (isVistaPlaza
           ? '3 bombas + Generador + Piscina + Cooking Center P8'
-          : (isDonFelipe ? '4 ascensores Roca + Calderas + Generador Emaresa + 3 bombas' : 'Seguridad MEP')));
+          : (isDonFelipe ? '4 ascensores Roca + Calderas + Generador Emaresa + 3 bombas · Plano base esquemático' : 'Seguridad MEP')));
     updateHud(
       (towerCount >= 2 ? towerCount + ' Torres · ' : '') +
       'Niveles ' + rangeTxt + ' · ' +

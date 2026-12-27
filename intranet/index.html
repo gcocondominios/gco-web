@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261225f">
+  <link rel="stylesheet" href="intranet.css?v=20261226a">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -349,6 +349,7 @@
             <div class="view-mode-bar">
               <div class="segmented" id="building-view-mode">
                 <button type="button" class="seg-btn active" data-view-mode="3d">🧊 Vista 3D</button>
+                <button type="button" class="seg-btn" data-view-mode="2d">📐 Plano 2D</button>
                 <button type="button" class="seg-btn" data-view-mode="list">📋 Vista Lista</button>
               </div>
               <span class="muted-text" style="font-size:0.78rem;">Maqueta WebGL en vivo</span>
@@ -377,6 +378,8 @@
               </div>
               <div class="building-3d-hint">Arrastra para rotar 360° · Rueda para zoom · Clic derecho/Shift para subir-bajar · Clic en piso o unidad</div>
             </div>
+
+            <div id="building-2d-wrap" class="building-2d-wrap hidden"></div>
 
             <div id="tower-levels" class="tower-stack"></div>
           </div>
@@ -1027,7 +1030,7 @@
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
-  <script src="building3d.js?v=20261225d"></script>
-  <script src="intranet.js?v=20261226c"></script>
+  <script src="building3d.js?v=20261226a"></script>
+  <script src="intranet.js?v=20261226d"></script>
 </body>
 </html>
