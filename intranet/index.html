@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261227b">
+  <link rel="stylesheet" href="intranet.css?v=20261227c">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -305,6 +305,7 @@
           <button type="button" id="btn-save-gemelo-cloud" class="btn-emerald btn-sm">💾 Guardar Cambios</button>
           <button type="button" id="btn-open-comunicados" class="btn-ghost btn-sm">📣 Comunicados</button>
           <button type="button" id="btn-copy-comite-wa" class="btn-ghost btn-sm">📲 WhatsApp Comité</button>
+          <button type="button" id="btn-minuta-comite" class="btn-ghost btn-sm" title="Registrar acuerdos en vivo durante la reunión de comité y compartir resumen">📝 Minuta Comité</button>
           <button type="button" id="btn-export-comite-pdf" class="btn-ghost btn-sm">📑 Informe Comité PDF</button>
           <button type="button" id="btn-export-audit-folder" class="btn-ghost btn-sm" title="Índice imprimible para Comité / Auditoría / Entrega">📦 Carpeta Auditoría</button>
           <button type="button" id="btn-export-gemelo-json" class="btn-ghost btn-sm">📤 JSON</button>
@@ -381,6 +382,7 @@
                   <button type="button" class="btn-ghost btn-sm" data-cam-3d="top">Planta</button>
                   <button type="button" class="btn-ghost btn-sm" data-cam-3d="reset" title="Centrar vista">Centrar</button>
                   <button type="button" class="btn-ghost btn-sm" id="btn-autorotate-3d">↻ Auto-giro</button>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-tour-3d" title="Recorrido cinematográfico automático 3D (4 etapas) para asambleas y comités">🎬 Tour 3D</button>
                   <button type="button" class="btn-ghost btn-sm active-3d" id="btn-site-3d" title="Mostrar u ocultar estacionamientos y espacios comunes">🌳 Entorno</button>
                   <button type="button" class="btn-ghost btn-sm active-3d" id="btn-mep-3d" title="Mostrar u ocultar bombas, generador, red húmeda y escaleras">🔥 Seguridad &amp; MEP</button>
                 </div>
@@ -683,6 +685,7 @@
                 </div>
                 <div class="row-actions">
                   <button type="button" id="btn-open-orders-triage" class="btn-ghost btn-sm">🧰 Triaje Órdenes</button>
+                  <button type="button" id="btn-compare-cotiz" class="btn-ghost btn-sm" title="Comparar hasta 3 cotizaciones lado a lado e imprimir tabla para Comité">⚖️ Comparar Cotizaciones</button>
                   <button type="button" id="btn-ops-print-qr-salas" class="btn-ghost btn-sm">🏷️ QRs Salas</button>
                   <button type="button" id="btn-scan-gmail-pdfs" class="btn-emerald btn-sm">📥 Escanear PDFs Gmail</button>
                   <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO App ↗</a>
@@ -1031,6 +1034,8 @@
               <h2 id="asamblea-slide-title">Presentación</h2>
             </div>
             <div class="row-actions">
+              <button type="button" id="btn-asamblea-tour-3d" class="btn-ghost btn-sm no-print" title="Abrir la maqueta 3D en recorrido cinematográfico automático">🎬 Tour 3D</button>
+              <button type="button" id="btn-asamblea-sim-cuotas" class="btn-ghost btn-sm no-print" title="Simular cuotas extraordinarias por prorrateo o cuota fija en vivo">🧮 Simulador Cuotas</button>
               <button type="button" id="btn-asamblea-quorum-calc" class="btn-emerald btn-sm no-print">⚖️ Calculadora Quórum Ley 21.442</button>
               <button type="button" id="btn-asamblea-config" class="btn-ghost btn-sm no-print">⚙️ Configurar</button>
               <button type="button" id="btn-asamblea-prev" class="btn-ghost btn-sm">← Anterior</button>
@@ -1062,7 +1067,7 @@
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
-  <script src="building3d.js?v=20261227a"></script>
-  <script src="intranet.js?v=20261227b"></script>
+  <script src="building3d.js?v=20261227b"></script>
+  <script src="intranet.js?v=20261227c"></script>
 </body>
 </html>

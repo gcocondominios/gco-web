@@ -53,6 +53,9 @@
   var hoveredHit = null;
   var explodeFactor = 0;
   var targetExplodeFactor = 0;
+  var tourTimer = null;
+  var tourStageIdx = 0;
+  var tourOnStage = null;
   var lastPayload = null;
   var lastSceneSignature = '';
   var clockStart = Date.now();
@@ -169,11 +172,16 @@
     return 'apt';
   }
 
-  function getUnitColor(u, fu, h, activeLayer, maxGc, medEntry, medMaxM3) {
+  function getUnitColor(u, fu, h, activeLayer, maxGc, medEntry, medMaxM3, aguaAnomaliasOnly) {
     var kind = classifyUnitKind(u);
     if (activeLayer === 'agua') {
       if (kind === 'bodega' || kind === 'estac') return 0x1e293b;
-      if (!medEntry) return 0x334155;
+      if (!medEntry) return aguaAnomaliasOnly ? 0x1e293b : 0x334155;
+      if (aguaAnomaliasOnly) {
+        if (medEntry.isTrabado) return 0xa855f7;
+        if (medEntry.isSalto) return 0xec4899;
+        return 0x1e293b;
+      }
       var mVal = Number(medEntry.val || 0);
       if (medEntry.st === 'trabado' && mVal === 0) return 0x818cf8;
       if (mVal <= 0) return 0x1e3a5f;
@@ -1945,6 +1953,7 @@
     var medMap = payload.medMap || {};
     var medMaxM3 = Number(payload.medMaxM3 || 8);
     var medPeriodLabel = payload.medPeriodLabel || '';
+    var aguaAnomaliasOnly = !!payload.aguaAnomaliasOnly;
     var planosAll = payload.planosAll || [];
     var equiposAll = payload.equiposAll || [];
 
@@ -2256,7 +2265,7 @@
         var fu = finMap[extractUnitFinKey(pl.unit.codigo)];
         var h = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
         var me = medMap[extractUnitFinKey(pl.unit.codigo)] || null;
-        var col = getUnitColor(pl.unit, fu, h, activeLayer, maxGc, me, medMaxM3);
+        var col = getUnitColor(pl.unit, fu, h, activeLayer, maxGc, me, medMaxM3, aguaAnomaliasOnly);
 
         if (pl.kind === 'estac') {
           var bay = createParkingBayMesh(pl.w, pl.d, 0x38bdf8, stallTexDefault, 0);
@@ -2280,7 +2289,8 @@
         var isHab = pl.kind === 'apt' || pl.kind === 'office';
         var uH = isHab ? 1.04 : 0.44;
         var isCritMora = activeLayer === 'morosidad' && h && hVal(h, 'mesesMora', 'mm') >= 3;
-        var isHighAgua = activeLayer === 'agua' && me && (Number(me.val || 0) >= 6 || (medMaxM3 > 0 && Number(me.val || 0) / medMaxM3 >= 0.68) || (me.st === 'alto' && Number(me.val || 0) >= 5));
+        var isAnomAgua = activeLayer === 'agua' && aguaAnomaliasOnly && me && (me.isTrabado || me.isSalto);
+        var isHighAgua = activeLayer === 'agua' && !aguaAnomaliasOnly && me && (Number(me.val || 0) >= 6 || (medMaxM3 > 0 && Number(me.val || 0) / medMaxM3 >= 0.68) || (me.st === 'alto' && Number(me.val || 0) >= 5));
         var uMesh = addTranslucentUnitGroup(floorGroup, {
           w: pl.w,
           h: uH,
@@ -2292,10 +2302,10 @@
           kind: pl.kind,
           facing: pl.facing || 1,
           isSub: isSub,
-          highlightEmissive: isCritMora || isHighAgua,
-          edgeColor: isSelected ? 0x7ce089 : (isHighAgua ? 0xffa570 : (isCritMora ? 0xfca5a5 : 0xd1fae5)),
+          highlightEmissive: isCritMora || isHighAgua || isAnomAgua,
+          edgeColor: isSelected ? 0x7ce089 : (isAnomAgua ? (me.isTrabado ? 0xe9d5ff : 0xfbcfe8) : (isHighAgua ? 0xffa570 : (isCritMora ? 0xfca5a5 : 0xd1fae5))),
         });
-        if (isHighAgua && uMesh && uMesh.material) {
+        if ((isHighAgua || isAnomAgua) && uMesh && uMesh.material) {
           heatPulseMeshes.push({ mesh: uMesh, phase: (Number(item.rank || 0) * 0.6 + pl.x * 0.35) });
         }
 
@@ -2314,6 +2324,8 @@
           aguaAvg: me ? Number(me.avg || 0) : null,
           aguaSt: me ? String(me.st || '') : '',
           aguaZc: me ? Number(me.zc || 0) : 0,
+          aguaTrabado: !!(me && me.isTrabado),
+          aguaSalto: !!(me && me.isSalto),
           aguaPeriodLabel: medPeriodLabel,
         };
         interactiveMeshes.push(uMesh);
@@ -2936,8 +2948,10 @@
         : (data.mora === 0 ? '✓ Al día' : (data.mora + ' mes(es) · ' + fmtClp(data.saldo)));
       var aguaLine = '';
       if (data.aguaVal !== undefined && data.aguaVal !== null) {
-        if (data.aguaSt === 'trabado' && data.aguaVal === 0) {
-          aguaLine = '<div class="tt-meta" style="color:#a5b4fc;">⚠️ Medidor trabado (0 m³ · ' + data.aguaZc + 'm seguidos)</div>';
+        if (data.aguaTrabado || (data.aguaSt === 'trabado' && data.aguaVal === 0)) {
+          aguaLine = '<div class="tt-meta" style="color:#d8b4fe;"><strong>🟣 Posible medidor trabado</strong> (0 m³ · ' + data.aguaZc + 'm seguidos)</div>';
+        } else if (data.aguaSalto) {
+          aguaLine = '<div class="tt-meta" style="color:#f9a8d4;"><strong>🌸 Salto anómalo / posible fuga: ' + data.aguaVal.toFixed(1) + ' m³</strong> (Prom. ' + data.aguaAvg.toFixed(1) + ' m³/mes)</div>';
         } else if (data.aguaVal >= 6 || (data.aguaSt === 'alto' && data.aguaVal >= 5)) {
           aguaLine = '<div class="tt-meta" style="color:#ff8a65;"><strong>🔥 Alto consumo caldera: ' + data.aguaVal.toFixed(1) + ' m³</strong> (Prom. ' + data.aguaAvg.toFixed(1) + ' m³/mes)</div>';
         } else {
@@ -2987,6 +3001,9 @@
     domEl.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
     domEl.addEventListener('pointerdown', function (e) {
+      if (tourTimer) {
+        stopTour(true);
+      }
       camState.dragging = true;
       camState.panning = e.button === 2 || e.shiftKey;
       camState.startX = e.clientX;
@@ -3215,7 +3232,53 @@
     }
   }
 
+  function stopTour(notifyCaller) {
+    if (tourTimer) {
+      clearInterval(tourTimer);
+      tourTimer = null;
+    }
+    camState.autoRotate = false;
+    var cb = tourOnStage;
+    tourOnStage = null;
+    if (notifyCaller && typeof cb === 'function') {
+      cb(null);
+    }
+  }
+
+  function startTour(onStageChange) {
+    stopTour(false);
+    var hasAgua = !!(lastPayload && lastPayload.medMap && Object.keys(lastPayload.medMap).length > 0);
+    var stages = [
+      { id: 'intro', label: '1/4 · Arquitectura y Entorno', preset: 'iso', explode: 0, layer: 'unidades', showSite: true, showMep: false },
+      { id: 'mep', label: '2/4 · Corte MEP y Seguridad', preset: 'front', explode: 0.40, layer: 'equipos', showSite: true, showMep: true },
+      { id: 'mora', label: '3/4 · Morosidad por Unidad', preset: 'iso', explode: 0.26, layer: 'morosidad', showSite: false, showMep: false },
+      hasAgua
+        ? { id: 'agua', label: '4/4 · Mapa Térmico Agua Caldera', preset: 'iso', explode: 0.34, layer: 'agua', showSite: false, showMep: true }
+        : { id: 'gc', label: '4/4 · Distribución Gasto Común', preset: 'iso', explode: 0.34, layer: 'gc', showSite: false, showMep: true },
+    ];
+    tourStageIdx = 0;
+    tourOnStage = typeof onStageChange === 'function' ? onStageChange : null;
+
+    var applyStage = function () {
+      var st = stages[tourStageIdx % stages.length];
+      setCameraPreset(st.preset);
+      setExplode(st.explode);
+      setShowSite(st.showSite);
+      setShowMep(st.showMep);
+      setAutoRotate(true);
+      if (typeof tourOnStage === 'function') {
+        tourOnStage(st);
+      }
+      updateHud('🎬 Tour 3D · ' + st.label);
+      tourStageIdx = (tourStageIdx + 1) % stages.length;
+    };
+
+    applyStage();
+    tourTimer = setInterval(applyStage, 4800);
+  }
+
   function dispose() {
+    stopTour(false);
     setActive(false);
     if (resizeObserver) {
       resizeObserver.disconnect();
@@ -3241,6 +3304,8 @@
     setShowSite: setShowSite,
     setShowMep: setShowMep,
     setCameraPreset: setCameraPreset,
+    startTour: startTour,
+    stopTour: stopTour,
     resize: resize,
     setActive: setActive,
     dispose: dispose,
