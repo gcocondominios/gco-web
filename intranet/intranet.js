@@ -247,8 +247,19 @@
     return Boolean(state.user && norm(state.user.rol) === 'ggcc');
   }
 
+  const MEDIDORES_OWNER_EMAILS = ['gco.condominios@gmail.com'];
+  function isMedidoresOwner() {
+    return Boolean(
+      state.user &&
+      norm(state.user.rol) === 'admin' &&
+      MEDIDORES_OWNER_EMAILS.indexOf(norm(state.user.email)) !== -1
+    );
+  }
+
   function applyRolePermissionsUi() {
     const ggcc = isGgccRole();
+    const medBtn = $('btn-open-medidores');
+    if (medBtn) medBtn.classList.toggle('hidden', !isMedidoresOwner());
     const rolePill = $('role-ggcc-pill');
     if (rolePill) rolePill.classList.toggle('hidden', !ggcc);
     const hideIds = [

@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="theme-color" content="#0F2744" />
+  <title>GCO Intranet · Medidores Agua Caliente</title>
+  <link rel="icon" type="image/png" href="../../favicon.png" />
+  <link rel="stylesheet" href="medidores.css?v=20261227" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <!-- ==================== GATE PRIVADO (SOLO ADMIN TITULAR) ==================== -->
+  <section id="med-login-gate" class="med-login-screen no-print">
+    <div class="med-login-card">
+      <div class="med-login-brand">
+        <div class="brand-badge">GCO</div>
+        <div>
+          <span class="med-login-badge">Acceso Exclusivo · Administrador Titular</span>
+          <h1>Medidores Agua Caliente</h1>
+          <p>Lectura QR + Gemini Vision · Módulo Privado Intranet</p>
+        </div>
+      </div>
+
+      <form id="med-login-form" class="med-login-form">
+        <div class="form-row">
+          <label for="med-login-email">Correo Administrador</label>
+          <input type="email" id="med-login-email" autocomplete="username" placeholder="gco.condominios@gmail.com" required />
+        </div>
+        <div class="form-row">
+          <label for="med-login-password">Contraseña</label>
+          <input type="password" id="med-login-password" autocomplete="current-password" placeholder="••••••••" required />
+        </div>
+        <div id="med-login-error" class="med-login-error hidden"></div>
+        <button type="submit" id="btn-med-login" class="btn btn-primary btn-lg btn-block">Ingresar</button>
+      </form>
+
+      <div class="med-login-footer">
+        <a href="../index.html">← Volver a GCO Intranet</a>
+        <span>Cero datos privados en el código público</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== APP SHELL AUTENTICADO ==================== -->
+  <div id="med-app-shell" class="hidden">
+    <!-- HEADER -->
+    <header class="app-header no-print">
+      <div class="header-left">
+        <div class="brand-badge">GCO</div>
+        <div>
+          <h1 class="brand-title">Medidores Agua Caliente</h1>
+          <p class="brand-sub">Intranet Privada · QR + Gemini Vision · Kastor &amp; Google Sheets</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <a href="../index.html" class="btn btn-outline-light btn-sm">← Intranet</a>
+
+        <div class="control-group">
+          <label for="communitySelect">Comunidad</label>
+          <div class="inline-flex">
+            <select id="communitySelect"></select>
+            <button id="btnNewCommunity" class="btn btn-ghost btn-sm" title="Agregar otra comunidad">+ Nueva</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label for="periodInput">Período</label>
+          <input type="month" id="periodInput" />
+        </div>
+
+        <a id="btnOpenSheet" href="#" target="_blank" rel="noopener" class="btn btn-outline-light btn-sm hidden">
+          Abrir Google Sheet
+        </a>
+
+        <button id="btnOpenConfig" class="btn btn-teal btn-sm">
+          <span id="apiStatusDot" class="status-dot dot-amber"></span>
+          Configuración
+        </button>
+
+        <button id="btnMedLogout" class="btn btn-ghost btn-sm" title="Cerrar sesión">Salir</button>
+      </div>
+    </header>
+
+    <!-- TABS -->
+    <nav class="tab-bar no-print">
+      <button class="tab-btn active" data-tab="tab-qr">
+        <span class="tab-num">1</span> Etiquetas QR
+      </button>
+      <button class="tab-btn" data-tab="tab-scan">
+        <span class="tab-num">2</span> Fotos y Lectura IA
+        <span id="tabAlertBadge" class="tab-badge hidden">0</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-export">
+        <span class="tab-num">3</span> Exportar y Google Sheets
+      </button>
+      <button class="tab-btn" data-tab="tab-audit">
+        <span class="tab-num">4</span> Auditoría Histórica
+        <span id="tabAuditBadge" class="tab-badge hidden">0</span>
+      </button>
+      <div class="tab-bar-right">
+        <span id="saveIndicator" class="save-indicator">Sin cambios</span>
+      </div>
+    </nav>
+
+    <main class="app-main">
+      <!-- ==================== TAB 1: ETIQUETAS QR ==================== -->
+      <section id="tab-qr" class="tab-panel active">
+        <div class="panel-card no-print">
+          <div class="qr-toolbar">
+            <div class="qr-toolbar-group">
+              <label for="qrFloorFilter">Piso / Grupo</label>
+              <select id="qrFloorFilter">
+                <option value="ALL">Todos los pisos</option>
+              </select>
+            </div>
+            <div class="qr-toolbar-group">
+              <label for="qrSearchInput">Buscar unidad</label>
+              <input type="text" id="qrSearchInput" placeholder="Ej. 1405, Local..." />
+            </div>
+            <div class="qr-toolbar-group">
+              <label for="qrLayoutSelect">Formato hoja Carta/A4</label>
+              <select id="qrLayoutSelect">
+                <option value="4x5" selected>Mediana 4 × 5 (20 / hoja · QR grande)</option>
+                <option value="5x6">Compacta 5 × 6 (30 / hoja · QR mediano)</option>
+                <option value="3x4">Extra grande 3 × 4 (12 / hoja · QR XL)</option>
+              </select>
+            </div>
+            <div class="qr-toolbar-actions">
+              <button id="btnQrSelectFiltered" class="btn btn-secondary btn-sm">Marcar visibles</button>
+              <button id="btnQrClear" class="btn btn-secondary btn-sm">Limpiar</button>
+              <button id="btnQrPrint" class="btn btn-primary">
+                Imprimir / Guardar PDF (<span id="qrSelectedCount">0</span>)
+              </button>
+            </div>
+          </div>
+          <p class="hint-text">
+            Sugerencia: imprime en papel autoadhesivo y cubre con cinta transparente ancha para proteger el QR de la humedad del shaft. Cada código guarda <code><span id="qrHintCode">DF</span>|UNIDAD</code> (corto para módulos más gruesos).
+          </p>
+
+          <div id="qrUnitChips" class="chip-grid"></div>
+        </div>
+
+        <div id="qrPrintArea" class="qr-print-area layout-4x5">
+          <div class="empty-state no-print">Carga unidades desde Kastor, Google Sheets o importa tu <code>communities.json</code> en Configuración.</div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: FOTOS Y LECTURA IA ==================== -->
+      <section id="tab-scan" class="tab-panel no-print">
+        <div class="dropzone-row">
+          <!-- 2A: Planilla Kastor -->
+          <div class="dropzone-card" id="kastorDropzone">
+            <div class="dz-header">
+              <span class="dz-step">2A</span>
+              <div>
+                <h3>Planilla mensual de Kastor</h3>
+                <p>Soporta <code>.xls</code>, <code>.xlsx</code> y <code>.csv</code> (hoja <em>Tecnologia Simple</em>). Todo se procesa en tu navegador.</p>
+              </div>
+            </div>
+            <div class="dz-body">
+              <input type="file" id="kastorFileInput" accept=".xls,.xlsx,.csv" hidden />
+              <button id="btnPickKastor" class="btn btn-secondary">Cargar planilla Kastor</button>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="chkUpdateMaster" checked />
+                Actualizar maestro e IDs Kastor
+              </label>
+            </div>
+            <div id="kastorStatus" class="dz-status">Sin planilla cargada en esta sesión.</div>
+          </div>
+
+          <!-- 2B: Fotos medidores -->
+          <div class="dropzone-card dropzone-primary" id="photosDropzone">
+            <div class="dz-header">
+              <span class="dz-step dz-step-teal">2B</span>
+              <div>
+                <h3>Arrastra todas las fotos de medidores aquí</h3>
+                <p>En cualquier orden. Escanea el <strong>QR localmente</strong> y lee los <strong>dígitos negros (enteros) y rojos (decimales con ",")</strong> con Gemini Vision.</p>
+              </div>
+            </div>
+            <div class="dz-body">
+              <input type="file" id="photosFileInput" accept="image/*" multiple hidden />
+              <input type="file" id="photosFolderInput" accept="image/*" webkitdirectory multiple hidden />
+              <button id="btnPickPhotos" class="btn btn-primary">Seleccionar fotos</button>
+              <button id="btnPickFolder" class="btn btn-secondary">Elegir carpeta</button>
+              <label class="checkbox-inline" title="Envía 4 fotos por llamada con pausa automática para no exceder la capa gratis (15 RPM).">
+                <input type="checkbox" id="chkFreeTierMode" checked />
+                Modo Capa Gratis (4 fotos/lote · sin 429)
+              </label>
+              <label class="checkbox-inline" title="Para edificios con número escrito con plumón en la tapa exterior.">
+                <input type="checkbox" id="chkLidPairMode" />
+                Tapa → Medidor (2 fotos)
+              </label>
+              <label class="checkbox-inline" title="Útil para probar lectura de etiquetas QR antes de ingresar tu API Key">
+                <input type="checkbox" id="chkQrOnly" />
+                Solo probar QR (sin IA)
+              </label>
+            </div>
+            <div id="photosProgressWrap" class="progress-wrap hidden">
+              <div class="progress-info">
+                <span id="photosProgressText">Procesando...</span>
+                <button id="btnCancelProcessing" class="btn btn-danger-ghost btn-sm">Cancelar</button>
+              </div>
+              <div class="progress-bar"><div id="photosProgressFill" class="progress-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Total Unidades</span>
+            <span id="kpiTotal" class="kpi-value">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Leídas</span>
+            <span id="kpiRead" class="kpi-value text-teal">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Pendientes</span>
+            <span id="kpiPending" class="kpi-value text-slate">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Alertas / Revisar</span>
+            <span id="kpiAlerts" class="kpi-value text-amber">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Consumo Total (m³)</span>
+            <span id="kpiConsumption" class="kpi-value text-navy">0</span>
+          </div>
+        </div>
+
+        <!-- Floor Progress Strip -->
+        <div id="floorProgressCard" class="panel-card floor-strip-card">
+          <div class="section-header" style="margin-bottom:8px">
+            <h3>Avance por piso <span class="hint-text" style="margin:0;font-weight:400">(clic para filtrar la tabla)</span></h3>
+            <button id="btnCopyMissingWsp" class="btn btn-secondary btn-sm">Copiar faltantes (WhatsApp)</button>
+          </div>
+          <div id="floorProgressChips" class="floor-strip"></div>
+        </div>
+
+        <!-- Unassigned photos tray -->
+        <div id="unassignedTray" class="panel-card unassigned-tray hidden">
+          <div class="section-header">
+            <h3>Fotos sin unidad asignada (<span id="unassignedCount">0</span>)</h3>
+            <p class="hint-text">No se detectó un QR válido ni etiqueta legible. Asígnalas en 1 clic:</p>
+          </div>
+          <div id="unassignedGrid" class="unassigned-grid"></div>
+        </div>
+
+        <!-- Filter + Table -->
+        <div class="panel-card">
+          <div class="table-toolbar">
+            <div class="filter-pills">
+              <button class="pill active" data-filter="ALL">Todas (<span id="cntAll">0</span>)</button>
+              <button class="pill pill-amber" data-filter="ALERTS">Alertas (<span id="cntAlerts">0</span>)</button>
+              <button class="pill" data-filter="PENDING">Pendientes (<span id="cntPending">0</span>)</button>
+              <button class="pill pill-green" data-filter="OK">OK (<span id="cntOk">0</span>)</button>
+            </div>
+            <div class="table-toolbar-right">
+              <input type="text" id="tableSearchInput" class="search-input" placeholder="Buscar depto o ID Kastor..." />
+              <button id="btnLoadSheetHistory" class="btn btn-secondary btn-sm" title="Trae unidades e histórico de 6 meses desde Google Sheets">Traer unidades/histórico Sheets</button>
+              <button id="btnRetryWeak" class="btn btn-secondary btn-sm hidden">Reintentar fallidas (<span id="retryWeakCount">0</span>)</button>
+              <button id="btnResetSession" class="btn btn-secondary btn-sm">Limpiar lecturas</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Foto</th>
+                  <th>ID Kastor</th>
+                  <th>Unidad</th>
+                  <th class="num">Lectura Ant.</th>
+                  <th class="num">Lectura Actual (m³)</th>
+                  <th class="num">Consumo (m³)</th>
+                  <th>Estado</th>
+                  <th>Método</th>
+                  <th>Conf.</th>
+                  <th>Observación / Serie</th>
+                </tr>
+              </thead>
+              <tbody id="readingsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: EXPORTAR Y GOOGLE SHEETS ==================== -->
+      <section id="tab-export" class="tab-panel no-print">
+        <div class="export-grid">
+          <!-- Kastor -->
+          <div class="panel-card export-card export-card-featured">
+            <div class="export-icon icon-green">K</div>
+            <h3>Exportar para Kastor</h3>
+            <p>
+              Genera la planilla exacta con la hoja <strong><code>Tecnologia Simple</code></strong> y las 4 columnas requeridas por Kastor, conservando los IDs internos de cada unidad.
+            </p>
+            <div id="exportKastorSummary" class="mini-summary"></div>
+            <div id="kastorPreflight" class="preflight-box"></div>
+            <label class="checkbox-inline" style="margin-top:2px">
+              <input type="checkbox" id="chkFillPendingPrev" />
+              En pendientes sin foto, exportar <strong>Lectura Actual = Lectura Anterior</strong> (consumo 0 en Kastor)
+            </label>
+            <div class="export-actions">
+              <button id="btnExportKastorXlsx" class="btn btn-emerald btn-lg">
+                Descargar Excel Kastor (.xlsx)
+              </button>
+              <button id="btnExportKastorCsv" class="btn btn-secondary">
+                Descargar como .csv
+              </button>
+            </div>
+          </div>
+
+          <!-- Reporte completo -->
+          <div class="panel-card export-card">
+            <div class="export-icon icon-navy">R</div>
+            <h3>Reporte Completo de Consumo</h3>
+            <p>
+              Excel de 2 pestañas (<code>Resumen_Consumo</code> y <code>Detalle_Lecturas</code>) con totales, promedio, método de identificación, confianza, N° serie, alertas y valor estimado en <code>$</code>.
+            </p>
+            <div class="export-actions wrap">
+              <button id="btnExportReport" class="btn btn-primary btn-lg">
+                Descargar Reporte (.xlsx)
+              </button>
+              <button id="btnPrintCommitteeReport" class="btn btn-secondary">
+                Imprimir / PDF Informe Comité
+              </button>
+            </div>
+          </div>
+
+          <!-- Simulador de Valor por m3 y Cobro -->
+          <div class="panel-card export-card export-card-wide" id="costSimulatorCard">
+            <div class="section-header" style="margin-bottom:4px">
+              <h3>Simulador de Valor por m³ y Cobro Estimado ($ CLP)</h3>
+              <span class="hint-text" style="margin:0">Igual a la lógica de Kastor: factura de gas × % agua caliente ÷ total m³</span>
+            </div>
+            <div class="sim-grid">
+              <div class="form-row">
+                <label for="gasInvoiceInput">Factura gas del mes ($ CLP)</label>
+                <input type="number" id="gasInvoiceInput" min="0" step="1000" placeholder="Ej. 5000000" />
+              </div>
+              <div class="form-row">
+                <label for="hotWaterPctInput">% Agua caliente</label>
+                <input type="number" id="hotWaterPctInput" min="1" max="100" step="1" value="70" />
+              </div>
+              <div class="form-row">
+                <label for="prevM3PriceInput">Valor m³ mes anterior ($ · opcional)</label>
+                <input type="number" id="prevM3PriceInput" min="0" step="1" placeholder="Ej. 6929" />
+              </div>
+            </div>
+            <div id="costSimOutput" class="sim-kpis"></div>
+          </div>
+
+          <!-- Top Consumos -->
+          <div class="panel-card export-card export-card-wide" id="topConsumersCard">
+            <div class="section-header" style="margin-bottom:6px">
+              <h3>Resumen estadístico y Top 5 mayores consumos del mes</h3>
+              <span id="statsAvgBadge" class="badge badge-blue">Promedio: — m³</span>
+            </div>
+            <div id="topConsumersBody" class="top-list"></div>
+          </div>
+
+          <!-- Google Sheets -->
+          <div class="panel-card export-card export-card-wide">
+            <div class="sheets-header">
+              <div class="export-icon icon-teal">S</div>
+              <div>
+                <h3>Sincronizar con Google Sheets (<span id="exportCommName">-</span>)</h3>
+                <p>Actualiza automáticamente las pestañas <code>Historial_Lecturas</code>, <code>Matriz_Consumo</code> y <code>Maestro_Unidades</code> sin duplicar filas al re-sincronizar un período.</p>
+              </div>
+              <span id="appsScriptBadge" class="badge badge-amber">Falta URL Apps Script</span>
+            </div>
+
+            <label class="checkbox-inline" style="margin-top:2px">
+              <input type="checkbox" id="chkUploadPhotosDrive" />
+              Subir fotos de respaldo a Google Drive (carpeta <code>Fotos_Medidores/&lt;período&gt;</code>) y guardar el link en el Sheet
+            </label>
+            <div id="driveUploadProgress" class="hint-text hidden" style="margin:0;color:var(--navy);font-weight:600"></div>
+            <div class="export-actions wrap">
+              <button id="btnSyncSheets" class="btn btn-teal btn-lg">Sincronizar con Google Sheets (1 clic)</button>
+              <button id="btnCopyTsv" class="btn btn-secondary">Copiar tabla para pegar en Sheets</button>
+              <a id="exportOpenSheetLink" href="#" target="_blank" rel="noopener" class="btn btn-secondary hidden">Abrir Google Sheet</a>
+              <button id="btnOpenConfigFromExport" class="btn btn-ghost">Configurar puente Apps Script</button>
+            </div>
+            <div id="syncSheetsResult" class="dz-status hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: AUDITORÍA HISTÓRICA Y VARIACIONES ==================== -->
+      <section id="tab-audit" class="tab-panel no-print">
+        <div class="dropzone-card" id="histDropzone" style="margin-bottom:18px;">
+          <div class="dz-header">
+            <span class="dz-step dz-step-teal">4</span>
+            <div>
+              <h3>Comparativa Histórica y Detección de Errores de Medición</h3>
+              <p>Arrastra uno o varios archivos históricos mensuales de Kastor (<code>Planilla_Medidores_MM_YYYY.xls</code> / <code>.xlsx</code>) o trae el histórico desde Google Sheets para comparar contra el período actual (<strong><span id="auditPeriodLabel">—</span></strong>).</p>
+            </div>
+          </div>
+          <div class="dz-body">
+            <input type="file" id="histFilesInput" accept=".xls,.xlsx,.csv" multiple hidden />
+            <button id="btnPickHistFiles" class="btn btn-primary">Cargar planillas históricas (.xls/.xlsx)</button>
+            <button id="btnAuditLoadSheets" class="btn btn-secondary">Traer histórico desde Google Sheets</button>
+            <button id="btnExportAuditXlsx" class="btn btn-emerald">Exportar Auditoría (.xlsx)</button>
+            <button id="btnClearHist" class="btn btn-danger-ghost btn-sm">Limpiar histórico local</button>
+          </div>
+          <div id="histLoadedPeriods" class="hist-pills"></div>
+        </div>
+
+        <!-- Audit KPI Cards -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Variación Edificio vs Mes Ant.</span>
+            <span id="auditBuildingDelta" class="kpi-value text-navy">—</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Posibles Errores de Lectura</span>
+            <span id="auditErrors" class="kpi-value text-red">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Alzas Significativas</span>
+            <span id="auditSpikes" class="kpi-value text-amber">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Bajas / Medidores Trabados</span>
+            <span id="auditDrops" class="kpi-value text-amber">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Unidades Normales</span>
+            <span id="auditNormal" class="kpi-value text-teal">0</span>
+          </div>
+        </div>
+
+        <!-- Audit Filter + Table -->
+        <div class="panel-card">
+          <div class="table-toolbar">
+            <div class="filter-pills" id="auditFilterPills">
+              <button class="pill pill-amber active" data-audit-filter="ANOMALIES">Solo Anomalías y Errores (<span id="audCntAnom">0</span>)</button>
+              <button class="pill" data-audit-filter="ERRORS">Posibles Errores (<span id="audCntErr">0</span>)</button>
+              <button class="pill" data-audit-filter="SPIKES">Alzas (<span id="audCntSpikes">0</span>)</button>
+              <button class="pill" data-audit-filter="DROPS">Bajas / Trabados (<span id="audCntDrops">0</span>)</button>
+              <button class="pill" data-audit-filter="ALL">Todas (<span id="audCntAll">0</span>)</button>
+            </div>
+            <div class="table-toolbar-right">
+              <input type="text" id="auditSearchInput" class="search-input" placeholder="Buscar unidad..." />
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Unidad</th>
+                  <th class="num" id="audHdrM3">M-3</th>
+                  <th class="num" id="audHdrM2">M-2</th>
+                  <th class="num" id="audHdrM1">M-1</th>
+                  <th class="num">Prom. Hist.</th>
+                  <th class="num">Actual (m³)</th>
+                  <th class="num">Var. vs Prom.</th>
+                  <th>Tendencia</th>
+                  <th>Diagnóstico</th>
+                </tr>
+              </thead>
+              <tbody id="auditTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== INFORME EJECUTIVO COMITÉ (SOLO IMPRESIÓN) ==================== -->
+      <section id="committeePrintReport" class="committee-print-report"></section>
+    </main>
+
+    <!-- ==================== MODAL: INSPECTOR DE FOTO ==================== -->
+    <div id="inspectorModal" class="modal hidden no-print">
+      <div class="modal-backdrop" data-close-modal="inspectorModal"></div>
+      <div class="modal-dialog modal-xl">
+        <div class="modal-header">
+          <div>
+            <h2 id="inspTitle">Unidad —</h2>
+            <p id="inspSubtitle" class="modal-subtitle"></p>
+          </div>
+          <button class="modal-close" data-close-modal="inspectorModal">&times;</button>
+        </div>
+        <div class="inspector-body">
+          <div class="inspector-photo-pane">
+            <div class="photo-controls">
+              <button id="btnZoomOut" class="btn btn-secondary btn-sm">−</button>
+              <span id="zoomLabel">100%</span>
+              <button id="btnZoomIn" class="btn btn-secondary btn-sm">+</button>
+              <button id="btnRotate" class="btn btn-secondary btn-sm">↻ Rotar 90°</button>
+              <div id="inspDuplicateBar" class="dup-bar hidden"></div>
+            </div>
+            <div class="photo-stage">
+              <img id="inspImg" alt="Foto medidor" />
+              <div id="inspNoPhoto" class="empty-state hidden">Esta unidad aún no tiene foto cargada en esta sesión.</div>
+            </div>
+          </div>
+
+          <div class="inspector-form-pane">
+            <div class="form-row">
+              <label>Lectura Anterior (m³)</label>
+              <input type="text" id="inspPrev" readonly class="readonly-input" />
+            </div>
+            <div class="form-row">
+              <label for="inspCurr">Lectura Actual (negros,rojos en m³)</label>
+              <input type="text" inputmode="decimal" id="inspCurr" class="big-input" placeholder="Ej. 342,56" />
+            </div>
+            <div class="form-row">
+              <label>Consumo Calculado</label>
+              <div id="inspConsPreview" class="cons-preview">—</div>
+            </div>
+            <div class="form-row">
+              <label for="inspSerial">N° Serie del Medidor (opcional)</label>
+              <input type="text" id="inspSerial" placeholder="Detectado por IA o manual" />
+            </div>
+            <div class="form-row">
+              <label for="inspNotes">Observación</label>
+              <textarea id="inspNotes" rows="3" placeholder="Ej. Vidrio empañado, medidor trabado, confirmado visualmente..."></textarea>
+            </div>
+            <div id="inspMetaBox" class="meta-box"></div>
+            <div id="inspHistoryBox" class="meta-box hidden"></div>
+
+            <div class="inspector-actions">
+              <button id="btnInspSaveNext" class="btn btn-primary btn-block">Guardar y siguiente alerta (Enter)</button>
+              <div class="inline-flex space-between">
+                <button id="btnInspPrev" class="btn btn-secondary btn-sm">← Anterior</button>
+                <button id="btnInspSave" class="btn btn-secondary btn-sm">Solo guardar</button>
+                <button id="btnInspNext" class="btn btn-secondary btn-sm">Siguiente →</button>
+              </div>
+              <div class="inline-flex space-between wrap">
+                <button id="btnCopyResidentReply" class="btn btn-secondary btn-sm">Copiar respaldo residente</button>
+                <button id="btnDownloadResidentPhoto" class="btn btn-secondary btn-sm">Descargar foto respaldo</button>
+              </div>
+              <div class="inline-flex space-between">
+                <span class="hint-text" style="margin:0">Esc para cerrar</span>
+                <button id="btnInspClearPhoto" class="btn btn-danger-ghost btn-sm">Quitar lectura/foto</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: CONFIGURACIÓN ==================== -->
+    <div id="configModal" class="modal hidden no-print">
+      <div class="modal-backdrop" data-close-modal="configModal"></div>
+      <div class="modal-dialog modal-lg">
+        <div class="modal-header">
+          <div>
+            <h2>Configuración (solo en este navegador)</h2>
+            <p class="modal-subtitle">Tu API Key de Gemini y tus enlaces privados nunca se suben al repositorio público.</p>
+          </div>
+          <button class="modal-close" data-close-modal="configModal">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="config-section">
+            <h3>Gemini Vision (Lectura IA)</h3>
+            <div class="form-grid">
+              <div class="form-row">
+                <label for="cfgApiKey">Gemini API Key</label>
+                <input type="password" id="cfgApiKey" placeholder="Pega tu key (dejar vacío para mantener la actual)" autocomplete="off" />
+                <span id="cfgApiKeyHint" class="hint-text"></span>
+              </div>
+              <div class="form-row">
+                <label for="cfgModel">Modelo</label>
+                <select id="cfgModel">
+                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (recomendado)</option>
+                  <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label for="cfgMaxAlert">Alerta si consumo supera (m³ / mes)</label>
+                <input type="number" id="cfgMaxAlert" min="1" step="1" value="15" />
+              </div>
+            </div>
+          </div>
+
+          <div class="config-section">
+            <div class="section-header">
+              <h3>Importar / Respaldar Comunidades (<code>communities.json</code>)</h3>
+              <div class="inline-flex">
+                <input type="file" id="importCommsInput" accept=".json" hidden />
+                <button id="btnImportComms" class="btn btn-secondary btn-sm">Importar communities.json</button>
+                <button id="btnExportComms" class="btn btn-secondary btn-sm">Exportar respaldo (.json)</button>
+              </div>
+            </div>
+            <p class="hint-text" style="margin-top:0">
+              Para traer al instante tus comunidades (con sus unidades, IDs Kastor y URLs de Google Sheets) desde tu copia local o entre casa y oficina, importa tu archivo <code>communities.json</code>.
+            </p>
+          </div>
+
+          <div class="config-section">
+            <h3>Enlaces Google Sheets &amp; Apps Script por Comunidad</h3>
+            <div id="cfgCommunitiesList" class="cfg-communities"></div>
+          </div>
+
+          <div class="config-section">
+            <div class="section-header">
+              <h3>Activar sincronización en 1 clic (30 segundos, $0/mes)</h3>
+              <button id="btnCopyAppsScript" class="btn btn-secondary btn-sm">Copiar código GCO_Medidores_Bridge.gs</button>
+            </div>
+            <ol class="setup-steps">
+              <li>Abre el Google Sheet de la comunidad y ve a <strong>Extensiones → Apps Script</strong>.</li>
+              <li>Borra el código inicial y pega el código copiado con el botón de arriba.</li>
+              <li>Haz clic en <strong>Implementar → Nueva implementación → Tipo: Aplicación web</strong> (Ejecutar como: <em>Yo</em> · Acceso: <em>Cualquier usuario</em>).</li>
+              <li>Copia la URL terminada en <code>/exec</code> y pégala arriba en la comunidad correspondiente.</li>
+            </ol>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" data-close-modal="configModal">Cerrar</button>
+          <button id="btnSaveConfig" class="btn btn-primary">Guardar configuración</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: NUEVA COMUNIDAD ==================== -->
+    <div id="newCommModal" class="modal hidden no-print">
+      <div class="modal-backdrop" data-close-modal="newCommModal"></div>
+      <div class="modal-dialog modal-md">
+        <div class="modal-header">
+          <h2>Nueva Comunidad</h2>
+          <button class="modal-close" data-close-modal="newCommModal">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-row">
+            <label for="ncName">Nombre del edificio / comunidad</label>
+            <input type="text" id="ncName" placeholder="Ej. Edificio Aníbal Pinto" />
+          </div>
+          <div class="form-row">
+            <label for="ncCode">Código corto QR (2–5 letras)</label>
+            <input type="text" id="ncCode" placeholder="Ej. AP" maxlength="6" />
+          </div>
+          <div class="form-row">
+            <label for="ncSheetUrl">URL Google Sheet (opcional)</label>
+            <input type="text" id="ncSheetUrl" placeholder="https://docs.google.com/spreadsheets/d/..." />
+          </div>
+          <div class="form-row">
+            <label for="ncScriptUrl">URL Apps Script /exec (opcional)</label>
+            <input type="text" id="ncScriptUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+          <p class="hint-text">Luego puedes cargar su planilla de Kastor en la pestaña 2 para importar todas las unidades.</p>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" data-close-modal="newCommModal">Cancelar</button>
+          <button id="btnCreateCommunity" class="btn btn-primary">Crear comunidad</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast" class="toast hidden no-print"></div>
+  </div>
+
+  <script src="vendor/jsQR.js"></script>
+  <script src="medidores.js?v=20261227"></script>
+</body>
+</html>
