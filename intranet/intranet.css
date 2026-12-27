@@ -2054,3 +2054,90 @@ input[type="checkbox"], input[type="radio"] {
     width: 82px;
   }
 }
+
+/* ===== SEMÁFORO DIARIO 60s + CONTRATOS + PISTAS BOT WSP ===== */
+.semaforo-60s {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.sem60-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: rgba(11, 26, 19, 0.85);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.sem60-card:hover {
+  transform: translateY(-2px);
+}
+.sem60-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.sem60-val {
+  font-size: 1.38rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.sem60-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.sem60-ok {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(11, 26, 19, 0.88));
+}
+.sem60-warn {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(11, 26, 19, 0.88));
+}
+.sem60-crit {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.18), rgba(11, 26, 19, 0.88));
+}
+.wsp-hint-box {
+  margin-top: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(16, 185, 129, 0.10);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  font-size: 0.74rem;
+  color: #D1FAE5;
+}
+.contrato-row {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(11, 26, 19, 0.72);
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.contrato-row.contrato-crit {
+  border-color: rgba(248, 113, 113, 0.55);
+}
+.contrato-row.contrato-warn {
+  border-color: rgba(251, 191, 36, 0.55);
+}
+@media (max-width: 960px) {
+  .semaforo-60s {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .semaforo-60s {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1278,11 +1278,134 @@
     )).join('');
 
     renderEcosystemBar();
+    renderCarteraSemaforo60s();
     renderCarteraPriorityQueue();
     renderCarteraCalendar();
     initOrUpdateMap(items);
     renderCommunitiesList();
     renderCarteraCheckpoints();
+  }
+
+  function renderCarteraSemaforo60s() {
+    const wrap = $('cartera-semaforo-60s');
+    if (!wrap) return;
+    const items = getCommunityList();
+    const snap = state.adminSnapshot || {};
+    const cc = snap.controlCenter || {};
+
+    // 1. Conciliación Pendiente (Nube)
+    let concilTot = 0;
+    let concilMonto = 0;
+    let concilEds = 0;
+    let worstEdId = '';
+    let worstEdCount = 0;
+    items.forEach((it) => {
+      const sum = getConcilCloudSummary(it.id);
+      const cnt = sum ? Number(sum.pendientesCount || 0) : 0;
+      if (cnt > 0) {
+        concilTot += cnt;
+        concilMonto += Number(sum.pendientesMonto || 0);
+        concilEds++;
+        if (cnt > worstEdCount) { worstEdCount = cnt; worstEdId = it.id; }
+      }
+    });
+    const concilSev = concilTot === 0 ? 'ok' : (concilTot >= 80 ? 'crit' : 'warn');
+
+    // 2. Vencimientos & Preavisos (<90d / Gas 5m)
+    const calEvents = typeof collectPortfolioCalendarEvents === 'function'
+      ? collectPortfolioCalendarEvents(state.carteraCalMonth)
+      : [];
+    const due90 = calEvents.filter((e) => e.sev === 'crit' || e.sev === 'gas' || (e.diasRestantes !== null && e.diasRestantes <= 90));
+    const dueCrit = due90.filter((e) => e.sev === 'crit').length;
+    const dueSev = dueCrit > 0 ? 'crit' : (due90.length > 0 ? 'warn' : 'ok');
+
+    // 3. Operación & Equipos Críticos
+    const atrasadas = Number(cc.mantencionesAtrasadas || 0);
+    const tickets = Number(cc.ticketsPendientes || (snap.tickets ? snap.tickets.filter((t) => norm(t.estado) !== 'resuelto').length : 0));
+    const cortes = (snap.cortes || []).filter((c) => norm(c.estado) !== 'resuelto' && norm(c.estado) !== 'cerrado').length;
+    const opsTot = atrasadas + tickets + cortes;
+    const opsSev = (cortes > 0 || atrasadas > 0) ? 'crit' : (tickets > 0 ? 'warn' : 'ok');
+
+    // 4. Acuerdos Comité Vencidos / <= 14 días
+    const acuerdosAlert = (snap.acuerdos || []).filter((a) => {
+      const est = norm(a.estado);
+      if (est.indexOf('cumpl') !== -1 || est.indexOf('cerrad') !== -1 || est.indexOf('ok') !== -1) return false;
+      const iso = parseAnyDateIso(a.fechaComprometida);
+      if (!iso) return true;
+      const d = diffDaysFromToday(iso);
+      return d !== null && d <= 14;
+    });
+    const acVenc = acuerdosAlert.filter((a) => {
+      const iso = parseAnyDateIso(a.fechaComprometida);
+      const d = iso ? diffDaysFromToday(iso) : null;
+      return d !== null && d < 0;
+    }).length;
+    const acSev = acVenc > 0 ? 'crit' : (acuerdosAlert.length > 0 ? 'warn' : 'ok');
+
+    wrap.innerHTML =
+      '<button type="button" class="sem60-card sem60-' + concilSev + '" id="sem60-btn-concil">' +
+        '<div class="sem60-head"><span>🏦 Conciliación Nube</span><span>' + (concilSev === 'ok' ? '🟢' : (concilSev === 'warn' ? '🟡' : '🔴')) + '</span></div>' +
+        '<div class="sem60-val">' + (concilTot ? (concilTot + ' pend.') : 'Al día') + '</div>' +
+        '<div class="sem60-sub">' + (concilTot ? (concilEds + ' comun. · ' + fmtClp(concilMonto)) : '0 pagos pendientes') + '</div>' +
+      '</button>' +
+      '<button type="button" class="sem60-card sem60-' + dueSev + '" id="sem60-btn-cal">' +
+        '<div class="sem60-head"><span>⏰ Vencimientos &amp; Preavisos</span><span>' + (dueSev === 'ok' ? '🟢' : (dueSev === 'warn' ? '🟡' : '🔴')) + '</span></div>' +
+        '<div class="sem60-val">' + (due90.length ? (due90.length + ' hitos') : 'OK') + '</div>' +
+        '<div class="sem60-sub">' + (dueCrit ? (dueCrit + ' vencido(s) · Gas 5m / ≤90d') : '≤90 días / ventana Gas 5m') + '</div>' +
+      '</button>' +
+      '<button type="button" class="sem60-card sem60-' + opsSev + '" id="sem60-btn-ops">' +
+        '<div class="sem60-head"><span>⚙️ Operación &amp; Equipos</span><span>' + (opsSev === 'ok' ? '🟢' : (opsSev === 'warn' ? '🟡' : '🔴')) + '</span></div>' +
+        '<div class="sem60-val">' + (opsTot ? (opsTot + ' activos') : 'Al día') + '</div>' +
+        '<div class="sem60-sub">' + atrasadas + ' atras. · ' + tickets + ' tickets · ' + cortes + ' cortes</div>' +
+      '</button>' +
+      '<button type="button" class="sem60-card sem60-' + acSev + '" id="sem60-btn-acuerdos">' +
+        '<div class="sem60-head"><span>🤝 Acuerdos Comité</span><span>' + (acSev === 'ok' ? '🟢' : (acSev === 'warn' ? '🟡' : '🔴')) + '</span></div>' +
+        '<div class="sem60-val">' + (acuerdosAlert.length ? (acuerdosAlert.length + ' pend.') : 'Al día') + '</div>' +
+        '<div class="sem60-sub">' + (acVenc ? (acVenc + ' vencido(s) · resto ≤14d') : 'Abiertos o por vencer ≤14d') + '</div>' +
+      '</button>';
+
+    const bc = $('sem60-btn-concil');
+    if (bc) {
+      bc.onclick = () => {
+        if (worstEdId) {
+          openBuilding(worstEdId);
+          state.activeTab = 'conciliacion';
+          document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === 'conciliacion'));
+          document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-conciliacion'));
+          renderTabConciliacion();
+          maybeAutoLoadCloudConcilInbox(getCurrentGemelo());
+        } else {
+          const el = $('cartera-priority-panel');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      };
+    }
+    const bcal = $('sem60-btn-cal');
+    if (bcal) bcal.onclick = () => { const el = $('cartera-cal-list'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    const bops = $('sem60-btn-ops');
+    if (bops) bops.onclick = () => { const el = $('cartera-priority-panel'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    const bac = $('sem60-btn-acuerdos');
+    if (bac) {
+      bac.onclick = () => {
+        const bodyHtml = acuerdosAlert.length === 0
+          ? '<p class="muted-text">No hay acuerdos vencidos ni próximos en 14 días.</p>'
+          : acuerdosAlert.map((a) => {
+              const iso = parseAnyDateIso(a.fechaComprometida);
+              const d = iso ? diffDaysFromToday(iso) : null;
+              const badge = d !== null && d < 0 ? 'badge-crit' : 'badge-warn';
+              return '<div class="contrato-row ' + (d !== null && d < 0 ? 'contrato-crit' : 'contrato-warn') + '">' +
+                '<div class="row-actions" style="justify-content:space-between;"><strong>' + esc(a.edificioId || '') + ' · ' + esc(a.materia || 'Acuerdo') + '</strong><span class="badge-pill ' + badge + '">' + esc(a.fechaComprometida || 'Sin fecha') + '</span></div>' +
+                '<div style="font-size:0.82rem;margin:4px 0;">' + esc(a.acuerdo || '') + '</div>' +
+                '<div class="row-actions" style="justify-content:space-between;"><span class="muted-text" style="font-size:0.75rem;">Resp.: ' + esc(a.responsable || '--') + ' · ' + esc(a.estado || 'Pendiente') + '</span>' +
+                (a.edificioId ? '<button type="button" class="btn-ghost btn-sm sem60-go-ed" data-go-ed="' + esc(a.edificioId) + '">Abrir ↗</button>' : '') + '</div>' +
+              '</div>';
+            }).join('');
+        openModal('🤝 Acuerdos de Comité Pendientes / ≤14 días', '<div style="max-height:60vh;overflow-y:auto;">' + bodyHtml + '</div>');
+        document.querySelectorAll('.sem60-go-ed').forEach((btn) => {
+          btn.onclick = () => { closeModal(); openBuilding(btn.getAttribute('data-go-ed')); };
+        });
+      };
+    }
   }
 
   function isInmobiliariaUnitIntranet(g, finUnit) {
@@ -1699,6 +1822,55 @@
         sev: dias < 0 ? 'crit' : (dias <= 90 ? 'warn' : 'ok'),
         origen: 'garantia',
         nota: 'Ingresar reclamos formales antes de esta fecha límite',
+      });
+    }
+
+    // 3b. Contratos y Preavisos (60–90 días)
+    if (typeof getContractsForGemelo === 'function') {
+      getContractsForGemelo(g).forEach((ct) => {
+        if (!ct || norm(ct.estado) === 'terminado') return;
+        const finIso = parseAnyDateIso(ct.fechaTermino);
+        if (!finIso) return;
+        const preDias = Math.max(0, Number(ct.preavisoDias || 60));
+        const preIso = preDias > 0 ? addDaysToIso(finIso, -preDias) : '';
+        const diasFin = diffDaysFromToday(finIso);
+        events.push({
+          id: 'CT-FIN-' + (ct.id || ct.proveedor),
+          edificioId: edId,
+          edificioNombre: edName,
+          titulo: '📑 Vence Contrato: ' + (ct.servicio || ct.proveedor),
+          categoria: 'Contrato / Proveedor',
+          catGroup: 'legal',
+          frecuencia: 'anual',
+          fechaIso: finIso,
+          diasRestantes: diasFin,
+          leadDays: preDias || 60,
+          startManageIso: preIso,
+          esGas: false,
+          sev: (diasFin !== null && diasFin < 0) ? 'crit' : ((diasFin !== null && diasFin <= (preDias || 60)) ? 'warn' : 'ok'),
+          origen: 'contrato',
+          nota: (ct.proveedor || '') + (ct.montoMensual ? (' · ' + ct.montoMensual) : '') + (preIso ? (' · Preaviso: ' + preIso) : ''),
+        });
+        if (preIso) {
+          const diasPre = diffDaysFromToday(preIso);
+          events.push({
+            id: 'CT-PRE-' + (ct.id || ct.proveedor),
+            edificioId: edId,
+            edificioNombre: edName,
+            titulo: '⚠️ Preaviso ' + preDias + 'd: ' + (ct.servicio || ct.proveedor),
+            categoria: 'Ventana Término Contrato',
+            catGroup: 'legal',
+            frecuencia: 'anual',
+            fechaIso: preIso,
+            diasRestantes: diasPre,
+            leadDays: 30,
+            startManageIso: finIso,
+            esGas: false,
+            sev: (diasPre !== null && diasPre < 0) ? 'crit' : ((diasPre !== null && diasPre <= 30) ? 'warn' : 'ok'),
+            origen: 'contrato_preaviso',
+            nota: 'Fecha límite para avisar no renovación antes del término (' + finIso + ').',
+          });
+        }
       });
     }
 
@@ -3277,6 +3449,7 @@
     if (!wrap2d || !nv) return;
 
     const isDF = String(g.edificioId || '').toUpperCase() === 'DF-1142C' || norm(g.nombre).indexOf('don felipe') !== -1;
+    const isVP = String(g.edificioId || '').toUpperCase() === 'VP-1764C' || norm(g.nombre).indexOf('vista plaza') !== -1;
     const nivelStr = String(nv.nivel || '');
     const levelIdx = nivelesVisibles.findIndex((x) => x.nivel === nv.nivel);
     const units = nv.unidades || [];
@@ -3291,6 +3464,11 @@
     const isDfPiso1 = isDF && /^P-1$/i.test(nivelStr);
     const isDfS1 = isDF && /^S-1$/i.test(nivelStr);
     const isDfS2 = isDF && /^S-2$/i.test(nivelStr);
+    const isVpP8 = isVP && /^P-8$/i.test(nivelStr);
+    const isVpPisoTipo = isVP && /^P-[2-7]$/i.test(nivelStr);
+    const isVpP1 = isVP && /^P-1$/i.test(nivelStr);
+    const isVpS1 = isVP && /^S-1$/i.test(nivelStr);
+    const isVpS2 = isVP && /^S-2$/i.test(nivelStr);
 
     const drawRoom = (x, y, w, h, title, sub, fill, stroke, txtColor) => (
       '<g>' +
@@ -3456,6 +3634,69 @@
         const row = Math.floor(i / 6);
         bodySvg += drawUnitBox(u, 74 + col * 129, 322 + row * 78, 120, 64, null);
       });
+    } else if (isVpP8) {
+      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.86)" stroke="rgba(125,211,252,0.45)"/>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700">VISTA PLAZA · PISO 8 AZOTEA (PISCINA PANORÁMICA + COOKING CENTER · PROHIBIDO MASCOTAS)</text>';
+      bodySvg += '<rect x="94" y="76" width="732" height="404" rx="10" fill="rgba(15,23,42,0.52)" stroke="#38BDF8" stroke-width="2" stroke-dasharray="6 3"/>';
+      bodySvg += drawRoom(126, 94, 668, 152, 'Deck de Madera & Solárium Azotea', 'Baranda perimetral vidrio · Av. O\'Higgins 1764 (Norte)', 'rgba(154,107,62,0.28)', '#D6B087', '#FEF3C7');
+      bodySvg += drawRoom(240, 120, 440, 98, '🏊 Piscina Panorámica Azotea (P8)', '10:00–21:30 hrs · Máx. 2 visitas/depto · Sin inflables/parlantes/mascotas', 'rgba(6,182,212,0.42)', '#22D3EE', '#ECFEFF');
+      bodySvg += drawCoreStrip(258, 72, '2 Ascensores Setman', 'Acceso terraza');
+      bodySvg += drawRoom(160, 344, 600, 114, '🍳 Cooking Center / Salón Multiuso (Piso 8)', 'Arriendo $30.000 · Garantía $150.000 · Máx. 20 pers. · Sin DJ ni amplificación', 'rgba(200,183,159,0.28)', '#FDE68A', '#FEF9C3');
+      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#FCA5A5" font-size="10.2" font-weight="700">⚠️ Prohibido ingreso de mascotas en todo el Piso 8</text>';
+    } else if (isVpPisoTipo) {
+      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.86)" stroke="rgba(248,250,252,0.45)"/>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#F8FAFC" font-size="10.8" font-weight="700">VISTA PLAZA · ' + esc(nv.nombre || nv.nivel) + ' (PIEDRA LAJA BEIGE + CINTAS BLANCAS ZIG-ZAG)</text>';
+      bodySvg += '<rect x="130" y="76" width="660" height="398" rx="8" fill="rgba(15,23,42,0.48)" stroke="#F8FAFC" stroke-width="3"/>';
+      bodySvg += '<rect x="130" y="76" width="14" height="398" fill="#C8B79F" opacity="0.6"/>';
+      bodySvg += '<rect x="776" y="76" width="14" height="398" fill="#C8B79F" opacity="0.6"/>';
+      const west = units.filter((_, i) => i % 2 === 0);
+      const east = units.filter((_, i) => i % 2 === 1);
+      west.forEach((u, i) => { bodySvg += drawUnitBox(u, 158, 92 + i * 94, 200, 82, null); });
+      east.forEach((u, i) => { bodySvg += drawUnitBox(u, 562, 92 + i * 94, 200, 82, null); });
+      bodySvg += drawRoom(376, 92, 168, 90, '2 Ascensores Setman', 'Núcleo central', 'rgba(56,189,248,0.20)', '#38BDF8', '#BAE6FD');
+      bodySvg += drawRoom(376, 194, 168, 78, 'Caja Escala', 'Evacuación', 'rgba(34,197,94,0.18)', '#4ADE80', '#BBF7D0');
+      bodySvg += drawRoom(376, 284, 168, 74, 'Red Húmeda / Seca', 'Gabinete', 'rgba(239,68,68,0.20)', '#F87171', '#FECACA');
+      bodySvg += drawRoom(376, 370, 168, 86, 'Shaft Basura / Gas', 'Revisar SIMETEC', 'rgba(251,191,36,0.18)', '#FBBF24', '#FEF3C7');
+      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#94A3B8" font-size="10">Oeste: Calle Obispo San Miguel · Este: Pasaje Arauco (conífero poda mun.)</text>';
+    } else if (isVpP1) {
+      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.88)" stroke="rgba(125,211,252,0.45)"/>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#7DD3FC" font-size="10.8" font-weight="700">VISTA PLAZA P1 · AV. O\'HIGGINS 1764 (PÓRTICO BLANCO + ARAUCARIA + ESCULTURA)</text>';
+      bodySvg += drawRoom(66, 76, 150, 82, '🌲 Araucaria 1764', 'Antejardín Pte.', 'rgba(21,128,61,0.28)', '#4ADE80', '#DCFCE7');
+      bodySvg += drawRoom(228, 76, 290, 82, 'Pórtico Blanco 1764', 'Paseo adoquinado + acceso peatonal', 'rgba(248,250,252,0.14)', '#F8FAFC', '#F8FAFC');
+      bodySvg += drawRoom(530, 76, 150, 82, '🗿 Escultura', 'Pedestal blanco', 'rgba(148,163,184,0.24)', '#CBD5E1', '#E2E8F0');
+      bodySvg += drawRoom(692, 76, 162, 82, 'Conífero Arauco', '⚠️ Alerta poda 22/10', 'rgba(245,158,11,0.22)', '#FBBF24', '#FEF3C7');
+      bodySvg += drawRoom(66, 174, 190, 92, '🏋️ Gimnasio P1', '06:00–23:00 · sin mascotas', 'rgba(56,189,248,0.20)', '#7DD3FC', '#E0F2FE');
+      bodySvg += drawRoom(268, 174, 190, 92, 'Ducto Gas / Med.', '⚠️ Obs. SIMETEC 18/12', 'rgba(245,158,11,0.24)', '#FBBF24', '#FEF3C7');
+      bodySvg += drawRoom(470, 174, 190, 92, 'TGE / Sala Eléctrica', 'ITO MEGA.ELECTRIC', 'rgba(250,204,21,0.18)', '#FACC15', '#FEF9C3');
+      bodySvg += drawRoom(672, 174, 182, 92, '🧺 Lavafull + Basura', 'Externo / Ducto', 'rgba(167,139,250,0.20)', '#C4B5FD', '#EDE9FE');
+      bodySvg += drawCoreStrip(280, 68, '2 Ascensores Setman', 'Hall Conserjería');
+      const cols = Math.min(8, units.length);
+      units.slice(0, cols).forEach((u, i) => { bodySvg += drawUnitBox(u, 66 + i * 99, 362, 92, 80, 'bottom'); });
+      bodySvg += '<text x="460" y="482" text-anchor="middle" fill="#86EFAC" font-size="10">🐾 Patio de Mascotas en jardín sur · Piscina se ubica en Piso 8 Azotea</text>';
+    } else if (isVpS1) {
+      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(251,191,36,0.38)"/>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#FDE68A" font-size="10.8" font-weight="700">VISTA PLAZA S-1 · GENERADOR (H-12), TABLERO SENTINAS Y ESTACIONAMIENTOS</text>';
+      bodySvg += drawRoom(74, 82, 290, 118, '⚡ Generador Eléctrico', 'Postventa H-12 Filtración', 'rgba(245,158,11,0.26)', '#FBBF24', '#FEF3C7');
+      bodySvg += drawRoom(382, 82, 270, 118, 'Tablero Pozos Sentinas', 'Comanda N62 y N32', 'rgba(56,189,248,0.22)', '#38BDF8', '#BAE6FD');
+      bodySvg += drawRoom(670, 82, 176, 118, 'Acceso Obispo', 'Rampa San Miguel', 'rgba(148,163,184,0.20)', '#CBD5E1');
+      bodySvg += drawCoreStrip(216, 72, '2 Ascensores Setman', 'Bicicleteros B33–B49');
+      units.forEach((u, i) => {
+        const col = i % 6;
+        const row = Math.floor(i / 6);
+        bodySvg += drawUnitBox(u, 74 + col * 129, 310 + row * 82, 120, 68, null);
+      });
+    } else if (isVpS2) {
+      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(56,189,248,0.42)"/>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#BAE6FD" font-size="10.8" font-weight="700">VISTA PLAZA S-2 · SALA DE BOMBAS (3 BOMBAS HIDROCLIMA), SENTINAS Y ESTACIONAMIENTOS</text>';
+      bodySvg += drawRoom(74, 82, 340, 118, '💧 Sala de Bombas (3 bombas 4,9–5,2 bar)', 'Alerta Hidroclima: solenoide AC/DC y manifold', 'rgba(56,189,248,0.26)', '#38BDF8', '#E0F2FE');
+      bodySvg += drawRoom(432, 82, 210, 118, 'Estanques Agua', 'Reserva edificio', 'rgba(6,182,212,0.22)', '#22D3EE', '#CFFAFE');
+      bodySvg += drawRoom(660, 82, 186, 118, 'Sentinas N62 / N32', 'Falta rotulación tapas', 'rgba(245,158,11,0.22)', '#FBBF24', '#FEF3C7');
+      bodySvg += drawCoreStrip(216, 72, '2 Ascensores Setman', 'Bicicleteros B1–B32');
+      units.forEach((u, i) => {
+        const col = i % 6;
+        const row = Math.floor(i / 6);
+        bodySvg += drawUnitBox(u, 74 + col * 129, 310 + row * 82, 120, 68, null);
+      });
     } else {
       // Generador universal para cualquier comunidad/nivel (AP, MM, VP o futuros edificios #5–15)
       bodySvg += '<rect x="54" y="42" width="812" height="30" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(125,211,252,0.35)"/>';
@@ -3510,7 +3751,9 @@
 
     const bannerHtml = isDF
       ? '<div class="b2d-banner"><span><strong>📐 Plano Genérico 2D en "H" (calibrado con fotos reales de fachada Av. O\'Higgins 1142)</strong> · Pendiente planos oficiales DOM <code>MU061T0010226</code> (resp. <strong>21/01/2027</strong>).</span><span>Sin datos personales (solo N° unidad)</span></div>'
-      : '<div class="b2d-banner"><span><strong>📐 Planta Esquemática 2D</strong> generada desde estructura de niveles y prorrateos. Puedes superponer un mapa real PNG/JPG cuando lo tengas.</span><span>Clic en unidad para historial</span></div>';
+      : (isVP
+        ? '<div class="b2d-banner"><span><strong>📐 Plano Genérico 2D Vista Plaza (calibrado con fotos reales Av. O\'Higgins 1764 · Piscina &amp; Cooking Center P8)</strong> — actualizable al cargar planos oficiales.</span><span>Sin datos personales (solo N° unidad)</span></div>'
+        : '<div class="b2d-banner"><span><strong>📐 Planta Esquemática 2D</strong> generada desde estructura de niveles y prorrateos. Puedes superponer un mapa real PNG/JPG cuando lo tengas.</span><span>Clic en unidad para historial</span></div>');
 
     const quickPills = nivelesVisibles.map((x) => (
       '<button type="button" class="chip-btn' + (x.nivel === nv.nivel ? ' active' : '') + '" data-b2d-lvl="' + esc(x.nivel) + '">' + esc(x.codigoCorto || x.nivel) + '</button>'
@@ -8386,6 +8629,17 @@
             '<div style="margin-top:3px;">' + quickBtn + '<a href="' + esc(gh.linkGmail) + '" target="_blank" rel="noopener noreferrer" style="color:#38BDF8;">Ver correo ↗</a> <a href="' + esc(ackUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="margin-left:4px;padding:2px 7px;font-size:0.71rem;">✉️ Acuse Recibo ↗</a></div>' +
           '</div>';
       }
+      if (it.wspHint) {
+        const wh = it.wspHint;
+        const wQuickBtn = (wh.suggestedUnitKey && wh.suggestedUnidad)
+          ? ('<button type="button" class="btn-emerald btn-sm" style="margin-top:4px;padding:3px 8px;font-size:0.72rem;" data-wquick-idx="' + idx + '" data-wquick-key="' + esc(wh.suggestedUnitKey) + '">✓ Usar ' + esc(wh.suggestedUnidad) + ' (WSP)</button> ')
+          : '';
+        hintHtml +=
+          '<div class="wsp-hint-box">' +
+            '<div><strong>💬 Comprobante Bot WSP (' + esc(wh.fecha || '--') + '):</strong> ' + esc(wh.name || '') + (wh.unidadDetectada ? (' · Unid. <strong>' + esc(wh.unidadDetectada) + '</strong>') : '') + '</div>' +
+            '<div style="margin-top:3px;">' + wQuickBtn + (wh.url ? '<a href="' + esc(wh.url) + '" target="_blank" rel="noopener noreferrer" style="color:#6EE7B7;">Ver comprobante WSP ↗</a>' : '') + '</div>' +
+          '</div>';
+      }
 
       html +=
         '<tr class="' + rowCls + '">' +
@@ -8482,6 +8736,22 @@
         items[idx].manualCurated = true;
         items[idx].checked = true;
         items[idx].motivo = 'Confirmado manualmente vía pista automática Gmail';
+        renderConciliacionBandeja();
+      };
+    });
+    wrap.querySelectorAll('[data-wquick-idx]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-wquick-idx'));
+        const uKey = btn.getAttribute('data-wquick-key') || '';
+        const foundU = findConcilUnitByKey(uKey);
+        if (!foundU || !items[idx]) return;
+        items[idx].unitKey = foundU.unitKey || getConcilUnitKey(foundU);
+        items[idx].propertyId = foundU.propertyId || null;
+        items[idx].unidad = foundU.unidad;
+        items[idx].deudaUnidad = Number(foundU.deuda || 0);
+        items[idx].manualCurated = true;
+        items[idx].checked = true;
+        items[idx].motivo = 'Confirmado manualmente vía comprobante Bot WhatsApp';
         renderConciliacionBandeja();
       };
     });
@@ -8755,6 +9025,197 @@
 
     renderMaterialesList();
     renderSiniestrosList();
+    renderContratosList(g);
+  }
+
+  function getDefaultContractsForBuilding(edId) {
+    const id = String(edId || '').toUpperCase();
+    if (id === 'AP-8492K') {
+      return [
+        { id: 'CT-AP-POL', servicio: 'Póliza Espacios Comunes', proveedor: 'Renta Nacional (1652442-1)', montoMensual: '12,07 UF/cuota', fechaTermino: '2027-07-28', preavisoDias: 60, estado: 'Vigente' },
+        { id: 'CT-AP-GAS', servicio: 'Sello Verde Gas (TA/TB)', proveedor: 'Protekgas (1735200 / 1735220)', montoMensual: 'Fondo $1.5M', fechaTermino: '2027-09-17', preavisoDias: 150, estado: 'Vigente' },
+        { id: 'CT-AP-SEG', servicio: 'Seguro Vida Guardias', proveedor: 'Seguro Colectivo Guardias', montoMensual: 'Anual', fechaTermino: '2027-10-13', preavisoDias: 45, estado: 'Vigente' },
+        { id: 'CT-AP-ASC', servicio: 'Mantención 4 Ascensores', proveedor: 'JGR Ascensores (Cert. DOM oct-2026)', montoMensual: 'Mensual', fechaTermino: '2028-10-24', preavisoDias: 90, estado: 'Vigente' },
+      ];
+    }
+    if (id === 'SC-3910M') {
+      return [
+        { id: 'CT-MM-GCO', servicio: 'Administración GCO', proveedor: 'GCO Limitada', montoMensual: '$550.000/mes', fechaTermino: '2027-07-31', preavisoDias: 60, estado: 'Vigente' },
+        { id: 'CT-MM-POL', servicio: 'Póliza Espacios Comunes', proveedor: 'Renta Nacional (1660180-1)', montoMensual: 'UF 91,86/año', fechaTermino: '2027-07-31', preavisoDias: 60, estado: 'Vigente' },
+        { id: 'CT-MM-EXT', servicio: 'Mantención Extintores', proveedor: 'Proveedor anual jul-2026', montoMensual: 'Anual', fechaTermino: '2027-07-31', preavisoDias: 45, estado: 'Vigente' },
+        { id: 'CT-MM-GAS', servicio: 'Sello Verde Gas SEC', proveedor: 'AB Ingeniería (VG-126831)', montoMensual: 'Aprobado', fechaTermino: '2028-12-22', preavisoDias: 155, estado: 'Vigente' },
+      ];
+    }
+    if (id === 'VP-1764C') {
+      return [
+        { id: 'CT-VP-GCO', servicio: 'Administración GCO', proveedor: 'GCO Limitada', montoMensual: '$600.000/mes', fechaTermino: '2028-01-01', preavisoDias: 60, estado: 'Vigente' },
+        { id: 'CT-VP-ASC', servicio: 'Mantención Ascensores', proveedor: 'Setman', montoMensual: 'Mensual', fechaTermino: '2027-12-31', preavisoDias: 60, estado: 'Por revisar' },
+        { id: 'CT-VP-LAV', servicio: 'Lavandería Externa', proveedor: 'Lavafull', montoMensual: 'Concesión', fechaTermino: '2027-12-31', preavisoDias: 60, estado: 'Por revisar' },
+      ];
+    }
+    if (id === 'DF-1142C') {
+      return [
+        { id: 'CT-DF-GCO', servicio: 'Administración GCO', proveedor: 'GCO Limitada', montoMensual: '$1.000.000/mes', fechaTermino: '2027-06-30', preavisoDias: 30, estado: 'Vigente' },
+        { id: 'CT-DF-POL', servicio: 'Póliza Espacios Comunes', proveedor: 'MAPFRE (132-22-00012227)', montoMensual: '227,34 UF/año', fechaTermino: '2027-06-24', preavisoDias: 60, estado: 'Vigente' },
+        { id: 'CT-DF-ASC', servicio: 'Certificación 4 Ascensores', proveedor: 'Ascensores Roca', montoMensual: 'Mensual', fechaTermino: '2027-05-31', preavisoDias: 90, estado: 'Vigente' },
+      ];
+    }
+    return [];
+  }
+
+  function getContractsForGemelo(g) {
+    if (!g) return [];
+    const saved = g.emergenciasChecklist && Array.isArray(g.emergenciasChecklist.contratos);
+    if (saved) return g.emergenciasChecklist.contratos;
+    return getDefaultContractsForBuilding(g.edificioId);
+  }
+
+  function renderContratosList(g) {
+    const wrap = $('contratos-list');
+    if (!wrap || !g) return;
+    const list = getContractsForGemelo(g);
+    if (list.length === 0) {
+      wrap.innerHTML = '<p class="muted-text">Sin contratos registrados. Pulsa "+ Agregar Contrato" para controlar términos y preavisos de 60–90 días.</p>';
+      return;
+    }
+    wrap.innerHTML = list.map((ct, idx) => {
+      const finIso = parseAnyDateIso(ct.fechaTermino);
+      const dias = finIso ? diffDaysFromToday(finIso) : null;
+      const pre = Number(ct.preavisoDias || 60);
+      const preIso = finIso && pre > 0 ? addDaysToIso(finIso, -pre) : '';
+      const diasPre = preIso ? diffDaysFromToday(preIso) : null;
+      const isCrit = (dias !== null && dias < 0) || (diasPre !== null && diasPre < 0 && norm(ct.estado) !== 'terminado');
+      const isWarn = !isCrit && ((dias !== null && dias <= pre) || (diasPre !== null && diasPre <= 30));
+      const rowCls = isCrit ? 'contrato-crit' : (isWarn ? 'contrato-warn' : '');
+      const bCls = isCrit ? 'badge-crit' : (isWarn ? 'badge-warn' : 'badge-pill');
+      const tagTxt = norm(ct.estado) === 'terminado'
+        ? 'Terminado'
+        : (dias !== null && dias < 0 ? 'Vencido' : (diasPre !== null && diasPre <= 0 ? ('Preaviso activo · vence en ' + dias + 'd') : ('Preaviso: ' + (preIso || '--'))));
+      return '<div class="contrato-row ' + rowCls + '">' +
+        '<div class="row-actions" style="justify-content:space-between;flex-wrap:wrap;">' +
+          '<strong>' + esc(ct.servicio || 'Contrato') + '</strong>' +
+          '<span class="badge-pill ' + bCls + '">' + esc(tagTxt) + '</span>' +
+        '</div>' +
+        '<div class="muted-text" style="font-size:0.78rem;margin:3px 0;">' + esc(ct.proveedor || '--') + (ct.montoMensual ? (' · ' + esc(ct.montoMensual)) : '') + ' · Término: <strong>' + esc(finIso || ct.fechaTermino || '--') + '</strong> (preaviso ' + pre + 'd)</div>' +
+        '<div class="row-actions" style="justify-content:flex-end;gap:6px;margin-top:4px;">' +
+          '<button type="button" class="btn-ghost btn-sm ct-del-btn" data-ct-idx="' + idx + '" style="padding:2px 7px;font-size:0.72rem;">✕ Quitar</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+    wrap.querySelectorAll('.ct-del-btn').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-ct-idx'));
+        if (!confirm('¿Eliminar este contrato del seguimiento?')) return;
+        const next = getContractsForGemelo(g).slice();
+        next.splice(idx, 1);
+        if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+        g.emergenciasChecklist.contratos = next;
+        persistLocalGemelo(g);
+        renderContratosList(g);
+        renderCarteraSemaforo60s();
+        syncCurrentToCloud();
+      };
+    });
+  }
+
+  function openAddContratoModal(g) {
+    if (!g) return;
+    openModal(
+      '📑 Agregar Contrato / Preaviso — ' + esc(g.nombre || g.edificioId),
+      '<form id="add-contrato-form" class="stack-form">' +
+        '<label class="field"><span>Servicio / Tipo</span><input name="servicio" placeholder="Ej. Mantención Ascensores, Aseo, Seguridad" required></label>' +
+        '<label class="field"><span>Proveedor / Referencia</span><input name="proveedor" placeholder="Ej. Empresa SpA · Contrato N° ..." required></label>' +
+        '<div class="two-col-grid">' +
+          '<label class="field"><span>Monto / Tarifa</span><input name="montoMensual" placeholder="Ej. $450.000/mes o 12 UF"></label>' +
+          '<label class="field"><span>Estado</span><select name="estado"><option value="Vigente">Vigente</option><option value="Por revisar">Por revisar</option><option value="Terminado">Terminado</option></select></label>' +
+          '<label class="field"><span>Fecha Término / Renovación</span><input name="fechaTermino" type="date" required></label>' +
+          '<label class="field"><span>Días de Preaviso (60–90 típico)</span><input name="preavisoDias" type="number" min="0" max="365" value="60"></label>' +
+        '</div>' +
+        '<button type="submit" class="btn-emerald">Guardar Contrato</button>' +
+      '</form>'
+    );
+    $('add-contrato-form').onsubmit = (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      const next = getContractsForGemelo(g).slice();
+      next.push({
+        id: 'CT-' + Date.now(),
+        servicio: f.servicio.value.trim(),
+        proveedor: f.proveedor.value.trim(),
+        montoMensual: f.montoMensual.value.trim(),
+        estado: f.estado.value,
+        fechaTermino: f.fechaTermino.value,
+        preavisoDias: Number(f.preavisoDias.value || 60),
+      });
+      if (!g.emergenciasChecklist) g.emergenciasChecklist = {};
+      g.emergenciasChecklist.contratos = next;
+      closeModal();
+      persistLocalGemelo(g);
+      renderContratosList(g);
+      renderCarteraSemaforo60s();
+      syncCurrentToCloud();
+    };
+  }
+
+  function printTechnicalQrSheetA4(g) {
+    if (!g) return;
+    const edId = g.edificioId || 'GCO';
+    const edName = g.nombre || edId;
+    const isDF = String(edId).toUpperCase() === 'DF-1142C';
+    const isVP = String(edId).toUpperCase() === 'VP-1764C';
+    const zones = [
+      { slug: 'conserjeria', name: 'Conserjería 24/7', desc: 'Libro novedades, rondas y contactos emergencia' },
+      { slug: 'sala-bombas', name: 'Sala de Bombas y Estanques', desc: 'Check presión, fugas y sanitización anual' },
+      { slug: 'generador', name: 'Grupo Electrógeno', desc: 'Nivel combustible, batería y prueba mensual' },
+      { slug: 'tge-electrico', name: 'TGE / Sala Eléctrica', desc: 'Corte general · uso EPP dieléctrico' },
+      { slug: 'ascensores', name: 'Ascensores / Sala Máquinas', desc: 'Mantenedor vigente y rescate de emergencia' },
+      { slug: 'sala-basura', name: 'Sala de Basura / Shaft', desc: 'Llave ducha contra incendio y aseo' },
+    ];
+    if (isDF) zones.push({ slug: 'sala-calderas', name: 'Sala de Calderas (Gassur)', desc: 'Medidores agua caliente / calefacción Cl. 15ª' });
+    if (isVP) zones.push({ slug: 'piscina-cooking-p8', name: 'Piscina & Cooking Center P8', desc: 'Reglamento azotea · prohibido mascotas' });
+
+    const snap = state.adminSnapshot || {};
+    const comApp = (snap.comunidades || []).find((c) => norm(c.edificioId) === norm(edId)) || {};
+    const emergTxt = comApp.contactosEmergencia || 'SAMU 131 · Bomberos 132 · Carabineros 133 · PDI 134';
+
+    const win = window.open('', '_blank', 'width=980,height=740');
+    if (!win) { alert('Permite ventanas emergentes para imprimir las etiquetas QR.'); return; }
+
+    const cardsHtml = zones.map((z, i) => {
+      const url = 'https://gcoadmin.cl/app/?edificio=' + encodeURIComponent(edId) + '&zona=' + encodeURIComponent(z.slug);
+      return '<div class="qr-card">' +
+        '<div class="qr-eyebrow">' + esc(edName) + ' · ' + esc(edId) + '</div>' +
+        '<h3>' + esc(z.name) + '</h3>' +
+        '<div class="qr-box" id="qr-slot-' + i + '" data-url="' + esc(url) + '"></div>' +
+        '<p class="qr-desc">' + esc(z.desc) + '</p>' +
+        '<div class="qr-emerg">' + esc(emergTxt.slice(0, 120)) + '</div>' +
+        '<div class="qr-url">' + esc(url) + '</div>' +
+      '</div>';
+    }).join('');
+
+    win.document.write(
+      '<!DOCTYPE html><html lang="es-CL"><head><meta charset="utf-8"><title>Etiquetas QR Salas Técnicas — ' + esc(edName) + '</title>' +
+      '<style>' +
+        'body{font-family:Inter,Arial,sans-serif;margin:0;padding:18px;background:#F1F5F9;color:#0F172A;}' +
+        '.bar{max-width:920px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;}' +
+        '.btn{background:#163A2B;color:#fff;border:none;padding:10px 16px;border-radius:8px;font-weight:700;cursor:pointer;}' +
+        '.grid{max-width:920px;margin:0 auto;display:grid;grid-template-columns:repeat(2,1fr);gap:14px;}' +
+        '.qr-card{background:#fff;border:2px dashed #163A2B;border-radius:12px;padding:14px;text-align:center;page-break-inside:avoid;}' +
+        '.qr-eyebrow{font-size:10px;font-weight:700;text-transform:uppercase;color:#2E7D32;letter-spacing:.05em;}' +
+        '.qr-card h3{margin:4px 0 10px;font-size:16px;color:#0B1A13;}' +
+        '.qr-box{display:flex;justify-content:center;align-items:center;min-height:132px;margin-bottom:8px;}' +
+        '.qr-desc{font-size:11px;color:#334155;margin:4px 0;}' +
+        '.qr-emerg{font-size:9.5px;color:#991B1B;background:#FEF2F2;padding:4px 6px;border-radius:5px;margin-top:6px;}' +
+        '.qr-url{font-size:8.5px;color:#64748B;margin-top:6px;word-break:break-all;}' +
+        '@media print{body{background:#fff;padding:6px;}.bar{display:none!important;}}' +
+      '</style></head><body>' +
+      '<div class="bar"><strong>🏷️ Etiquetas QR Recortables — ' + esc(edName) + '</strong><button class="btn" onclick="window.print()">🖨️ Imprimir Lámina A4</button></div>' +
+      '<div class="grid">' + cardsHtml + '</div>' +
+      '<script src="' + window.location.origin + '/app/qrcode.min.js"><\/script>' +
+      '<script>window.addEventListener("load",function(){document.querySelectorAll(".qr-box").forEach(function(el){var u=el.getAttribute("data-url");if(window.QRCode){new window.QRCode(el,{text:u,width:128,height:128,correctLevel:window.QRCode.CorrectLevel.M});}else{el.innerHTML="<div style=\\"font-size:10px;padding:12px;border:1px solid #cbd5e1;\\">QR disponible en línea:<br>"+u+"</div>";}});});<\/script>' +
+      '</body></html>'
+    );
+    win.document.close();
   }
 
   async function openWspVouchersModal(g, idx) {
@@ -10124,9 +10585,24 @@
           sins.map((s) => '<tr><td><strong>' + esc(s.titulo) + '</strong></td><td>' + esc(s.tipo) + '</td><td>' + esc(s.plazoLegal || '--') + '</td><td><strong>' + esc(s.estado) + '</strong></td></tr>').join('') +
         '</tbody></table>' +
         '<h2>3. Acuerdos Recientes de Comité</h2>' +
-        '<table><thead><tr><th>Materia</th><th>Acuerdo / Gestión</th><th>Responsable</th><th>Estado</th></tr></thead><tbody>' +
-          (acuerdos.length ? acuerdos.slice(0, 6).map((a) => '<tr><td><strong>' + esc(a.materia) + '</strong></td><td>' + esc(a.acuerdo) + '</td><td>' + esc(a.responsable || '--') + '</td><td>' + esc(a.estado) + '</td></tr>').join('') : '<tr><td colspan="4">Sin acuerdos registrados.</td></tr>') +
+        '<table><thead><tr><th>Materia</th><th>Acuerdo / Gestión</th><th>Responsable</th><th>Fecha</th><th>Estado</th></tr></thead><tbody>' +
+          (acuerdos.length ? acuerdos.map((a) => '<tr><td><strong>' + esc(a.materia) + '</strong></td><td>' + esc(a.acuerdo) + '</td><td>' + esc(a.responsable || '--') + '</td><td>' + esc(a.fechaComprometida || '--') + '</td><td>' + esc(a.estado) + '</td></tr>').join('') : '<tr><td colspan="5">Sin acuerdos registrados.</td></tr>') +
         '</tbody></table>' +
+        (function () {
+          const cSum = getConcilCloudSummary(g.edificioId);
+          const cts = getContractsForGemelo(g).slice(0, 8);
+          const ctRows = cts.length
+            ? cts.map((ct) => '<tr><td><strong>' + esc(ct.servicio || '') + '</strong></td><td>' + esc(ct.proveedor || '--') + '</td><td>' + esc(ct.fechaTermino || '--') + '</td><td>' + esc((ct.preavisoDias || 60) + 'd') + '</td><td>' + esc(ct.estado || 'Vigente') + '</td></tr>').join('')
+            : '<tr><td colspan="5">Sin contratos registrados.</td></tr>';
+          return '<h2>3b. Estado de Conciliación Bancaria en Nube &amp; Contratos</h2>' +
+            '<div class="kpis">' +
+              '<div class="kpi"><div class="l">Pendientes Nube</div><div class="v">' + (cSum ? Number(cSum.pendientesCount || 0) : 0) + '</div><div class="s">Por revisar / cargar</div></div>' +
+              '<div class="kpi"><div class="l">Seguros Doble Candado</div><div class="v">' + (cSum ? Number(cSum.segurosCount || 0) : 0) + '</div><div class="s">Listos para aplicar</div></div>' +
+              '<div class="kpi"><div class="l">Monto Pendiente</div><div class="v">' + fmtClp(cSum ? Number(cSum.pendientesMonto || 0) : 0) + '</div><div class="s">Últ. carga: ' + esc((cSum && cSum.actualizadoEn) || '--') + '</div></div>' +
+              '<div class="kpi"><div class="l">Contratos Vigentes</div><div class="v">' + cts.length + '</div><div class="s">Control preaviso 60–90d</div></div>' +
+            '</div>' +
+            '<table><thead><tr><th>Servicio</th><th>Proveedor</th><th>Término</th><th>Preaviso</th><th>Estado</th></tr></thead><tbody>' + ctRows + '</tbody></table>';
+        })() +
       '</div>' +
       '<div class="page' + (hasPage3 ? ' page-break' : '') + '">' +
         '<div class="hdr"><div><div class="eyebrow">Página 2 · Rendición Financiera 100% Anonimizada (Sin RUTs ni Nombres)</div><h1>' + esc(g.nombre) + ' — Finanzas e IPC</h1></div><div style="font-size:12px;color:#475569;">Corte: ' + esc((lastFin && lastFin.periodo) || 'Vigente') + '</div></div>' +
@@ -10138,6 +10614,23 @@
             '<div class="kpi"><div class="l">Egresos del Cierre</div><div class="v">' + fmtClp(lastFin.totalEgresos) + '</div><div class="s">Según cartola CF</div></div>' +
           '</div>'
         ) : '') +
+        (function () {
+          const topCorte = (Array.isArray(fin.unidades) ? fin.unidades : [])
+            .map((u) => {
+              const h = (u.historial && lastFinPer) ? u.historial[lastFinPer] : null;
+              const mm = h ? hVal(h, 'mesesMora', 'mm') : 0;
+              const sp = h ? hVal(h, 'saldoPendiente', 'sp') : Math.max(0, -Number(u.balanceActual || 0));
+              return { u: u.unidad, mm, sp };
+            })
+            .filter((x) => x.mm >= 3)
+            .sort((a, b) => b.sp - a.sp)
+            .slice(0, 10);
+          if (!topCorte.length) return '';
+          return '<h2>3c. Top 10 Unidades en Riesgo Corte Art. 5° (Anonimizado · Solo N° Unidad)</h2>' +
+            '<table><thead><tr><th>Unidad</th><th>Cuotas Impagas</th><th>Deuda Estimada</th></tr></thead><tbody>' +
+            topCorte.map((x) => '<tr><td><strong>' + esc(x.u) + '</strong></td><td>' + x.mm + ' meses</td><td>' + fmtClp(x.sp) + '</td></tr>').join('') +
+            '</tbody></table>';
+        })() +
         '<h2>4. Evolución Gasto Común Nominal vs. Real (IPC INE)</h2>' +
         ipcChartHtml +
         '<h2>5. Estructura de Egresos por Categoría</h2>' +
@@ -11541,6 +12034,14 @@
           '</div>' +
           '<label class="field"><span>Nombre Oficial</span><input name="nombre" placeholder="Ej. Edificio Costa Mar" required></label>' +
           '<label class="field"><span>Dirección</span><input name="direccion" placeholder="Calle / N° / Sector"></label>' +
+          '<div class="two-col-grid">' +
+            '<label class="field"><span>Pisos Habitacionales (auto 2D/3D)</span><input name="pisosHab" type="number" min="0" max="60" placeholder="Ej. 10"></label>' +
+            '<label class="field"><span>Deptos por Piso</span><input name="deptosPorPiso" type="number" min="0" max="30" placeholder="Ej. 6"></label>' +
+            '<label class="field"><span>Subterráneos</span><input name="subterraneos" type="number" min="0" max="6" value="1"></label>' +
+            '<label class="field"><span>Banco GGCC</span><input name="bancoNombre" placeholder="Ej. Scotiabank / Banco Chile"></label>' +
+            '<label class="field"><span>N° Cuenta GGCC</span><input name="bancoCuenta" placeholder="Ej. 991250751"></label>' +
+            '<label class="field"><span>Correo Pagos GGCC</span><input name="correoPagos" placeholder="Ej. pagos@comunidad.cl"></label>' +
+          '</div>' +
           '<label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;"><input type="checkbox" name="crearEquiposBase" checked> Crear 12 equipos/certificaciones base (IDs normalizados sin duplicados)</label>' +
           '<label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;"><input type="checkbox" name="crearCarpetaDrive" checked> Crear carpeta jerárquica en Google Drive (Planos, Docs, Rondas, Actas)</label>' +
           '<button type="submit" id="btn-onboard-submit" class="btn-emerald">🚀 Crear Comunidad Completa</button>' +
@@ -11632,6 +12133,34 @@
         const rut = f.rutComunidad.value.trim();
         const tot = Number(f.totalUnidades.value || 0);
         const plat = (f.plataformaFinanciera && f.plataformaFinanciera.value) || 'ComunidadFeliz';
+        const pisosHab = Number((f.pisosHab && f.pisosHab.value) || 0);
+        const deptosPP = Number((f.deptosPorPiso && f.deptosPorPiso.value) || 0);
+        const subts = Math.max(0, Number((f.subterraneos && f.subterraneos.value) || 0));
+        const bNom = (f.bancoNombre && f.bancoNombre.value.trim()) || '';
+        const bCta = (f.bancoCuenta && f.bancoCuenta.value.trim()) || '';
+        const bMail = (f.correoPagos && f.correoPagos.value.trim()) || '';
+        if (bNom || bCta || bMail) {
+          wizardState.fichaLegalExtra.reglasConciliacion = Object.assign(
+            {},
+            wizardState.fichaLegalExtra.reglasConciliacion || {},
+            { bancoNombre: bNom, bancoCuenta: bCta, correoPagos: bMail }
+          );
+        }
+        if ((!wizardState.nivelesUnidades || wizardState.nivelesUnidades.length === 0) && pisosHab > 0 && deptosPP > 0) {
+          const genNiveles = [];
+          for (let p = pisosHab; p >= 1; p--) {
+            const units = [];
+            for (let d = 1; d <= deptosPP; d++) {
+              units.push({ codigo: 'Depto ' + (p * 100 + d), destino: 'Habitacional', prorrateo: 0, prorrateoPct: 0, subunidades: null });
+            }
+            genNiveles.push({ torre: 'Edificio', nivel: 'P-' + p, codigoCorto: 'P' + p, nombre: 'Piso ' + p, uso: 'Habitacional', espaciosComunes: ['Pasillo', 'Ascensores', 'Red Húmeda'], unidades: units });
+          }
+          for (let s = 1; s <= subts; s++) {
+            genNiveles.push({ torre: 'Edificio', nivel: 'S-' + s, codigoCorto: 'P-' + s, nombre: 'Subterráneo -' + s, uso: 'Estacionamientos / Servicios', espaciosComunes: ['Sala Técnica', 'Estacionamientos'], unidades: [] });
+          }
+          wizardState.nivelesUnidades = genNiveles;
+        }
+        const botSnippet = 'Plataforma digital oficial: ' + plat + '. Dirección: ' + (dir || com) + '. RUT: ' + (rut || '[POR COMPLETAR]') + '. Cuenta bancaria: ' + (bNom || '[BANCO]') + ' N° ' + (bCta || '[CUENTA]') + '. Correo pagos: ' + (bMail || '[CORREO]') + '. WhatsApp GGCC: +56 9 3347 5257. Emergencias: SAMU 131, Bomberos 132, Carabineros 133, PDI 134.';
         if (!id || !nom) return;
 
         if (!state.backendSupportsIntranet) {
@@ -11676,7 +12205,15 @@
           closeModal();
           await loadAllData();
           openBuilding(id);
-          alert(res.message + (res.driveFolderUrl ? ('\nCarpeta Drive: ' + res.driveFolderUrl) : ''));
+          openModal(
+            '✅ Comunidad Creada — Texto listo para Bot WhatsApp',
+            '<p style="font-size:0.85rem;">' + esc(res.message || 'Comunidad creada exitosamente.') + '</p>' +
+            (res.driveFolderUrl ? '<p><a href="' + esc(res.driveFolderUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir Carpeta Drive ↗</a></p>' : '') +
+            '<label class="field"><span>Copia este texto en <code>Bot_WhatsApp_GCO!Info_Edificios</code>:</span><textarea id="wiz-bot-copy" rows="4" style="width:100%;font-size:0.82rem;">' + esc(botSnippet) + '</textarea></label>' +
+            '<div class="row-actions" style="margin-top:8px;"><button type="button" class="btn-emerald btn-sm" id="btn-wiz-copy-bot">📋 Copiar para Bot WSP</button><button type="button" class="btn-ghost btn-sm" onclick="document.getElementById(\'modal-close\').click()">Cerrar</button></div>'
+          );
+          const cBtn = $('btn-wiz-copy-bot');
+          if (cBtn) cBtn.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(botSnippet); cBtn.textContent = '✓ Copiado'; };
         } catch (err) {
           alert('Error: ' + err.message);
         } finally {
@@ -12214,9 +12751,15 @@
       btnAddConv.addEventListener('click', () => openNewConvenioModal(getCurrentGemelo(), '', 0));
     }
 
-    // #3 Lámina A4 de Emergencia para Conserjería
+    // #3 Lámina A4 de Emergencia para Conserjería + #5 Contratos + #6 Etiquetas QR Salas Técnicas
     const btnEmergencySheet = $('btn-print-emergency-sheet');
     if (btnEmergencySheet) btnEmergencySheet.addEventListener('click', () => printEmergencySheetA4(getCurrentGemelo()));
+    const btnQrSalas = $('btn-print-qr-salas');
+    if (btnQrSalas) btnQrSalas.addEventListener('click', () => printTechnicalQrSheetA4(getCurrentGemelo()));
+    const btnOpsQrSalas = $('btn-ops-print-qr-salas');
+    if (btnOpsQrSalas) btnOpsQrSalas.addEventListener('click', () => printTechnicalQrSheetA4(getCurrentGemelo()));
+    const btnAddContrato = $('btn-add-contrato');
+    if (btnAddContrato) btnAddContrato.addEventListener('click', () => openAddContratoModal(getCurrentGemelo()));
 
     // #4 Auditoría de Integridad 1-Clic en Cartera + Sync Masiva CF Cartera
     const btnAudit = $('btn-cartera-audit');
@@ -12947,21 +13490,70 @@
           }));
         if (targets.length === 0) return;
         btnBatchGmail.disabled = true;
-        btnBatchGmail.textContent = 'Buscando en Gmail...';
+        btnBatchGmail.textContent = 'Buscando Gmail + Bot...';
         try {
-          const res = await apiPost({
-            action: 'cfBatchGmailHints',
-            token: state.token,
-            edificioId: g.edificioId,
-            items: targets,
-            unitOptions: state.concilUnits || [],
-          });
+          const [res, botRes] = await Promise.all([
+            apiPost({
+              action: 'cfBatchGmailHints',
+              token: state.token,
+              edificioId: g.edificioId,
+              items: targets,
+              unitOptions: state.concilUnits || [],
+            }),
+            apiPost({
+              action: 'botSearchVouchers',
+              token: state.token,
+              edificioId: g.edificioId,
+              dias: 90,
+            }).catch(() => ({ ok: false, vouchers: [] })),
+          ]);
           if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo consultar Gmail.');
           const hints = res.hints || {};
           Object.keys(hints).forEach((k) => {
             const idx = Number(k);
             if (items[idx]) items[idx].gmailHint = hints[k];
           });
+          let wspMatched = 0;
+          const vouchers = (botRes && botRes.ok && Array.isArray(botRes.vouchers)) ? botRes.vouchers : [];
+          if (vouchers.length > 0) {
+            const matchConcilUnit = (code) => {
+              const cn = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+              if (!cn) return null;
+              return (state.concilUnits || []).find((u) => {
+                const un = String(u.unidad || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                return un === cn || un.endsWith(cn) || cn.endsWith(un);
+              });
+            };
+            targets.forEach((t) => {
+              const row = items[t.idx];
+              if (!row || row.wspHint) return;
+              const rowAmtStr = String(Math.round(Number(row.monto || 0)));
+              const rowMs = Date.parse(String(row.fecha || '') + 'T12:00:00');
+              const candUnits = Array.isArray(row.candidatas) ? row.candidatas.map((c) => String(c.unidad || c).toUpperCase().replace(/[^A-Z0-9]/g, '')) : [];
+              const hit = vouchers.find((v) => {
+                const vn = String(v.name || '') + ' ' + String(v.unidadDetectada || '');
+                const vAmtMatch = rowAmtStr.length >= 4 && vn.replace(/[^\d]/g, '').indexOf(rowAmtStr) !== -1;
+                const vuNorm = String(v.unidadDetectada || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                const vUnitMatch = Boolean(vuNorm && (candUnits.indexOf(vuNorm) !== -1 || (row.unidad && String(row.unidad).toUpperCase().replace(/[^A-Z0-9]/g, '') === vuNorm)));
+                const vMs = Date.parse(String(v.fecha || '').slice(0, 10) + 'T12:00:00');
+                const nearDate = Number.isFinite(rowMs) && Number.isFinite(vMs) && Math.abs(rowMs - vMs) <= 5 * 86400000;
+                return (vUnitMatch && nearDate) || vAmtMatch;
+              });
+              if (hit) {
+                const mu = matchConcilUnit(hit.unidadDetectada);
+                row.wspHint = {
+                  name: hit.name,
+                  fecha: hit.fecha,
+                  url: hit.url,
+                  folder: hit.folder,
+                  unidadDetectada: hit.unidadDetectada || '',
+                  suggestedUnitKey: mu ? getConcilUnitKey(mu) : '',
+                  suggestedUnidad: mu ? mu.unidad : '',
+                };
+                wspMatched++;
+              }
+            });
+          }
           renderTabConciliacion();
           const hasCloudSync1 = Boolean(state.concilCloudMeta || (getConcilCloudSummary(g.edificioId) && Number(getConcilCloudSummary(g.edificioId).pendientesCount || 0) > 0));
           if (hasCloudSync1) {
@@ -12969,15 +13561,15 @@
           }
           const banner = $('concil-result-banner');
           if (banner) {
-            banner.textContent = res.message || 'Búsqueda en Gmail completada.';
+            banner.textContent = (res.message || 'Búsqueda en Gmail completada.') + (wspMatched ? (' · 💬 ' + wspMatched + ' comprobante(s) cruzados desde Bot WhatsApp.') : (' · 💬 ' + vouchers.length + ' archivo(s) WSP revisados.'));
             banner.className = 'alert-error concil-banner-ok';
             banner.classList.remove('hidden');
           }
         } catch (err) {
-          alert('Error Gmail lote: ' + err.message);
+          alert('Error Gmail/Bot lote: ' + err.message);
         } finally {
           btnBatchGmail.disabled = false;
-          btnBatchGmail.textContent = '📧 Pistas Gmail (Lote)';
+          btnBatchGmail.textContent = '🔎 Pistas Gmail + Bot (Lote)';
         }
       });
     }

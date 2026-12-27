@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261226a">
+  <link rel="stylesheet" href="intranet.css?v=20261226b">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -145,6 +145,7 @@
     <!-- VISTA 1: CARTERA Y MAPA GRAN CONCEPCIÓN -->
     <main id="view-cartera" class="main-container">
       <section id="ecosystem-status-bar" class="eco-bar" aria-label="Estado de integraciones del ecosistema GCO"></section>
+      <section id="cartera-semaforo-60s" class="semaforo-60s" aria-label="Semáforo Diario de 60 segundos"></section>
       <section class="kpi-strip" id="cartera-kpis"></section>
 
       <section id="cartera-priority-panel" class="panel-card" style="margin-bottom:16px;">
@@ -395,6 +396,7 @@
                   <p>Llaves de paso, tableros, red inerte y evacuación</p>
                 </div>
                 <div class="row-actions">
+                  <button type="button" id="btn-print-qr-salas" class="btn-ghost btn-sm" title="Lámina A4 recortable con códigos QR para salas técnicas y conserjería">🏷️ QRs Salas Técnicas</button>
                   <button type="button" id="btn-print-emergency-sheet" class="btn-ghost btn-sm" title="Lámina A4 para imprimir y plastificar en conserjería">🖨️ Lámina Emergencia A4</button>
                   <button type="button" id="btn-edit-critical" class="btn-ghost btn-sm">✏️ Editar</button>
                 </div>
@@ -597,6 +599,17 @@
               </div>
               <div id="lguc-garantias-view"></div>
             </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>📑 Control de Contratos y Preavisos (60–90 días)</h2>
+                  <p>Proveedores, administración, mantenciones y alertas automáticas antes de renovación</p>
+                </div>
+                <button type="button" id="btn-add-contrato" class="btn-emerald btn-sm">+ Agregar Contrato</button>
+              </div>
+              <div id="contratos-list" class="ops-list"></div>
+            </div>
           </div>
 
           <div id="ficha-ops-panel" class="panel-card"></div>
@@ -653,6 +666,7 @@
                 </div>
                 <div class="row-actions">
                   <button type="button" id="btn-open-orders-triage" class="btn-ghost btn-sm">🧰 Triaje Órdenes</button>
+                  <button type="button" id="btn-ops-print-qr-salas" class="btn-ghost btn-sm">🏷️ QRs Salas</button>
                   <button type="button" id="btn-scan-gmail-pdfs" class="btn-emerald btn-sm">📥 Escanear PDFs Gmail</button>
                   <a href="../app/" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Abrir GCO App ↗</a>
                 </div>
@@ -863,7 +877,7 @@
                 📂 2. Subir Cartola Bancaria y Cruzar
                 <input type="file" id="input-cartola-file" accept=".xlsx,.xls,.csv" class="hidden">
               </label>
-              <button type="button" id="btn-concil-batch-gmail" class="btn-ghost btn-sm" disabled title="Busca en Gmail comprobantes de las filas en amarillo o rojo (0 cuota CF)">📧 Pistas Gmail (Lote)</button>
+              <button type="button" id="btn-concil-batch-gmail" class="btn-ghost btn-sm" disabled title="Busca en Gmail y Bot WhatsApp comprobantes de las filas en amarillo o rojo (0 cuota CF)">🔎 Pistas Gmail + Bot (Lote)</button>
               <button type="button" id="btn-cf-export-xlsx" class="btn-ghost btn-sm" disabled>📥 Excel Masivo CF (.xlsx)</button>
               <button type="button" id="btn-cf-export-csv" class="btn-ghost btn-sm" disabled>📄 CSV CF (.csv)</button>
               <button type="button" id="btn-cf-mark-loaded" class="btn-ghost btn-sm" disabled title="Registra los pagos seleccionados como ya cargados en CF_Log_Pagos tras subir el Excel/CSV masivo o digitar 1 a 1">✓ Marcar Cargados</button>
@@ -1030,7 +1044,7 @@
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
-  <script src="building3d.js?v=20261226b"></script>
-  <script src="intranet.js?v=20261226e"></script>
+  <script src="building3d.js?v=20261226c"></script>
+  <script src="intranet.js?v=20261226f"></script>
 </body>
 </html>

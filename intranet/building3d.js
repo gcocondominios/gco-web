@@ -986,7 +986,7 @@
     return 1 <= maxRank ? 1 : maxRank;
   }
 
-  function layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, rank, isDonFelipe) {
+  function layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, rank, isDonFelipe, isVistaPlaza) {
     var placements = [];
     var habs = [];
     var bods = [];
@@ -998,6 +998,25 @@
       else if (k === 'estac') estacs.push(u);
       else habs.push(u);
     });
+
+    if (isVistaPlaza && rank >= 1 && rank <= 7 && habs.length >= 6 && habs.length <= 8) {
+      // Vista Plaza: 2 columnas limpias (4 poniente / 4 oriente) dejando pasillo central + 2 ascensores Setman despejados
+      var vpRowsZ = [-4.9, -1.75, 1.75, 4.9];
+      for (var vpi = 0; vpi < habs.length; vpi++) {
+        var isWest = vpi % 2 === 0;
+        var rowIdx = Math.floor(vpi / 2);
+        placements.push({
+          unit: habs[vpi],
+          kind: classifyUnitKind(habs[vpi]),
+          x: isWest ? -2.95 : 2.95,
+          z: vpRowsZ[rowIdx % 4],
+          w: 3.1,
+          d: 2.45,
+          facing: isWest ? -1 : 1,
+        });
+      }
+      return placements;
+    }
 
     if (isDonFelipe && rank >= 3 && habs.length === 10) {
       // Planta real en "H" perpendicular a Av. Bernardo O'Higgins 1142 (slab 9.8 x 14.8)
@@ -1565,46 +1584,121 @@
         targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
       });
     } else if (isVistaPlaza) {
-      // Edificio Vista Plaza — Av. O'Higgins 1764, Obispo San Miguel & Pasaje Arauco (Plano L-2)
+      // Edificio Vista Plaza — Av. O'Higgins 1764, Chiguayante (calibrado con fotos reales: Pórtico 1764 + Araucaria + Paseo + Escultura; Piscina vive en Piso 8 Azotea)
       var vpLot = new THREE.Mesh(
-        new THREE.BoxGeometry(25, 0.08, 18),
+        new THREE.BoxGeometry(26, 0.08, 30),
         new THREE.MeshStandardMaterial({ color: 0x0d231a, roughness: 0.9, transparent: true, opacity: 0.72 })
       );
-      vpLot.position.set(0, -0.05, 0.4);
+      vpLot.position.set(0, -0.05, 0.2);
       vpLot.receiveShadow = true;
       targetGroup.add(vpLot);
 
-      // Av. O'Higgins (north front)
+      var vpExtWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42 });
+      var vpExtStone = new THREE.MeshStandardMaterial({ color: 0xc8b79f, roughness: 0.85 });
+      var vpExtGlass = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, transparent: true, opacity: 0.48, depthWrite: false });
+
+      // Av. O'Higgins 1764 (north front)
       var vpNorth = new THREE.Mesh(
-        new THREE.PlaneGeometry(25, 2.8),
+        new THREE.PlaneGeometry(26, 3.2),
         new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
       );
       vpNorth.rotation.x = -Math.PI / 2;
-      vpNorth.position.set(0, -0.01, -7.2);
+      vpNorth.position.set(0, 0.01, -12.6);
       targetGroup.add(vpNorth);
-      targetGroup.add(createMicroLabel("Av. O'Higgins 1764", 0, 1.35, -7.2, '#94a3b8'));
+      targetGroup.add(createMicroLabel("Av. O'Higgins 1764", 0, 1.4, -12.6, '#94a3b8'));
+
+      // Pórtico de acceso blanco 1764 + caseta vidriada + portón vehicular en línea de calle
+      var vpPortBeam = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.36, 1.3), vpExtWhite);
+      vpPortBeam.position.set(-0.2, 2.05, -10.8);
+      vpPortBeam.userData = {
+        type: 'mep',
+        title: '🚪 Pórtico de Acceso Av. O\'Higgins 1764',
+        subtitle: 'Edificio Vista Plaza · Chiguayante',
+        detail: 'Marco blanco horizontal en línea de calle · Acceso peatonal y vehicular',
+      };
+      targetGroup.add(vpPortBeam);
+      interactiveMeshes.push(vpPortBeam);
+      [-3.55, 0.85, 3.25].forEach(function (px) {
+        var col = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.05, 0.55), px === -3.55 ? vpExtStone : vpExtWhite);
+        col.position.set(px, 1.02, -10.8);
+        targetGroup.add(col);
+      });
+      var vpGateBox = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.8, 0.25), vpExtGlass);
+      vpGateBox.position.set(-1.35, 0.92, -10.8);
+      targetGroup.add(vpGateBox);
+      targetGroup.add(createMicroLabel('Pórtico 1764', -0.2, 2.8, -10.8, '#f8fafc'));
+
+      // Gran Araucaria monumental junto al pilar 1764 (poniente)
+      var araucaria = createTreeMesh(-5.6, 0.02, -10.2, 2.0);
+      araucaria.userData = {
+        type: 'mep',
+        title: '🌲 Araucaria 1764',
+        subtitle: 'Acceso principal Av. O\'Higgins',
+        detail: 'Árbol emblemático del antejardín poniente junto al pórtico blanco',
+      };
+      targetGroup.add(araucaria);
+      interactiveMeshes.push(araucaria);
+      targetGroup.add(createMicroLabel('Araucaria 1764', -5.6, 4.4, -10.2, '#86efac'));
+
+      // Paseo peatonal adoquinado flanqueado por muros blancos horizontales y jardines verdes
+      var vpWalk = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 0.09, 4.6),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 })
+      );
+      vpWalk.position.set(0, 0.02, -8.5);
+      targetGroup.add(vpWalk);
+      [-3.1, 3.1].forEach(function (wx) {
+        var lowWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.05, 4.8), vpExtWhite);
+        lowWall.position.set(wx, 0.52, -8.5);
+        targetGroup.add(lowWall);
+        var lawn = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.2, 4.4),
+          new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.92 })
+        );
+        lawn.rotation.x = -Math.PI / 2;
+        lawn.position.set(wx > 0 ? 2.1 : -2.1, 0.03, -8.5);
+        targetGroup.add(lawn);
+      });
+
+      // Escultura clásica sobre pedestal cuadrado blanco frente al edificio
+      var ped = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.78, 0.95), vpExtWhite);
+      ped.position.set(1.9, 0.4, -8.4);
+      targetGroup.add(ped);
+      var statue = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.22, 0.34, 0.88, 10),
+        new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.55, roughness: 0.4 })
+      );
+      statue.position.set(1.9, 1.2, -8.4);
+      statue.userData = {
+        type: 'mep',
+        title: '🗿 Escultura Acceso Vista Plaza',
+        subtitle: 'Patio de acceso peatonal',
+        detail: 'Pedestal blanco cuadrado en jardín frontal antes de conserjería',
+      };
+      targetGroup.add(statue);
+      interactiveMeshes.push(statue);
 
       // Calle Obispo San Miguel (west side, vehicular access to P-1)
       var vpWest = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.6, 18),
+        new THREE.PlaneGeometry(2.6, 26),
         new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
       );
       vpWest.rotation.x = -Math.PI / 2;
-      vpWest.position.set(-11.2, -0.01, 0.4);
+      vpWest.position.set(-11.4, -0.01, 0.2);
       targetGroup.add(vpWest);
-      targetGroup.add(createMicroLabel('Obispo San Miguel (Acceso P-1)', -11.2, 1.35, 0.4, '#94a3b8'));
+      targetGroup.add(createMicroLabel('Obispo San Miguel (Acceso P-1)', -11.4, 1.35, 0.4, '#94a3b8'));
 
       // Pasaje Arauco (east side) + Highlighted conifer tree (municipal pruning letter 22/10/2026)
       var vpEast = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.2, 18),
+        new THREE.PlaneGeometry(2.2, 26),
         new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9 })
       );
       vpEast.rotation.x = -Math.PI / 2;
-      vpEast.position.set(11.3, -0.01, 0.4);
+      vpEast.position.set(11.4, -0.01, 0.2);
       targetGroup.add(vpEast);
-      targetGroup.add(createMicroLabel('Pasaje Arauco', 11.3, 1.35, 2.2, '#cbd5e1'));
+      targetGroup.add(createMicroLabel('Pasaje Arauco', 11.4, 1.35, 2.2, '#cbd5e1'));
 
-      var araucoTree = createTreeMesh(10.8, 0.02, -3.2, 1.55);
+      var araucoTree = createTreeMesh(10.6, 0.02, -4.2, 1.55);
       araucoTree.userData = {
         type: 'mep',
         title: '🌲 Árbol Conífero Pasaje Arauco (Alerta)',
@@ -1613,55 +1707,33 @@
       };
       targetGroup.add(araucoTree);
       interactiveMeshes.push(araucoTree);
-      targetGroup.add(createMicroLabel('Arbol Poda Mun.', 10.8, 3.6, -3.2, '#f59e0b'));
+      targetGroup.add(createMicroLabel('Arbol Poda Mun.', 10.6, 3.6, -4.2, '#f59e0b'));
 
-      // Piscina Exterior (front-east courtyard)
-      var poolDeck = new THREE.Mesh(
-        new THREE.BoxGeometry(6.8, 0.10, 4.1),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 })
-      );
-      poolDeck.position.set(5.4, 0.01, 6.2);
-      targetGroup.add(poolDeck);
-      var poolWater = new THREE.Mesh(
-        new THREE.BoxGeometry(5.3, 0.12, 2.8),
-        new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.35, transparent: true, opacity: 0.85, roughness: 0.15 })
-      );
-      poolWater.position.set(5.4, 0.06, 6.2);
-      poolWater.userData = {
-        type: 'mep',
-        title: '🏊 Piscina Exterior',
-        subtitle: 'Vista Plaza · Horario 10:00 a 21:30 hrs',
-        detail: 'Máx. 2 visitas/depto · Prohibido mascotas, pelotas, inflables y parlantes',
-      };
-      targetGroup.add(poolWater);
-      interactiveMeshes.push(poolWater);
-      targetGroup.add(createMicroLabel('Piscina', 5.4, 1.5, 6.2, '#38bdf8'));
-
-      // Patio de Mascotas (south-west courtyard)
+      // Patio de Mascotas (south-west green courtyard)
       var petYard = new THREE.Mesh(
-        new THREE.BoxGeometry(5.4, 0.08, 3.6),
+        new THREE.BoxGeometry(5.6, 0.08, 3.6),
         new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.9 })
       );
-      petYard.position.set(-5.8, 0.01, 6.2);
+      petYard.position.set(-4.2, 0.01, 10.2);
       petYard.userData = {
         type: 'mep',
         title: '🐾 Patio de Mascotas',
-        subtitle: 'Vista Plaza · Piso 1',
-        detail: 'Uso libre limpiando deposiciones · Prohibido mascotas en Piso 8, Gimnasio y Piscina',
+        subtitle: 'Vista Plaza · Patio Sur Piso 1',
+        detail: 'Uso libre limpiando deposiciones · Prohibido mascotas en Piso 8 (Piscina/Cooking Center) y Gimnasio',
       };
       targetGroup.add(petYard);
       interactiveMeshes.push(petYard);
-      targetGroup.add(createMicroLabel('Patio Mascotas', -5.8, 1.5, 6.2, '#86efac'));
+      targetGroup.add(createMicroLabel('Patio Mascotas', -4.2, 1.5, 10.2, '#86efac'));
 
-      // Visitor parking bays
-      for (var vpx = -1.6; vpx <= 1.6; vpx += 1.6) {
+      // Visitor parking bays (south-east)
+      for (var vpx = 1.6; vpx <= 6.4; vpx += 1.6) {
         var vpb = createParkingBayMesh(1.3, 1.95, null, stallTexDefault, 0);
-        vpb.group.position.set(vpx, 0.03, 6.2);
+        vpb.group.position.set(vpx, 0.03, 10.2);
         targetGroup.add(vpb.group);
       }
 
-      targetMepGroup.add(createSafetyRingMesh(0, 0.42, 3.6, 1.25, 'Zona Seguridad VP', 'Punto reunión exterior Vista Plaza'));
-      [[-8.5, -5.8], [0, -5.8], [8.5, -5.8], [-3.2, 5.4], [1.8, 5.4]].forEach(function (pt) {
+      targetMepGroup.add(createSafetyRingMesh(0, 0.42, -9.8, 1.25, 'Zona Seguridad VP', 'Punto reunión acceso Av. O\'Higgins 1764'));
+      [[-8.5, -10.2], [8.5, -10.2], [-6.8, 9.2], [7.8, 9.2]].forEach(function (pt) {
         targetGroup.add(createLampPostMesh(pt[0], 0.02, pt[1]));
       });
     } else if (isDonFelipe) {
@@ -1973,13 +2045,19 @@
     }
 
     var towerStats = {};
-    var slabWidthDefault = isDonFelipe ? 9.8 : (multiTower || isAnibal ? 14.4 : 13.8);
-    var slabDepthDefault = isDonFelipe ? 14.8 : (multiTower || isAnibal ? 5.6 : 5.8);
+    var slabWidthDefault = isDonFelipe ? 9.8 : (isVistaPlaza ? 10.6 : (multiTower || isAnibal ? 14.4 : 13.8));
+    var slabDepthDefault = isDonFelipe ? 14.8 : (isVistaPlaza ? 14.4 : (multiTower || isAnibal ? 5.6 : 5.8));
 
     // Materiales compartidos fachada real Don Felipe (ladrillo terracota + balcones blancos + franja vidriada)
     var dfBrickMat = isDonFelipe ? new THREE.MeshStandardMaterial({ color: 0xb85237, roughness: 0.82 }) : null;
     var dfWhiteMat = isDonFelipe ? new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 }) : null;
     var dfGlassMat = isDonFelipe ? new THREE.MeshStandardMaterial({ color: 0x1e3a5f, transparent: true, opacity: 0.42, depthWrite: false }) : null;
+
+    // Materiales compartidos fachada real Vista Plaza (piedra laja beige + cintas blancas zig-zag + barandas vidrio + deck madera)
+    var vpStoneMat = isVistaPlaza ? new THREE.MeshStandardMaterial({ color: 0xc8b79f, roughness: 0.85 }) : null;
+    var vpWhiteMat = isVistaPlaza ? new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.40 }) : null;
+    var vpGlassRailMat = isVistaPlaza ? new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.26, depthWrite: false }) : null;
+    var vpWoodMat = isVistaPlaza ? new THREE.MeshStandardMaterial({ color: 0x9a6b3e, roughness: 0.78 }) : null;
 
     rankedItems.forEach(function (item) {
       if (item.ext) return;
@@ -2115,7 +2193,35 @@
         }
       }
 
-      var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, item.rank, isDonFelipe);
+      // Fachada real Vista Plaza (fotos Av. O'Higgins 1764): cintas blancas en zig-zag + piedra laja beige + barandas vidrio
+      if (isVistaPlaza && item.rank >= 1 && item.rank <= 7) {
+        var bandN = new THREE.Mesh(new THREE.BoxGeometry(slabW + 0.55, 0.24, 0.28), vpWhiteMat);
+        bandN.position.set(0, slabH / 2 + 0.08, -slabD / 2 - 0.2);
+        floorGroup.add(bandN);
+        var bandS = new THREE.Mesh(new THREE.BoxGeometry(slabW + 0.55, 0.24, 0.28), vpWhiteMat);
+        bandS.position.set(0, slabH / 2 + 0.08, slabD / 2 + 0.2);
+        floorGroup.add(bandS);
+        // Enlace vertical alternado en zig-zag piso a piso (par izquierda / impar derecha)
+        var zigSide = (item.rank % 2 === 0) ? -1 : 1;
+        var zigN = new THREE.Mesh(new THREE.BoxGeometry(0.42, BASE_GAP, 0.34), vpWhiteMat);
+        zigN.position.set(zigSide * (slabW / 2 + 0.14), BASE_GAP / 2, -slabD / 2 - 0.16);
+        floorGroup.add(zigN);
+        var zigS = new THREE.Mesh(new THREE.BoxGeometry(0.42, BASE_GAP, 0.34), vpWhiteMat);
+        zigS.position.set(-zigSide * (slabW / 2 + 0.14), BASE_GAP / 2, slabD / 2 + 0.16);
+        floorGroup.add(zigS);
+        // Paños verticales piedra laja beige/arena en fachada norte y laterales
+        [[-2.1, -slabD / 2], [2.1, -slabD / 2], [-slabW / 2, -2.5], [slabW / 2, -2.5], [-slabW / 2, 2.5], [slabW / 2, 2.5]].forEach(function (sp) {
+          var stP = new THREE.Mesh(new THREE.BoxGeometry(0.85, BASE_GAP * 0.94, 0.28), vpStoneMat);
+          stP.position.set(sp[0], BASE_GAP / 2, sp[1]);
+          floorGroup.add(stP);
+        });
+        // Baranda vidrio transparente en balcones norte
+        var railN = new THREE.Mesh(new THREE.BoxGeometry(slabW * 0.88, 0.38, 0.06), vpGlassRailMat);
+        railN.position.set(0, slabH / 2 + 0.38, -slabD / 2 - 0.22);
+        floorGroup.add(railN);
+      }
+
+      var placements = layoutUnitsArchitectural(units, slabW, slabD, isMontemare, isAnibal, item.rank, isDonFelipe, isVistaPlaza);
       placements.forEach(function (pl) {
         if (pl.isServiceBlock) {
           var svcMesh = new THREE.Mesh(
@@ -2272,35 +2378,62 @@
         mepFloorGroups.push(p3Mep);
       }
 
-      // Vista Plaza MEP & Amenities (Plano L-2 + Hidroclima + SIMETEC + Postventa)
+      // Vista Plaza MEP & Amenities (huella real 10.6 x 14.4 · Piscina Panorámica + Cooking Center en Piso 8 Azotea)
       if (isVistaPlaza) {
         var vpMep = new THREE.Group();
         vpMep.visible = !!camState.showMep;
         if (item.rank === 8) {
-          var ccBox = new THREE.Mesh(
-            new THREE.BoxGeometry(5.6, 1.05, 3.2),
-            new THREE.MeshStandardMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.34, depthWrite: false })
+          // Deck de madera + Piscina Panorámica en la mitad norte de Piso 8
+          var p8Deck = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.14, 5.2), vpWoodMat);
+          p8Deck.position.set(0, slabH / 2 + 0.07, -3.5);
+          vpMep.add(p8Deck);
+          var p8Pool = new THREE.Mesh(
+            new THREE.BoxGeometry(4.8, 0.18, 2.8),
+            new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.42, transparent: true, opacity: 0.88, roughness: 0.15 })
           );
-          ccBox.position.set(0, slabH / 2 + 0.56, 0);
+          p8Pool.position.set(0, slabH / 2 + 0.16, -3.5);
+          p8Pool.userData = {
+            type: 'mep',
+            title: '🏊 Piscina Panorámica Azotea (Piso 8)',
+            subtitle: 'Horario 10:00 a 21:30 hrs · Máx. 2 visitas/depto',
+            detail: 'Deck de madera y baranda vidrio · Prohibido mascotas, pelotas, inflables y parlantes',
+          };
+          vpMep.add(p8Pool);
+          interactiveMeshes.push(p8Pool);
+          vpMep.add(createMicroLabel('Piscina Panoramica P8', 0, slabH / 2 + 1.5, -3.5, '#38bdf8'));
+
+          // Cooking Center / Salón Multiuso revestido en piedra beige en la mitad sur de Piso 8
+          var ccBox = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.35, 3.8), vpStoneMat);
+          ccBox.position.set(0, slabH / 2 + 0.68, 3.2);
           ccBox.add(new THREE.LineSegments(
-            new THREE.EdgesGeometry(new THREE.BoxGeometry(5.6, 1.05, 3.2)),
+            new THREE.EdgesGeometry(new THREE.BoxGeometry(5.8, 1.35, 3.8)),
             new THREE.LineBasicMaterial({ color: 0xfde68a })
           ));
           ccBox.userData = {
             type: 'mep',
             title: '🍳 Cooking Center / Salón Multiuso (Piso 8)',
             subtitle: 'Arriendo $30.000 · Garantía $150.000 · Máx. 20 personas',
-            detail: 'Sin DJ ni amplificación · Prohibido ingreso de mascotas en todo el Piso 8',
+            detail: 'Ventanal panorámico · Sin DJ ni amplificación · Prohibido ingreso de mascotas en todo P8',
           };
           vpMep.add(ccBox);
           interactiveMeshes.push(ccBox);
-          vpMep.add(createMicroLabel('Cooking Center P8 ($30k)', 0, slabH / 2 + 1.68, 0, '#fde68a'));
+          var ccWin = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.95, 0.1), vpGlassRailMat);
+          ccWin.position.set(0, slabH / 2 + 0.72, 1.28);
+          vpMep.add(ccWin);
+          vpMep.add(createMicroLabel('Cooking Center P8 ($30k)', 0, slabH / 2 + 2.0, 3.2, '#fde68a'));
+
+          // Baranda vidrio perimetral azotea P8
+          [[slabW, 0.45, 0.08, 0, -slabD / 2], [slabW, 0.45, 0.08, 0, slabD / 2], [0.08, 0.45, slabD, -slabW / 2, 0], [0.08, 0.45, slabD, slabW / 2, 0]].forEach(function (rb) {
+            var rMesh = new THREE.Mesh(new THREE.BoxGeometry(rb[0], rb[1], rb[2]), vpGlassRailMat);
+            rMesh.position.set(rb[3], slabH / 2 + 0.35, rb[4]);
+            vpMep.add(rMesh);
+          });
         } else if (item.rank === 1) {
           var gymBox = new THREE.Mesh(
-            new THREE.BoxGeometry(2.5, 0.8, 1.6),
+            new THREE.BoxGeometry(2.6, 0.8, 1.8),
             new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, depthWrite: false })
           );
-          gymBox.position.set(-4.3, slabH / 2 + 0.42, 1.85);
+          gymBox.position.set(-2.6, slabH / 2 + 0.42, 3.6);
           gymBox.userData = {
             type: 'mep',
             title: '🏋️ Gimnasio (Piso 1)',
@@ -2309,17 +2442,17 @@
           };
           vpMep.add(gymBox);
           interactiveMeshes.push(gymBox);
-          vpMep.add(createMicroLabel('Gimnasio', -4.3, slabH / 2 + 1.35, 1.85, '#7dd3fc'));
+          vpMep.add(createMicroLabel('Gimnasio', -2.6, slabH / 2 + 1.35, 3.6, '#7dd3fc'));
 
-          vpMep.add(createMeterBankRoom3D(-1.95, slabH / 2, 1.85, 'Vista Plaza · P1 (Ducto Gas / Medidores)', 'ALERTA SIMETEC 18/12/2026: falta abertura ventilación 100 cm² en nivel 1 y losa piso 2'));
-          vpMep.add(createTgeCabinet3D(-0.55, slabH / 2, 1.85, 'Vista Plaza · P1 (Sala Eléctrica / TGE)', 'ITO MEGA.ELECTRIC aprobado para supervisar trabajos IAVB'));
-          vpMep.add(createTrashRoom3D(1.35, slabH / 2, 1.85, 'Vista Plaza · P1 (Sala de Basura)', 'Descarga vertical de ducto de basura'));
+          vpMep.add(createMeterBankRoom3D(-2.0, slabH / 2, -0.2, 'Vista Plaza · P1 (Ducto Gas / Medidores)', 'ALERTA SIMETEC 18/12/2026: falta abertura ventilación 100 cm² en nivel 1 y losa piso 2'));
+          vpMep.add(createTgeCabinet3D(-0.4, slabH / 2, -0.2, 'Vista Plaza · P1 (Sala Eléctrica / TGE)', 'ITO MEGA.ELECTRIC aprobado para supervisar trabajos IAVB'));
+          vpMep.add(createTrashRoom3D(1.9, slabH / 2, -0.2, 'Vista Plaza · P1 (Sala de Basura)', 'Descarga vertical de ducto de basura'));
 
           var lavBox = new THREE.Mesh(
-            new THREE.BoxGeometry(2.2, 0.8, 1.5),
+            new THREE.BoxGeometry(2.5, 0.8, 1.8),
             new THREE.MeshStandardMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.28, depthWrite: false })
           );
-          lavBox.position.set(4.1, slabH / 2 + 0.42, 1.85);
+          lavBox.position.set(2.6, slabH / 2 + 0.42, 3.6);
           lavBox.userData = {
             type: 'mep',
             title: '🧺 Lavandería Lavafull',
@@ -2328,18 +2461,18 @@
           };
           vpMep.add(lavBox);
           interactiveMeshes.push(lavBox);
-          vpMep.add(createMicroLabel('Lavanderia Lavafull', 4.1, slabH / 2 + 1.35, 1.85, '#c4b5fd'));
+          vpMep.add(createMicroLabel('Lavanderia Lavafull', 2.6, slabH / 2 + 1.35, 3.6, '#c4b5fd'));
         } else if (item.rank === -1) {
-          vpMep.add(createGenerator3D(-3.4, slabH / 2, 1.4));
-          vpMep.add(createMicroLabel('Generador (H-12 Filtracion)', -3.4, slabH / 2 + 1.75, 1.4, '#f59e0b'));
-          vpMep.add(createTgeCabinet3D(2.2, slabH / 2, 1.6, 'Vista Plaza · P-1 (Tablero Sentinas)', 'Comanda pozos sentinas N62 y N32 (falta rotulación de tapas)'));
+          vpMep.add(createGenerator3D(-2.4, slabH / 2, -3.8));
+          vpMep.add(createMicroLabel('Generador (H-12 Filtracion)', -2.4, slabH / 2 + 1.75, -3.8, '#f59e0b'));
+          vpMep.add(createTgeCabinet3D(2.4, slabH / 2, -3.8, 'Vista Plaza · P-1 (Tablero Sentinas)', 'Comanda pozos sentinas N62 y N32 (falta rotulación de tapas)'));
         } else if (item.rank === -2) {
           vpMep.add(createPumpRoom3D({
-            x: -3.6,
+            x: -1.8,
             y: slabH / 2,
-            z: 1.4,
-            w: 4.4,
-            d: 2.35,
+            z: -3.6,
+            w: 4.6,
+            d: 2.5,
             h: 1.25,
             pumpCount: 3,
             tankCount: 2,
@@ -2624,7 +2757,7 @@
       : (isAnibal
         ? '4 bombas + Generador + Red Seca'
         : (isVistaPlaza
-          ? '3 bombas + Generador + Piscina + Cooking Center P8'
+          ? '7p piedra/cintas blancas zig-zag + Piscina & Cooking Center P8 + 3 bombas + Generador · Calibrado c/ fotos reales'
           : (isDonFelipe ? 'Torre 24p ladrillo/balcones blancos · 4 ascensores Roca + Calderas + Generador Emaresa + 3 bombas · Calibrado c/ fotos reales' : 'Seguridad MEP')));
     updateHud(
       (towerCount >= 2 ? towerCount + ' Torres · ' : '') +
