@@ -14,7 +14,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="intranet.css?v=20261227a">
+  <link rel="stylesheet" href="intranet.css?v=20261227b">
 </head>
 <body>
   <!-- PANTALLA DE LOGIN PRIVADO (SOLO ADMIN) -->
@@ -340,6 +340,7 @@
                 <button type="button" class="seg-btn active" data-layer="unidades">Unidades</button>
                 <button type="button" class="seg-btn" data-layer="morosidad">Morosidad</button>
                 <button type="button" class="seg-btn" data-layer="gc">Gasto Común</button>
+                <button type="button" class="seg-btn" data-layer="agua">🔥 Agua Caldera</button>
                 <button type="button" class="seg-btn" data-layer="planos">Planos</button>
                 <button type="button" class="seg-btn" data-layer="equipos">Equipos</button>
               </div>
@@ -360,6 +361,8 @@
                 <span class="muted-text">(Solo N° unidad)</span>
               </div>
             </div>
+
+            <div id="agua-top-strip" class="agua-top-strip hidden"></div>
 
             <div class="view-mode-bar">
               <div class="segmented" id="building-view-mode">
@@ -1059,7 +1062,7 @@
 
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
   <script src="../app/qrcode.min.js?v=20261215k"></script>
-  <script src="building3d.js?v=20261226c"></script>
+  <script src="building3d.js?v=20261227a"></script>
   <script src="intranet.js?v=20261227b"></script>
 </body>
 </html>

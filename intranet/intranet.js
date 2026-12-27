@@ -98,6 +98,7 @@
     medAlertTab: 'trabados',
     medSelectedUnit: '',
     timelinePeriod: '',
+    aguaTimelinePeriod: '__AVG__',
     timelineTimer: null,
     asambleaSlide: 0,
     quorumPresentMap: {},
@@ -3218,6 +3219,49 @@
     return parts.length > 0 ? parts.join(' · ') : ((units || []).length + ' unid.');
   }
 
+  function buildMedidoresViewMap(g, activeAguaPer) {
+    const med = g && g.finanzasGC && g.finanzasGC.medidores;
+    if (!med || !Array.isArray(med.unidades) || med.unidades.length === 0) {
+      return { hasData: false, map: {}, maxM3: 0, meses: [], periodLabel: '', topUnits: [], activePer: '__AVG__' };
+    }
+    const meses = Array.isArray(med.meses) ? med.meses : [];
+    const reqPer = activeAguaPer || '__AVG__';
+    const mIdx = reqPer === '__AVG__' ? -1 : meses.findIndex((m) => m.p === reqPer);
+    const useAvg = mIdx < 0;
+    const periodLabel = useAvg ? ('Prom. ' + meses.length + 'm') : String(meses[mIdx].p);
+    const map = {};
+    let maxM3 = 0;
+    const ranked = [];
+    med.unidades.forEach((u) => {
+      const k = extractUnitFinKey(u.u);
+      if (!k) return;
+      const val = useAvg ? Number(u.avg || 0) : Number((Array.isArray(u.h) ? u.h[mIdx] : 0) || 0);
+      const entry = {
+        u: String(u.u || ''),
+        key: k,
+        val: Math.round(val * 10) / 10,
+        avg: Number(u.avg || 0),
+        s26: Number(u.s26 || 0),
+        zc: Number(u.zc || 0),
+        st: String(u.st || 'ok'),
+        piso: Number(u.p || 0),
+      };
+      map[k] = entry;
+      if (entry.val > maxM3) maxM3 = entry.val;
+      if (entry.st !== 'sin_uso' && entry.val > 0) ranked.push(entry);
+    });
+    ranked.sort((a, b) => b.val - a.val);
+    return {
+      hasData: true,
+      map,
+      maxM3: Math.max(maxM3, 1),
+      meses,
+      periodLabel,
+      topUnits: ranked.slice(0, 8),
+      activePer: useAvg ? '__AVG__' : meses[mIdx].p,
+    };
+  }
+
   function renderTabEdificio() {
     const g = getCurrentGemelo();
     const niveles = g.nivelesUnidades || [];
@@ -3226,6 +3270,8 @@
     const finMeses = (g.finanzasGC && g.finanzasGC.meses) || [];
     const finMap = getFinUnitMap(g);
     const isFinLayer = (state.activeLayer === 'morosidad' || state.activeLayer === 'gc');
+    const isAguaLayer = state.activeLayer === 'agua';
+    const medView = buildMedidoresViewMap(g, state.aguaTimelinePeriod || '__AVG__');
 
     const towers = Array.from(new Set(niveles.map((n) => n.torre).filter(Boolean)));
     if (towerBar) {
@@ -3257,7 +3303,14 @@
     }
 
     const tlBar = $('timeline-bar');
-    if (isFinLayer && finMeses.length > 0) {
+    const aguaStrip = $('agua-top-strip');
+    if (isAguaLayer && medView.hasData) {
+      tlBar.classList.remove('hidden');
+      const selTl = $('select-timeline-month');
+      selTl.innerHTML = '<option value="__AVG__">🔥 Promedio Histórico (' + medView.meses.length + 'm)</option>' +
+        medView.meses.map((m) => '<option value="' + esc(m.p) + '">' + esc(m.p + ' · ' + (m.m3 || 0) + ' m³' + (m.parcial ? ' (parcial)' : '')) + '</option>').join('');
+      selTl.value = medView.activePer;
+    } else if (isFinLayer && finMeses.length > 0) {
       tlBar.classList.remove('hidden');
       const selTl = $('select-timeline-month');
       selTl.innerHTML = finMeses.map((m) => '<option value="' + esc(m.periodo) + '">' + esc(m.etiqueta || m.periodo) + '</option>').join('');
@@ -3268,6 +3321,41 @@
         clearInterval(state.timelineTimer);
         state.timelineTimer = null;
         $('btn-play-timeline').textContent = '▶ Reproducir';
+      }
+    }
+    if (aguaStrip) {
+      if (isAguaLayer) {
+        aguaStrip.classList.remove('hidden');
+        if (!medView.hasData) {
+          aguaStrip.innerHTML = '<div class="agua-legend"><strong>🔥 Agua Caldera:</strong> Esta comunidad aún no tiene lecturas individuales de medidores cargadas (disponible en Edificio Don Felipe con 36 meses históricos).</div>';
+        } else {
+          const pillsHtml = medView.topUnits.map((tu) => (
+            '<button type="button" class="chip-btn agua-pill-hot" data-agua-unit="' + esc(tu.u) + '" title="Ir al piso de ' + esc(tu.u) + '">🔥 ' + esc(tu.u) + ' · ' + tu.val.toFixed(1) + ' m³</button>'
+          )).join('');
+          aguaStrip.innerHTML =
+            '<div class="agua-legend">' +
+              '<strong>🔥 Mapa Térmico Caldera (' + esc(medView.periodLabel) + '):</strong>' +
+              '<span><i class="dot" style="background:#FF3B1F"></i> Alto (≥6 m³)</span>' +
+              '<span><i class="dot" style="background:#F59E0B"></i> Medio (3.5–5.9)</span>' +
+              '<span><i class="dot" style="background:#06B6D4"></i> Normal</span>' +
+              '<span><i class="dot" style="background:#1E3A5F"></i> 0 m³</span>' +
+              '<span><i class="dot" style="background:#818CF8"></i> Trabado</span>' +
+            '</div>' +
+            '<div class="agua-top-pills"><span class="muted-text" style="font-size:0.73rem;">Top 8 mayor consumo:</span>' + pillsHtml + '</div>';
+          aguaStrip.querySelectorAll('[data-agua-unit]').forEach((b) => {
+            b.onclick = () => {
+              const targetKey = extractUnitFinKey(b.getAttribute('data-agua-unit'));
+              const foundNv = nivelesVisibles.find((n) => (n.unidades || []).some((u) => extractUnitFinKey(u.codigo) === targetKey));
+              if (foundNv) {
+                state.selectedLevel = foundNv.nivel;
+                renderTabEdificio();
+              }
+            };
+          });
+        }
+      } else {
+        aguaStrip.classList.add('hidden');
+        aguaStrip.innerHTML = '';
       }
     }
 
@@ -3303,7 +3391,7 @@
 
       if (use2d) {
         if (window.GcoBuilding3D) window.GcoBuilding3D.setActive(false);
-        renderBuilding2DBlueprint(g, currentNv, nivelesVisibles, finMap, activePer);
+        renderBuilding2DBlueprint(g, currentNv, nivelesVisibles, finMap, activePer, medView);
       } else if (use3d) {
         const initOk = window.GcoBuilding3D.init(stage3d, {
           onSelectLevel: (nivel) => {
@@ -3341,6 +3429,9 @@
             activeLayer: state.activeLayer,
             activePer: activePer,
             finMap: finMap,
+            medMap: medView.map,
+            medMaxM3: medView.maxM3,
+            medPeriodLabel: medView.periodLabel,
             planosAll: planosAll,
             equiposAll: equiposAll,
             criticalPoints: (g.emergenciasChecklist && g.emergenciasChecklist.puntosCriticos) || {},
@@ -3369,6 +3460,18 @@
         let badgeCls = 'badge-muted';
         if (state.activeLayer === 'unidades') {
           metricBadge = formatLevelUnitsSummary(units);
+        } else if (state.activeLayer === 'agua') {
+          let sumM3 = 0;
+          let hotCnt = 0;
+          units.forEach((u) => {
+            const me = medView.map[extractUnitFinKey(u.codigo)];
+            if (me) {
+              sumM3 += Number(me.val || 0);
+              if (me.val >= 6 || (medView.maxM3 > 0 && me.val / medView.maxM3 >= 0.68) || (me.st === 'alto' && me.val >= 5)) hotCnt++;
+            }
+          });
+          metricBadge = medView.hasData && sumM3 > 0 ? ('🔥 ' + sumM3.toFixed(1) + ' m³' + (hotCnt ? (' · ' + hotCnt + ' alto') : '')) : 'Sin lectura';
+          badgeCls = hotCnt > 0 ? 'badge-crit' : (sumM3 > 0 ? 'badge-warn' : 'badge-muted');
         } else if (state.activeLayer === 'morosidad' || state.activeLayer === 'gc') {
           let moraCnt = 0;
           let sumCobro = 0;
@@ -3412,13 +3515,13 @@
         });
       });
 
-      renderLevelDetail(currentNv, g);
+      renderLevelDetail(currentNv, g, medView);
     }
 
     renderCriticalPoints(g);
   }
 
-  function renderLevelDetail(nv, g) {
+  function renderLevelDetail(nv, g, medView) {
     const units = nv.unidades || [];
     const planosAll = (g.planos && g.planos.archivos) || [];
     const levelPlanos = planosAll.filter((p) => planMatchesNivel(p.nivel, nv.nivel));
@@ -3464,9 +3567,24 @@
           const d = norm(u.destino);
           const fu = finMap[extractUnitFinKey(u.codigo)];
           const h = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
+          const me = (medView && medView.map) ? medView.map[extractUnitFinKey(u.codigo)] : null;
           let cls = d.indexOf('oficina') !== -1 ? ' oficina' : (d.indexOf('bodega') !== -1 ? ' bodega' : (d.indexOf('estac') !== -1 ? ' estac' : ''));
           let extra = '';
-          if (fu) {
+          if (state.activeLayer === 'agua' && medView && medView.hasData && me) {
+            if (me.st === 'trabado' && me.val === 0) {
+              cls += ' agua-trabado';
+              extra = '<div style="margin-top:3px;font-size:0.74rem;color:#C7D2FE;">⚠️ Trabado (0 m³ · ' + me.zc + 'm)</div>';
+            } else if (me.val >= 6 || (medView.maxM3 > 0 && me.val / medView.maxM3 >= 0.68) || (me.st === 'alto' && me.val >= 5)) {
+              cls += ' agua-hot';
+              extra = '<div style="margin-top:3px;font-size:0.74rem;color:#FFEDD5;"><strong>🔥 ' + me.val.toFixed(1) + ' m³</strong> (Prom ' + me.avg.toFixed(1) + ')</div>';
+            } else if (me.val >= 3.5 || (medView.maxM3 > 0 && me.val / medView.maxM3 >= 0.38)) {
+              cls += ' agua-warm';
+              extra = '<div style="margin-top:3px;font-size:0.74rem;color:#FEF3C7;">🌡️ ' + me.val.toFixed(1) + ' m³ (Prom ' + me.avg.toFixed(1) + ')</div>';
+            } else {
+              cls += ' agua-cool';
+              extra = '<div style="margin-top:3px;font-size:0.74rem;color:#CFFAFE;">💧 ' + me.val.toFixed(1) + ' m³ (Prom ' + me.avg.toFixed(1) + ')</div>';
+            }
+          } else if (fu) {
             cls += ' clickable';
             if ((state.activeLayer === 'morosidad' || state.activeLayer === 'gc') && h) {
               const mora = hVal(h, 'mesesMora', 'mm');
@@ -3536,13 +3654,28 @@
     }
   }
 
-  function getBlueprint2dUnitStyle(u, fu, h, activeLayer, maxGc) {
+  function getBlueprint2dUnitStyle(u, fu, h, activeLayer, maxGc, medEntry, medMaxM3) {
     const dest = norm(u && u.destino);
     const isEstac = dest.indexOf('estac') !== -1;
     const isBod = dest.indexOf('bodega') !== -1;
     const isLocal = dest.indexOf('local') !== -1;
     const isSvc = dest.indexOf('servicio') !== -1 || dest.indexOf('comun') !== -1 || dest.indexOf('común') !== -1;
 
+    if (activeLayer === 'agua') {
+      if (isEstac || isBod) return { fill: 'rgba(30,41,59,0.45)', stroke: '#475569', text: '#94A3B8', label: isEstac ? 'Estac.' : 'Bodega' };
+      if (!medEntry) return { fill: 'rgba(51,65,85,0.45)', stroke: '#64748B', text: '#CBD5E1', label: 'Sin lect.' };
+      const v = Number(medEntry.val || 0);
+      if (medEntry.st === 'trabado' && v === 0) return { fill: 'rgba(99,102,241,0.45)', stroke: '#A5B4FC', text: '#EEF2FF', label: '⚠️ 0 m³' };
+      if (v <= 0) return { fill: 'rgba(30,58,95,0.55)', stroke: '#38BDF8', text: '#E0F2FE', label: '0.0 m³' };
+      const r = medMaxM3 > 0 ? (v / medMaxM3) : 0;
+      if (v >= 6 || r >= 0.68 || (medEntry.st === 'alto' && v >= 5)) {
+        return { fill: 'rgba(255,59,31,0.62)', stroke: '#FFA570', text: '#FFF7ED', label: '🔥 ' + v.toFixed(1) + ' m³', hot: true };
+      }
+      if (v >= 3.5 || r >= 0.38) {
+        return { fill: 'rgba(245,158,11,0.46)', stroke: '#FCD34D', text: '#FFFBEB', label: '🌡 ' + v.toFixed(1) + ' m³' };
+      }
+      return { fill: 'rgba(6,182,212,0.34)', stroke: '#22D3EE', text: '#ECFEFF', label: '💧 ' + v.toFixed(1) + ' m³' };
+    }
     if (activeLayer === 'morosidad' && fu && h) {
       const mora = hVal(h, 'mesesMora', 'mm');
       if (mora >= 3) return { fill: 'rgba(239,68,68,0.48)', stroke: '#FCA5A5', text: '#FEF2F2', label: mora + 'm mora' };
@@ -3562,7 +3695,7 @@
     return { fill: 'rgba(16,185,129,0.26)', stroke: '#6EE7B7', text: '#ECFDF5', label: u && u.prorrateoPct ? (Number(u.prorrateoPct).toFixed(3) + '%') : 'Hab.' };
   }
 
-  function renderBuilding2DBlueprint(g, nv, nivelesVisibles, finMap, activePer) {
+  function renderBuilding2DBlueprint(g, nv, nivelesVisibles, finMap, activePer, medView) {
     const wrap2d = $('building-2d-wrap');
     if (!wrap2d || !nv) return;
 
@@ -3599,16 +3732,18 @@
     const drawUnitBox = (u, x, y, w, h, balconySide) => {
       const fu = finMap[extractUnitFinKey(u.codigo)];
       const hi = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
-      const st = getBlueprint2dUnitStyle(u, fu, hi, state.activeLayer, maxGc);
+      const me = (medView && medView.map) ? medView.map[extractUnitFinKey(u.codigo)] : null;
+      const st = getBlueprint2dUnitStyle(u, fu, hi, state.activeLayer, maxGc, me, medView ? medView.maxM3 : 8);
       const shortCode = String(u.codigo || '').replace(/^Depto\s+/i, '').replace(/^Estac\.\s*/i, 'E-');
       const tipParts = [u.codigo, u.destino || ''];
       if (u.prorrateoPct) tipParts.push('Prorr. ' + Number(u.prorrateoPct).toFixed(3) + '%');
+      if (me) tipParts.push('Agua caldera ' + me.val.toFixed(1) + ' m³ (prom. ' + me.avg.toFixed(1) + ' m³)');
       if (hi) {
         tipParts.push('Mes ' + fmtClp(hVal(hi, 'totalMes', 'tm')));
         const m = hVal(hi, 'mesesMora', 'mm');
         tipParts.push(m === 0 ? 'Al día' : (m + 'm mora · Saldo ' + fmtClp(hVal(hi, 'saldoPendiente', 'sp'))));
       }
-      const subText = (state.activeLayer === 'morosidad' || state.activeLayer === 'gc')
+      const subText = (state.activeLayer === 'morosidad' || state.activeLayer === 'gc' || state.activeLayer === 'agua')
         ? st.label
         : (u.prorrateoPct ? Number(u.prorrateoPct).toFixed(3) + '%' : st.label);
       const balc = balconySide === 'top'
@@ -3625,7 +3760,7 @@
         '<g class="b2d-unit" data-b2d-unit="' + esc(u.codigo) + '">' +
           '<title>' + esc(tipParts.join(' · ')) + '</title>' +
           balc +
-          '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="5" fill="' + st.fill + '" stroke="' + st.stroke + '" stroke-width="1.6"/>' +
+          '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="5" fill="' + st.fill + '" stroke="' + st.stroke + '" stroke-width="' + (st.hot ? '2.6' : '1.6') + '"' + (st.hot ? ' filter="url(#b2d-heat-glow)"' : '') + '/>' +
           door +
           '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 - (h >= 54 ? 5 : -3)) + '" text-anchor="middle" fill="' + st.text + '" font-size="' + (w >= 110 ? 13 : (w >= 72 ? 11 : 9.5)) + '" font-weight="800">' + esc(shortCode) + '</text>' +
           (h >= 50 ? '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 13) + '" text-anchor="middle" fill="' + st.text + '" opacity="0.88" font-size="' + (w >= 110 ? 9.8 : 8.6) + '">' + esc(subText) + '</text>' : '') +
@@ -3846,6 +3981,7 @@
     const svgDoc =
       '<svg id="b2d-svg" class="b2d-svg" viewBox="0 0 920 560" xmlns="http://www.w3.org/2000/svg">' +
         '<defs>' +
+          '<filter id="b2d-heat-glow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
           '<pattern id="b2d-grid-sm" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(56,189,248,0.09)" stroke-width="0.6"/></pattern>' +
           '<pattern id="b2d-grid-lg" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#b2d-grid-sm)"/><path d="M 100 0 L 0 0 0 100" fill="none" stroke="rgba(56,189,248,0.18)" stroke-width="1"/></pattern>' +
         '</defs>' +
@@ -3903,12 +4039,18 @@
       '<div class="b2d-level-pills">' + quickPills + '</div>' +
       '<div class="b2d-stage">' + svgDoc + '</div>' +
       '<div class="b2d-legend">' +
-        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(16,185,129,0.5)"></i> Depto / Al día</span>' +
-        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(234,179,8,0.55)"></i> 1 mes mora</span>' +
-        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(249,115,22,0.55)"></i> 2 meses mora</span>' +
-        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(239,68,68,0.6)"></i> 3+ meses mora</span>' +
-        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(56,189,248,0.4)"></i> Estac. / Local / Ascensores</span>' +
-        '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(167,139,250,0.45)"></i> Bodegas / Uso exclusivo</span>' +
+        (state.activeLayer === 'agua'
+          ? '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(255,59,31,0.75)"></i> 🔥 Alto consumo (≥6 m³)</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(245,158,11,0.65)"></i> Medio (3.5–5.9 m³)</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(6,182,212,0.55)"></i> Normal</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(30,58,95,0.75)"></i> 0 m³</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(99,102,241,0.65)"></i> Trabado</span>'
+          : '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(16,185,129,0.5)"></i> Depto / Al día</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(234,179,8,0.55)"></i> 1 mes mora</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(249,115,22,0.55)"></i> 2 meses mora</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(239,68,68,0.6)"></i> 3+ meses mora</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(56,189,248,0.4)"></i> Estac. / Local / Ascensores</span>' +
+            '<span class="b2d-legend-item"><i class="b2d-swatch" style="background:rgba(167,139,250,0.45)"></i> Bodegas / Uso exclusivo</span>') +
       '</div>';
 
     // Bindings
@@ -11903,11 +12045,30 @@
       renderTabFinanzas();
     });
     $('select-timeline-month').addEventListener('change', (ev) => {
-      state.timelinePeriod = ev.target.value;
+      if (state.activeLayer === 'agua') state.aguaTimelinePeriod = ev.target.value;
+      else state.timelinePeriod = ev.target.value;
       renderTabEdificio();
     });
     $('btn-play-timeline').addEventListener('click', () => {
       const g = getCurrentGemelo();
+      if (state.activeLayer === 'agua') {
+        const mMeses = (g && g.finanzasGC && g.finanzasGC.medidores && g.finanzasGC.medidores.meses) || [];
+        if (mMeses.length === 0) return;
+        if (state.timelineTimer) {
+          clearInterval(state.timelineTimer);
+          state.timelineTimer = null;
+          $('btn-play-timeline').textContent = '▶ Reproducir';
+          return;
+        }
+        let idx = Math.max(0, mMeses.findIndex((m) => m.p === state.aguaTimelinePeriod));
+        $('btn-play-timeline').textContent = '⏸ Pausar';
+        state.timelineTimer = setInterval(() => {
+          idx = (idx + 1) % mMeses.length;
+          state.aguaTimelinePeriod = mMeses[idx].p;
+          renderTabEdificio();
+        }, 900);
+        return;
+      }
       const meses = (g && g.finanzasGC && g.finanzasGC.meses) || [];
       if (meses.length === 0) return;
       if (state.timelineTimer) {

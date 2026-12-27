@@ -49,6 +49,7 @@
   var hydraulicPulses = [];
   var safetyRings = [];
   var pulsingLeds = [];
+  var heatPulseMeshes = [];
   var hoveredHit = null;
   var explodeFactor = 0;
   var targetExplodeFactor = 0;
@@ -168,8 +169,19 @@
     return 'apt';
   }
 
-  function getUnitColor(u, fu, h, activeLayer, maxGc) {
+  function getUnitColor(u, fu, h, activeLayer, maxGc, medEntry, medMaxM3) {
     var kind = classifyUnitKind(u);
+    if (activeLayer === 'agua') {
+      if (kind === 'bodega' || kind === 'estac') return 0x1e293b;
+      if (!medEntry) return 0x334155;
+      var mVal = Number(medEntry.val || 0);
+      if (medEntry.st === 'trabado' && mVal === 0) return 0x818cf8;
+      if (mVal <= 0) return 0x1e3a5f;
+      var mRatio = medMaxM3 > 0 ? (mVal / medMaxM3) : 0;
+      if (mVal >= 6 || mRatio >= 0.68 || (medEntry.st === 'alto' && mVal >= 5)) return 0xff3b1f;
+      if (mVal >= 3.5 || mRatio >= 0.38) return 0xf59e0b;
+      return 0x06b6d4;
+    }
     if (activeLayer === 'morosidad') {
       if (kind === 'bodega') return 0x64748b;
       if (kind === 'estac') return 0x334155;
@@ -1910,6 +1922,7 @@
     hydraulicPulses = [];
     safetyRings = [];
     pulsingLeds = [];
+    heatPulseMeshes = [];
     mepFloorGroups = [];
 
     var niveles = (payload && payload.nivelesVisibles) || [];
@@ -1929,6 +1942,9 @@
     var activeLayer = payload.activeLayer || 'unidades';
     var finMap = payload.finMap || {};
     var activePer = payload.activePer || '';
+    var medMap = payload.medMap || {};
+    var medMaxM3 = Number(payload.medMaxM3 || 8);
+    var medPeriodLabel = payload.medPeriodLabel || '';
     var planosAll = payload.planosAll || [];
     var equiposAll = payload.equiposAll || [];
 
@@ -2239,7 +2255,8 @@
 
         var fu = finMap[extractUnitFinKey(pl.unit.codigo)];
         var h = (fu && fu.historial && activePer) ? fu.historial[activePer] : null;
-        var col = getUnitColor(pl.unit, fu, h, activeLayer, maxGc);
+        var me = medMap[extractUnitFinKey(pl.unit.codigo)] || null;
+        var col = getUnitColor(pl.unit, fu, h, activeLayer, maxGc, me, medMaxM3);
 
         if (pl.kind === 'estac') {
           var bay = createParkingBayMesh(pl.w, pl.d, 0x38bdf8, stallTexDefault, 0);
@@ -2263,6 +2280,7 @@
         var isHab = pl.kind === 'apt' || pl.kind === 'office';
         var uH = isHab ? 1.04 : 0.44;
         var isCritMora = activeLayer === 'morosidad' && h && hVal(h, 'mesesMora', 'mm') >= 3;
+        var isHighAgua = activeLayer === 'agua' && me && (Number(me.val || 0) >= 6 || (medMaxM3 > 0 && Number(me.val || 0) / medMaxM3 >= 0.68) || (me.st === 'alto' && Number(me.val || 0) >= 5));
         var uMesh = addTranslucentUnitGroup(floorGroup, {
           w: pl.w,
           h: uH,
@@ -2274,9 +2292,12 @@
           kind: pl.kind,
           facing: pl.facing || 1,
           isSub: isSub,
-          highlightEmissive: isCritMora,
-          edgeColor: isSelected ? 0x7ce089 : (isCritMora ? 0xfca5a5 : 0xd1fae5),
+          highlightEmissive: isCritMora || isHighAgua,
+          edgeColor: isSelected ? 0x7ce089 : (isHighAgua ? 0xffa570 : (isCritMora ? 0xfca5a5 : 0xd1fae5)),
         });
+        if (isHighAgua && uMesh && uMesh.material) {
+          heatPulseMeshes.push({ mesh: uMesh, phase: (Number(item.rank || 0) * 0.6 + pl.x * 0.35) });
+        }
 
         uMesh.userData = {
           type: 'unit',
@@ -2289,6 +2310,11 @@
           mora: h ? hVal(h, 'mesesMora', 'mm') : null,
           saldo: h ? hVal(h, 'saldoPendiente', 'sp') : null,
           totalMes: h ? hVal(h, 'totalMes', 'tm') : null,
+          aguaVal: me ? Number(me.val || 0) : null,
+          aguaAvg: me ? Number(me.avg || 0) : null,
+          aguaSt: me ? String(me.st || '') : '',
+          aguaZc: me ? Number(me.zc || 0) : 0,
+          aguaPeriodLabel: medPeriodLabel,
         };
         interactiveMeshes.push(uMesh);
       });
@@ -2838,6 +2864,13 @@
       var on = Math.sin(elapsedSec * 3.5 + ld.phase) > -0.3;
       ld.mesh.material.color.setHex(on ? ld.baseColor : 0x14532d);
     });
+
+    heatPulseMeshes.forEach(function (hm) {
+      var mat = hm.mesh && hm.mesh.material;
+      if (mat && mat.emissiveIntensity !== undefined) {
+        mat.emissiveIntensity = 0.42 + (0.5 + 0.5 * Math.sin(elapsedSec * 3.2 + hm.phase)) * 0.62;
+      }
+    });
   }
 
   function animateLoop() {
@@ -2901,10 +2934,21 @@
     if (data.type === 'unit') {
       var moraTxt = data.mora === null ? 'Sin historial CF'
         : (data.mora === 0 ? '✓ Al día' : (data.mora + ' mes(es) · ' + fmtClp(data.saldo)));
+      var aguaLine = '';
+      if (data.aguaVal !== undefined && data.aguaVal !== null) {
+        if (data.aguaSt === 'trabado' && data.aguaVal === 0) {
+          aguaLine = '<div class="tt-meta" style="color:#a5b4fc;">⚠️ Medidor trabado (0 m³ · ' + data.aguaZc + 'm seguidos)</div>';
+        } else if (data.aguaVal >= 6 || (data.aguaSt === 'alto' && data.aguaVal >= 5)) {
+          aguaLine = '<div class="tt-meta" style="color:#ff8a65;"><strong>🔥 Alto consumo caldera: ' + data.aguaVal.toFixed(1) + ' m³</strong> (Prom. ' + data.aguaAvg.toFixed(1) + ' m³/mes)</div>';
+        } else {
+          aguaLine = '<div class="tt-meta" style="color:#67e8f9;">💧 Agua caldera: ' + data.aguaVal.toFixed(1) + ' m³ (Prom. ' + data.aguaAvg.toFixed(1) + ' m³/mes)</div>';
+        }
+      }
       html =
         '<strong>' + escapeHtml(data.unitCode) + '</strong>' +
         '<div>' + escapeHtml(data.destino) + (data.m2 ? ' · ' + data.m2 + ' m²' : '') + '</div>' +
-        '<div class="tt-meta">' + escapeHtml(moraTxt) + (data.totalMes ? ' · Mes: ' + fmtClp(data.totalMes) : '') + '</div>';
+        '<div class="tt-meta">' + escapeHtml(moraTxt) + (data.totalMes ? ' · Mes: ' + fmtClp(data.totalMes) : '') + '</div>' +
+        aguaLine;
     } else if (data.type === 'floor') {
       html =
         '<strong>' + escapeHtml(data.nombre) + '</strong>' +
