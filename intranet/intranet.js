@@ -4112,67 +4112,89 @@
         bodySvg += drawUnitBox(u, 74 + col * 129, 322 + row * 78, 120, 64, null);
       });
     } else if (isVpP8) {
+      // Azotea real Vista Plaza (L5 / A5): Piscina en ALA OESTE, QNC 1 / QNC 2 / SOTS / Terraza Jardín en ALA ESTE
       bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.86)" stroke="rgba(125,211,252,0.45)"/>';
-      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#7DD3FC" font-size="11" font-weight="700">VISTA PLAZA · PISO 8 AZOTEA (PISCINA PANORÁMICA + COOKING CENTER · PROHIBIDO MASCOTAS)</text>';
-      bodySvg += '<rect x="94" y="76" width="732" height="404" rx="10" fill="rgba(15,23,42,0.52)" stroke="#38BDF8" stroke-width="2" stroke-dasharray="6 3"/>';
-      bodySvg += drawRoom(126, 94, 668, 152, 'Deck de Madera & Solárium Azotea', 'Baranda perimetral vidrio · Av. O\'Higgins 1764 (Norte)', 'rgba(154,107,62,0.28)', '#D6B087', '#FEF3C7');
-      bodySvg += drawRoom(240, 120, 440, 98, '🏊 Piscina Panorámica Azotea (P8)', '10:00–21:30 hrs · Máx. 2 visitas/depto · Sin inflables/parlantes/mascotas', 'rgba(6,182,212,0.42)', '#22D3EE', '#ECFEFF');
-      bodySvg += drawCoreStrip(258, 72, '2 Ascensores Setman', 'Acceso terraza');
-      bodySvg += drawRoom(160, 344, 600, 114, '🍳 Cooking Center / Salón Multiuso (Piso 8)', 'Arriendo $30.000 · Garantía $150.000 · Máx. 20 pers. · Sin DJ ni amplificación', 'rgba(200,183,159,0.28)', '#FDE68A', '#FEF9C3');
-      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#FCA5A5" font-size="10.2" font-weight="700">⚠️ Prohibido ingreso de mascotas en todo el Piso 8</text>';
-    } else if (isVpPisoTipo) {
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#7DD3FC" font-size="10.6" font-weight="700">VISTA PLAZA · PISO 8 AZOTEA (L5/A5) · PISCINA OESTE + QUINCHOS 1/2 ESTE + SOTS</text>';
+      // Silueta real en "L" escalonada (Norte = Pasaje Arauco, Este = Av. O'Higgins 1764, Oeste = Obispo San Miguel)
+      bodySvg += '<path d="M 74 206 H 474 V 104 H 824 V 448 L 74 374 Z" fill="rgba(15,23,42,0.52)" stroke="#38BDF8" stroke-width="2.2" stroke-dasharray="6 3"/>';
+      bodySvg += drawRoom(92, 224, 320, 126, 'Deck Solárium Oeste', 'Piscina Panorámica Azotea (Piso 8)', 'rgba(154,107,62,0.28)', '#D6B087', '#FEF3C7');
+      bodySvg += drawRoom(112, 244, 248, 72, '🏊 Piscina Oeste (P8)', '10:00–21:30 · Máx. 2 visitas', 'rgba(6,182,212,0.45)', '#22D3EE', '#ECFEFF');
+      bodySvg += drawRoom(112, 322, 248, 22, 'Eq. Bomba Piscina', 'A5', 'rgba(100,116,139,0.34)', '#CBD5E1', '#E2E8F0');
+      bodySvg += drawRoom(494, 120, 310, 88, '🌿 Terraza Jardín (70,98 m²)', 'Vista Pasaje Arauco / Norte', 'rgba(21,128,61,0.28)', '#4ADE80', '#DCFCE7');
+      bodySvg += drawRoom(494, 222, 134, 92, '2 Asc. Fuji', 'Setman + Escala', 'rgba(56,189,248,0.22)', '#38BDF8', '#BAE6FD');
+      bodySvg += drawRoom(640, 222, 164, 108, '🍖 Quincho 2 (QNC 2)', 'Ala Oriente · Comedor', 'rgba(200,183,159,0.28)', '#FDE68A', '#FEF9C3');
+      bodySvg += drawRoom(494, 326, 174, 92, '🍖 Quincho 1 (QNC 1)', '$30.000 · Gar. $150.000', 'rgba(200,183,159,0.28)', '#FDE68A', '#FEF9C3');
+      bodySvg += drawRoom(680, 342, 124, 86, '📡 SOTS', 'Sala Elec. P7', 'rgba(245,158,11,0.25)', '#FBBF24', '#FEF3C7');
+      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#FCA5A5" font-size="10.2" font-weight="700">⚠️ Prohibido ingreso de mascotas en todo el Piso 8 · Este: Av. O\'Higgins 1764 · Oeste: Obispo San Miguel</text>';
+    } else if (isVpPisoTipo || isVpP1) {
+      // Planta real en "L" escalonada (L3 / L4 / A3 / A4): x01..x04 norte E->O, x05..x08 sur O->E
       bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.86)" stroke="rgba(248,250,252,0.45)"/>';
-      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#F8FAFC" font-size="10.8" font-weight="700">VISTA PLAZA · ' + esc(nv.nombre || nv.nivel) + ' (PIEDRA LAJA BEIGE + CINTAS BLANCAS ZIG-ZAG)</text>';
-      bodySvg += '<rect x="130" y="76" width="660" height="398" rx="8" fill="rgba(15,23,42,0.48)" stroke="#F8FAFC" stroke-width="3"/>';
-      bodySvg += '<rect x="130" y="76" width="14" height="398" fill="#C8B79F" opacity="0.6"/>';
-      bodySvg += '<rect x="776" y="76" width="14" height="398" fill="#C8B79F" opacity="0.6"/>';
-      const west = units.filter((_, i) => i % 2 === 0);
-      const east = units.filter((_, i) => i % 2 === 1);
-      west.forEach((u, i) => { bodySvg += drawUnitBox(u, 158, 92 + i * 94, 200, 82, null); });
-      east.forEach((u, i) => { bodySvg += drawUnitBox(u, 562, 92 + i * 94, 200, 82, null); });
-      bodySvg += drawRoom(376, 92, 168, 90, '2 Ascensores Setman', 'Núcleo central', 'rgba(56,189,248,0.20)', '#38BDF8', '#BAE6FD');
-      bodySvg += drawRoom(376, 194, 168, 78, 'Caja Escala', 'Evacuación', 'rgba(34,197,94,0.18)', '#4ADE80', '#BBF7D0');
-      bodySvg += drawRoom(376, 284, 168, 74, 'Red Húmeda / Seca', 'Gabinete', 'rgba(239,68,68,0.20)', '#F87171', '#FECACA');
-      bodySvg += drawRoom(376, 370, 168, 86, 'Shaft Basura / Gas', 'Revisar SIMETEC', 'rgba(251,191,36,0.18)', '#FBBF24', '#FEF3C7');
-      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#94A3B8" font-size="10">Oeste: Calle Obispo San Miguel · Este: Pasaje Arauco (conífero poda mun.)</text>';
-    } else if (isVpP1) {
-      bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.88)" stroke="rgba(125,211,252,0.45)"/>';
-      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#7DD3FC" font-size="10.8" font-weight="700">VISTA PLAZA P1 · AV. O\'HIGGINS 1764 (PÓRTICO BLANCO + ARAUCARIA + ESCULTURA)</text>';
-      bodySvg += drawRoom(66, 76, 150, 82, '🌲 Araucaria 1764', 'Antejardín Pte.', 'rgba(21,128,61,0.28)', '#4ADE80', '#DCFCE7');
-      bodySvg += drawRoom(228, 76, 290, 82, 'Pórtico Blanco 1764', 'Paseo adoquinado + acceso peatonal', 'rgba(248,250,252,0.14)', '#F8FAFC', '#F8FAFC');
-      bodySvg += drawRoom(530, 76, 150, 82, '🗿 Escultura', 'Pedestal blanco', 'rgba(148,163,184,0.24)', '#CBD5E1', '#E2E8F0');
-      bodySvg += drawRoom(692, 76, 162, 82, 'Conífero Arauco', '⚠️ Alerta poda 22/10', 'rgba(245,158,11,0.22)', '#FBBF24', '#FEF3C7');
-      bodySvg += drawRoom(66, 174, 190, 92, '🏋️ Gimnasio P1', '06:00–23:00 · sin mascotas', 'rgba(56,189,248,0.20)', '#7DD3FC', '#E0F2FE');
-      bodySvg += drawRoom(268, 174, 190, 92, 'Ducto Gas / Med.', '⚠️ Obs. SIMETEC 18/12', 'rgba(245,158,11,0.24)', '#FBBF24', '#FEF3C7');
-      bodySvg += drawRoom(470, 174, 190, 92, 'TGE / Sala Eléctrica', 'ITO MEGA.ELECTRIC', 'rgba(250,204,21,0.18)', '#FACC15', '#FEF9C3');
-      bodySvg += drawRoom(672, 174, 182, 92, '🧺 Lavafull + Basura', 'Externo / Ducto', 'rgba(167,139,250,0.20)', '#C4B5FD', '#EDE9FE');
-      bodySvg += drawCoreStrip(280, 68, '2 Ascensores Setman', 'Hall Conserjería');
-      const cols = Math.min(8, units.length);
-      units.slice(0, cols).forEach((u, i) => { bodySvg += drawUnitBox(u, 66 + i * 99, 362, 92, 80, 'bottom'); });
-      bodySvg += '<text x="460" y="482" text-anchor="middle" fill="#86EFAC" font-size="10">🐾 Patio de Mascotas en jardín sur · Piscina se ubica en Piso 8 Azotea</text>';
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#F8FAFC" font-size="10.4" font-weight="700">' + (isVpP1 ? "VISTA PLAZA · PISO 1 (L3/A3) · PÓRTICO BLANCO 1764 ORIENTE + JARDINES EXCLUSIVOS" : ('VISTA PLAZA · ' + esc(nv.nombre || nv.nivel) + ' (L4/A4 · PLANTA EN "L" OFICIAL SCHIAPPACASSE)')) + '</text>';
+      if (isVpP1) {
+        // Jardines exclusivos norte (103-104) y sur (105-108) + Pórtico oriente
+        bodySvg += drawRoom(62, 108, 360, 56, '🌿 Jardines Exclusivos', 'Deptos 103 y 104 (Norte)', 'rgba(21,128,61,0.24)', '#4ADE80', '#DCFCE7');
+        bodySvg += drawRoom(62, 398, 636, 56, '🌿 Jardines Exclusivos Sur (Deptos 105–108)', 'Oeste: Rampa Obispo San Miguel', 'rgba(21,128,61,0.24)', '#4ADE80', '#DCFCE7');
+        bodySvg += drawRoom(792, 128, 78, 126, '🌲 Arauc.', '1764', 'rgba(21,128,61,0.3)', '#4ADE80', '#DCFCE7');
+        bodySvg += drawRoom(792, 260, 78, 108, 'Pórtico Blanco 1764', 'Acceso', 'rgba(248,250,252,0.16)', '#F8FAFC', '#F8FAFC');
+        bodySvg += drawRoom(792, 374, 78, 72, '🗿 Esc.', 'Acceso', 'rgba(148,163,184,0.25)', '#CBD5E1', '#E2E8F0');
+      }
+      bodySvg += '<path d="M 66 174 H 442 V 92 H 782 V 412 L 66 352 Z" fill="rgba(15,23,42,0.52)" stroke="#F8FAFC" stroke-width="2.6"/>';
+      const vpUnitMap = {};
+      units.forEach((u, idx) => {
+        const m = String(u.codigo || '').match(/(\d)$/);
+        const d = m ? Number(m[1]) : ((idx % 8) + 1);
+        if (!vpUnitMap[d]) vpUnitMap[d] = u;
+      });
+      // Coordenadas exactas x01..x08 (01 NE, 02 N-centro-E, 03 N-centro-O, 04 NO, 05 SO, 06 S-centro-O, 07 S-centro-E, 08 SE)
+      const vpSvgSlots = [
+        [1, 636, 102, 136, 126, 'top'],
+        [2, 452, 102, 174, 104, 'top'],
+        [3, 272, 184, 160, 82, 'top'],
+        [4, 76, 184, 186, 82, 'top'],
+        [5, 76, 276, 176, 68, 'bottom'],
+        [6, 262, 276, 158, 78, 'bottom'],
+        [7, 430, 294, 170, 86, 'bottom'],
+        [8, 610, 300, 162, 98, 'bottom'],
+      ];
+      vpSvgSlots.forEach(([digit, x, y, w, h, balc]) => {
+        const u = vpUnitMap[digit];
+        if (u) bodySvg += drawUnitBox(u, x, y, w, h, balc);
+      });
+      // Núcleo real Centro-Este: 2 Ascensores Fuji/Setman + Caja Escala + Red Húmeda / Shaft Gas
+      bodySvg += drawRoom(452, 214, 90, 68, 'Escala', 'Presuriz.', 'rgba(34,197,94,0.20)', '#4ADE80', '#BBF7D0');
+      bodySvg += drawRoom(548, 214, 82, 68, '2 Asc.', 'Setman', 'rgba(56,189,248,0.24)', '#38BDF8', '#BAE6FD');
+      bodySvg += drawRoom(636, 234, 136, 58, 'Red Húm. / Gas', 'SIMETEC 05/01', 'rgba(245,158,11,0.20)', '#FBBF24', '#FEF3C7');
+      bodySvg += '<text x="460" y="497" text-anchor="middle" fill="#94A3B8" font-size="10">Norte: Pasaje Arauco (conífero poda mun.) · Este: Av. O\'Higgins 1764 · Oeste: Calle Obispo San Miguel</text>';
     } else if (isVpS1) {
+      // Subterráneo -1 REAL (A2 / L2): Cooking 1 & 2, Lavandería Lavafull y Gimnasio en CUADRANTE NE + Generador SO
       bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(251,191,36,0.38)"/>';
-      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#FDE68A" font-size="10.8" font-weight="700">VISTA PLAZA S-1 · GENERADOR (H-12), TABLERO SENTINAS Y ESTACIONAMIENTOS</text>';
-      bodySvg += drawRoom(74, 82, 290, 118, '⚡ Generador Eléctrico', 'Postventa H-12 Filtración', 'rgba(245,158,11,0.26)', '#FBBF24', '#FEF3C7');
-      bodySvg += drawRoom(382, 82, 270, 118, 'Tablero Pozos Sentinas', 'Comanda N62 y N32', 'rgba(56,189,248,0.22)', '#38BDF8', '#BAE6FD');
-      bodySvg += drawRoom(670, 82, 176, 118, 'Acceso Obispo', 'Rampa San Miguel', 'rgba(148,163,184,0.20)', '#CBD5E1');
-      bodySvg += drawCoreStrip(216, 72, '2 Ascensores Setman', 'Bicicleteros B33–B49');
-      units.forEach((u, i) => {
-        const col = i % 6;
-        const row = Math.floor(i / 6);
-        bodySvg += drawUnitBox(u, 74 + col * 129, 310 + row * 82, 120, 68, null);
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#FDE68A" font-size="10.4" font-weight="700">VISTA PLAZA S-1 (A2/L2) · COOKING 1 &amp; 2 + LAVAFULL + GIMNASIO (NE) · GENERADOR (SO)</text>';
+      bodySvg += '<path d="M 62 76 H 858 V 474 L 62 440 Z" fill="rgba(15,23,42,0.48)" stroke="#64748B" stroke-width="2"/>';
+      bodySvg += drawRoom(74, 86, 376, 90, 'Estacionamientos E64–E74 (Norte)', 'Pasaje Arauco', 'rgba(56,189,248,0.12)', '#38BDF8', '#BAE6FD');
+      bodySvg += drawRoom(462, 86, 122, 108, '🍳 Cooking 1', 'Inv. blanco', 'rgba(200,183,159,0.28)', '#FDE68A', '#FEF9C3');
+      bodySvg += drawRoom(590, 86, 108, 108, '🍳 Cooking 2', 'Inv. negro', 'rgba(200,183,159,0.28)', '#FDE68A', '#FEF9C3');
+      bodySvg += drawRoom(704, 86, 72, 108, 'Lavafull', 'Ext.', 'rgba(167,139,250,0.26)', '#C4B5FD', '#EDE9FE');
+      bodySvg += drawRoom(782, 86, 68, 108, 'Gimnasio', '06–23h', 'rgba(56,189,248,0.26)', '#7DD3FC', '#E0F2FE');
+      bodySvg += drawCoreStrip(206, 66, '2 Ascensores Setman', 'Bicicleteros B33–B49');
+      bodySvg += drawRoom(74, 286, 204, 88, '⚡ Generador EPD275CS', 'Cummins QSL-8.9 · H-12', 'rgba(245,158,11,0.28)', '#FBBF24', '#FEF3C7');
+      bodySvg += drawRoom(290, 286, 168, 88, 'Sala Basura + B49–B59', 'Subt. -1 SO', 'rgba(148,163,184,0.20)', '#CBD5E1', '#E2E8F0');
+      bodySvg += drawRoom(470, 286, 200, 88, 'SOTI / Sala Eléctrica', 'Tablero Sentinas N62/N32', 'rgba(250,204,21,0.20)', '#FACC15', '#FEF9C3');
+      bodySvg += drawRoom(682, 286, 164, 88, 'Rampa / Est. Visita', 'Obispo San Miguel', 'rgba(56,189,248,0.14)', '#38BDF8', '#BAE6FD');
+      units.slice(0, 6).forEach((u, i) => {
+        bodySvg += drawUnitBox(u, 74 + i * 129, 386, 120, 48, null);
       });
     } else if (isVpS2) {
+      // Subterráneo -2 REAL (L1): Sala de Bombas (3 bombas Hidroclima) + Estanques + PEAS + Bodegas B1–B48 + E116–E178
       bodySvg += '<rect x="54" y="34" width="812" height="28" rx="5" fill="rgba(15,23,42,0.82)" stroke="rgba(56,189,248,0.42)"/>';
-      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#BAE6FD" font-size="10.8" font-weight="700">VISTA PLAZA S-2 · SALA DE BOMBAS (3 BOMBAS HIDROCLIMA), SENTINAS Y ESTACIONAMIENTOS</text>';
-      bodySvg += drawRoom(74, 82, 340, 118, '💧 Sala de Bombas (3 bombas 4,9–5,2 bar)', 'Alerta Hidroclima: solenoide AC/DC y manifold', 'rgba(56,189,248,0.26)', '#38BDF8', '#E0F2FE');
-      bodySvg += drawRoom(432, 82, 210, 118, 'Estanques Agua', 'Reserva edificio', 'rgba(6,182,212,0.22)', '#22D3EE', '#CFFAFE');
-      bodySvg += drawRoom(660, 82, 186, 118, 'Sentinas N62 / N32', 'Falta rotulación tapas', 'rgba(245,158,11,0.22)', '#FBBF24', '#FEF3C7');
-      bodySvg += drawCoreStrip(216, 72, '2 Ascensores Setman', 'Bicicleteros B1–B32');
-      units.forEach((u, i) => {
-        const col = i % 6;
-        const row = Math.floor(i / 6);
-        bodySvg += drawUnitBox(u, 74 + col * 129, 310 + row * 82, 120, 68, null);
+      bodySvg += '<text x="460" y="52" text-anchor="middle" fill="#BAE6FD" font-size="10.4" font-weight="700">VISTA PLAZA S-2 (L1) · SALA DE BOMBAS (3 BOMBAS HIDROCLIMA), ESTANQUES, PEAS Y BODEGAS B1–B48</text>';
+      bodySvg += '<path d="M 62 76 H 858 V 474 L 62 440 Z" fill="rgba(15,23,42,0.48)" stroke="#38BDF8" stroke-width="2"/>';
+      bodySvg += drawRoom(74, 86, 360, 108, 'Bodegas B1–B48 + Bicicleteros B1–B32', 'Subterráneo -2', 'rgba(167,139,250,0.20)', '#C4B5FD', '#EDE9FE');
+      bodySvg += drawRoom(448, 86, 250, 108, '💧 Sala Bombas (3 · 4,9–5,2 bar)', 'Alerta Hidroclima solenoide/manifold', 'rgba(56,189,248,0.28)', '#38BDF8', '#E0F2FE');
+      bodySvg += drawRoom(710, 86, 136, 108, 'Estanques + PEAS', 'J. Ponce / N62-N32', 'rgba(6,182,212,0.24)', '#22D3EE', '#CFFAFE');
+      bodySvg += drawCoreStrip(206, 68, '2 Ascensores Setman', 'Sentinas N62 / N32');
+      bodySvg += '<text x="460" y="294" text-anchor="middle" fill="#94A3B8" font-size="10" font-weight="700">63 ESTACIONAMIENTOS SUBTERRÁNEO -2 (UNIDADES 116–178 · 56 VINCULADAS + 7 LIBRE DISPOSICIÓN)</text>';
+      units.slice(0, 6).forEach((u, i) => {
+        bodySvg += drawUnitBox(u, 74 + i * 129, 310, 120, 66, null);
       });
     } else {
       // Generador universal para cualquier comunidad/nivel (AP, MM, VP o futuros edificios #5–15)
@@ -4230,7 +4252,7 @@
     const bannerHtml = isDF
       ? '<div class="b2d-banner"><span><strong>📐 Plano Genérico 2D en "H" (calibrado con fotos reales de fachada Av. O\'Higgins 1142)</strong> · Pendiente planos oficiales DOM <code>MU061T0010226</code> (resp. <strong>21/01/2027</strong>).</span><span>Sin datos personales (solo N° unidad)</span></div>'
       : (isVP
-        ? '<div class="b2d-banner"><span><strong>📐 Plano Genérico 2D Vista Plaza (calibrado con fotos reales Av. O\'Higgins 1764 · Piscina &amp; Cooking Center P8)</strong> — actualizable al cargar planos oficiales.</span><span>Sin datos personales (solo N° unidad)</span></div>'
+        ? '<div class="b2d-banner"><span><strong>📐 Plano 2D Vista Plaza (planos oficiales Schiappacasse Arquitectos A2–A5 / L1–L5)</strong> · Piscina Oeste &amp; Quinchos P8 · Cooking 1/2, Gym &amp; Lavandería en P-1.</span><span>Sin datos personales (solo N° unidad)</span></div>'
         : '<div class="b2d-banner"><span><strong>📐 Planta Esquemática 2D</strong> generada desde estructura de niveles y prorrateos. Puedes superponer un mapa real PNG/JPG cuando lo tengas.</span><span>Clic en unidad para historial</span></div>');
 
     const quickPills = nivelesVisibles.map((x) => (
