@@ -94,15 +94,36 @@
       .replace(/>/g, '&gt;');
   }
 
+  function normLevelToken(raw) {
+    var s = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!s) return '';
+    var mSub = s.match(/^(?:-|S[-_]?|SUB(?:TERRANEO)?[-_]?|ZOCALO[-_]?|SOTANO[-_]?)(\d+)$/);
+    if (mSub) return '-' + Number(mSub[1]);
+    var mPiso = s.match(/^(?:P[-_]?|PISO[-_]?|NIVEL[-_]?)?(\d+)$/);
+    if (mPiso) return String(Number(mPiso[1]));
+    return s;
+  }
+
   function planMatchesNivel(planoNivel, targetNivel) {
     var pn = String(planoNivel || '').trim();
-    var tn = String(targetNivel || '').trim();
+    var tn = normLevelToken(targetNivel);
     if (!pn || !tn) return false;
-    if (pn === tn) return true;
-    if (pn.indexOf(',') !== -1) {
-      return pn.split(',').map(function (s) { return s.trim(); }).indexOf(tn) !== -1;
+    if (normLevelToken(pn) === tn) return true;
+    var parts = pn.indexOf(',') !== -1 ? pn.split(',') : [pn];
+    for (var i = 0; i < parts.length; i++) {
+      var part = String(parts[i] || '').trim();
+      if (!part) continue;
+      if (normLevelToken(part) === tn) return true;
+      var range = part.match(/^([A-Za-z-]*\d+)\s*[-–]\s*([A-Za-z-]*\d+)$/);
+      if (range && !/^S[-_]?\d+/i.test(part) && !/^P[-_]?\d+/i.test(part)) {
+        var rStart = Number(normLevelToken(range[1]));
+        var rEnd = Number(normLevelToken(range[2]));
+        var tNum = Number(tn);
+        if (isFinite(rStart) && isFinite(rEnd) && isFinite(tNum) && tNum >= Math.min(rStart, rEnd) && tNum <= Math.max(rStart, rEnd)) {
+          return true;
+        }
+      }
     }
-    if (pn === '2-6' && /^\d+$/.test(tn) && Number(tn) >= 2 && Number(tn) <= 6) return true;
     return false;
   }
 
@@ -124,15 +145,18 @@
     var raw = String((nv && nv.nivel) || '').trim();
     var full = norm((nv && (nv.nivel + ' ' + (nv.codigoCorto || '') + ' ' + (nv.nombre || ''))) || '');
 
+    var explicitSub = raw.match(/^\s*(?:-\s*|s[-_\s]*|sub[-_\s]*)(\d+)/i);
+    if (explicitSub) return -Math.abs(Number(explicitSub[1]));
+
+    var subKeyword = full.match(/(?:subterr[a-z]*|zocalo|sotano)[\s-]*(\d+)/);
+    if (subKeyword) return -Math.abs(Number(subKeyword[1]));
+
+    var explicitFloor = raw.match(/^(?:p[-_\s]*)?(\d+)$/i);
+    if (explicitFloor) return Number(explicitFloor[1]);
+
     if (full.indexOf('cubierta') !== -1 || full.indexOf('azotea') !== -1 || full.indexOf('techo') !== -1) {
       return 90;
     }
-
-    var leadingNeg = raw.match(/^\s*-\s*(\d+)/);
-    if (leadingNeg) return -Math.abs(Number(leadingNeg[1]));
-
-    var subKeyword = full.match(/(?:subterr[a-z]*|zocalo|sotano)\s*(\d+)/);
-    if (subKeyword) return -Math.abs(Number(subKeyword[1]));
 
     var trailingNum = raw.match(/(?:^[A-Za-z]+[-_\s]*)?(\d+)/);
     if (trailingNum) return Number(trailingNum[1]);
@@ -1343,6 +1367,8 @@
   function buildExteriorSitePlan(targetGroup, targetMepGroup, opts) {
     var isAnibal = opts.isAnibal;
     var isMontemare = opts.isMontemare;
+    var isVistaPlaza = opts.isVistaPlaza;
+    var isDonFelipe = opts.isDonFelipe;
     var multiTower = opts.multiTower;
     var towerPositions = opts.towerPositions;
     var structuralTowers = opts.structuralTowers;
@@ -2203,6 +2229,22 @@
       if (isVistaPlaza) {
         var vpShape = createVpFootprintShape(isSub);
         slabGeo = new THREE.ExtrudeGeometry(vpShape, { depth: slabH, bevelEnabled: false });
+        slabGeo.computeBoundingBox();
+        if (slabGeo.boundingBox && slabGeo.attributes && slabGeo.attributes.position && slabGeo.attributes.uv) {
+          var bb = slabGeo.boundingBox;
+          var posAttr = slabGeo.attributes.position;
+          var uvAttr = slabGeo.attributes.uv;
+          var spanX = Math.max(0.001, bb.max.x - bb.min.x);
+          var spanY = Math.max(0.001, bb.max.y - bb.min.y);
+          for (var uvi = 0; uvi < posAttr.count; uvi++) {
+            uvAttr.setXY(
+              uvi,
+              (posAttr.getX(uvi) - bb.min.x) / spanX,
+              (posAttr.getY(uvi) - bb.min.y) / spanY
+            );
+          }
+          uvAttr.needsUpdate = true;
+        }
         slabMesh = new THREE.Mesh(slabGeo, [topMat, sideMat]);
         slabMesh.rotation.x = -Math.PI / 2;
         slabMesh.position.y = -slabH / 2;
@@ -2967,7 +3009,7 @@
       lastSceneSignature = sceneSig;
       var midRank = (minRank + maxRank) / 2;
       camState.targetY = Math.max(0.8, midRank * (BASE_GAP + explodeFactor * EXPLODE_EXTRA_GAP));
-      camState.radius = Math.max(26, Math.min(78, (maxRank - minRank) * 2.3 + (multiTower || isAnibal ? 22 : 11)));
+      camState.radius = Math.max(26, Math.min(78, (maxRank - minRank) * 2.3 + (multiTower || isAnibal || isVistaPlaza ? 24 : 11)));
     }
 
     applyPositionsImmediate();

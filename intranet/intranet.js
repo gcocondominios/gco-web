@@ -3193,15 +3193,43 @@
     return (snap.equipos || []).filter((eq) => norm(eq.edificioId) === norm(edificioId));
   }
 
+  function normLevelToken(raw) {
+    const s = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!s) return '';
+    const mSub = s.match(/^(?:-|S[-_]?|SUB(?:TERRANEO)?[-_]?|ZOCALO[-_]?|SOTANO[-_]?)(\d+)$/);
+    if (mSub) return '-' + Number(mSub[1]);
+    const mPiso = s.match(/^(?:P[-_]?|PISO[-_]?|NIVEL[-_]?)?(\d+)$/);
+    if (mPiso) return String(Number(mPiso[1]));
+    return s;
+  }
+
+  function isPreviewablePlanFile(a) {
+    if (!a) return false;
+    const t = norm(a.tipo);
+    if (t === 'pdf') return true;
+    return /\.pdf(\?|$)/i.test(String(a.nombre || ''));
+  }
+
   function planMatchesNivel(planoNivel, targetNivel) {
     const pn = String(planoNivel || '').trim();
-    const tn = String(targetNivel || '').trim();
+    const tn = normLevelToken(targetNivel);
     if (!pn || !tn) return false;
-    if (pn === tn) return true;
-    if (pn.indexOf(',') !== -1) {
-      return pn.split(',').map((s) => s.trim()).indexOf(tn) !== -1;
+    if (normLevelToken(pn) === tn) return true;
+    const parts = pn.indexOf(',') !== -1 ? pn.split(',') : [pn];
+    for (let i = 0; i < parts.length; i++) {
+      const part = String(parts[i] || '').trim();
+      if (!part) continue;
+      if (normLevelToken(part) === tn) return true;
+      const range = part.match(/^([A-Za-z-]*\d+)\s*[-–]\s*([A-Za-z-]*\d+)$/);
+      if (range && !/^S[-_]?\d+/i.test(part) && !/^P[-_]?\d+/i.test(part)) {
+        const rStart = Number(normLevelToken(range[1]));
+        const rEnd = Number(normLevelToken(range[2]));
+        const tNum = Number(tn);
+        if (isFinite(rStart) && isFinite(rEnd) && isFinite(tNum) && tNum >= Math.min(rStart, rEnd) && tNum <= Math.max(rStart, rEnd)) {
+          return true;
+        }
+      }
     }
-    if (pn === '2-6' && /^\d+$/.test(tn) && Number(tn) >= 2 && Number(tn) <= 6) return true;
     return false;
   }
 
@@ -3659,7 +3687,7 @@
       }
 
       stack.innerHTML = nivelesVisibles.map((nv) => {
-        const isSub = String(nv.nivel).indexOf('-') === 0;
+        const isSub = /^(-|s[-_\s]*\d)/i.test(String(nv.nivel || '').trim());
         const active = nv.nivel === state.selectedLevel ? ' active' : '';
         const subCls = isSub ? ' subterranean' : '';
         const units = nv.unidades || [];
@@ -3754,13 +3782,16 @@
       '</div></div>';
     }
 
-    if (levelPlanos.length > 0) {
+    if (levelPlanos.length > 0 || planosAll.length > 0) {
       html += '<div style="margin-bottom:12px;"><strong>Planos asignados a este nivel (' + levelPlanos.length + '):</strong><div class="chips-wrap" style="margin-top:6px;">' +
-        levelPlanos.map((p) => (
-          p.url
-            ? '<button type="button" class="chip-btn open-plano-btn" data-url="' + esc(p.previewUrl || p.url) + '" data-title="' + esc(p.nombre) + '">📐 ' + esc(p.nombre) + '</button>'
-            : '<span class="badge-pill badge-muted">📐 ' + esc(p.nombre) + '</span>'
-        )).join('') +
+        levelPlanos.map((p) => {
+          if (!p.url) return '<span class="badge-pill badge-muted">📐 ' + esc(p.nombre) + '</span>';
+          if (isPreviewablePlanFile(p)) {
+            return '<button type="button" class="chip-btn open-plano-btn" data-url="' + esc(p.previewUrl || p.url) + '" data-title="' + esc(p.nombre) + '">📐 ' + esc(p.nombre) + '</button>';
+          }
+          return '<a href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" class="chip-btn" style="text-decoration:none;">📥 ' + esc(p.nombre) + ' ↗</a>';
+        }).join('') +
+        (planosAll.length > 0 ? '<button type="button" class="chip-btn open-all-planos-btn">📂 Ver todos los planos (' + planosAll.length + ')</button>' : '') +
       '</div></div>';
     }
 
@@ -3824,6 +3855,14 @@
     $('level-detail-card').innerHTML = html;
     $('level-detail-card').querySelectorAll('.open-plano-btn').forEach((b) => {
       b.addEventListener('click', () => openPdfPreviewModal(b.getAttribute('data-title'), b.getAttribute('data-url')));
+    });
+    $('level-detail-card').querySelectorAll('.open-all-planos-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.activeTab = 'planos';
+        document.querySelectorAll('.tab-btn').forEach((tb) => tb.classList.toggle('active', tb.getAttribute('data-tab') === 'planos'));
+        document.querySelectorAll('.tab-pane').forEach((pane) => pane.classList.toggle('hidden', pane.id !== 'tab-planos'));
+        renderTabPlanos();
+      });
     });
     $('level-detail-card').querySelectorAll('[data-unit-code]').forEach((el) => {
       el.addEventListener('click', () => openUnitHistoryModal(g, el.getAttribute('data-unit-code')));
@@ -4263,6 +4302,22 @@
       '<option value="' + esc(x.nivel) + '"' + (x.nivel === nv.nivel ? ' selected' : '') + '>' + esc((x.codigoCorto || x.nivel) + ' — ' + (x.nombre || x.nivel)) + '</option>'
     )).join('');
 
+    const planosAll2d = (g.planos && g.planos.archivos) || [];
+    const levelPlanos2d = planosAll2d.filter((p) => planMatchesNivel(p.nivel, nv.nivel));
+    const planosStripHtml = (levelPlanos2d.length > 0 || planosAll2d.length > 0)
+      ? '<div class="b2d-level-pills b2d-planos-strip" style="margin:6px 0 8px;align-items:center;">' +
+          '<span class="muted-text" style="font-size:0.78rem;font-weight:600;margin-right:4px;">📐 Planos oficiales ' + esc(floorTag) + ':</span>' +
+          levelPlanos2d.map((p) => {
+            if (!p.url) return '<span class="badge-pill badge-muted">' + esc(p.nombre) + '</span>';
+            if (isPreviewablePlanFile(p)) {
+              return '<button type="button" class="chip-btn b2d-open-plano" data-url="' + esc(p.previewUrl || p.url) + '" data-title="' + esc(p.nombre) + '">👁️ ' + esc(p.nombre) + '</button>';
+            }
+            return '<a href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" class="chip-btn" style="text-decoration:none;">📥 ' + esc(p.nombre) + ' ↗</a>';
+          }).join('') +
+          (planosAll2d.length > 0 ? '<button type="button" class="chip-btn" id="b2d-open-carpeta-cero">📂 Carpeta Cero (' + planosAll2d.length + ')</button>' : '') +
+        '</div>'
+      : '';
+
     wrap2d.innerHTML =
       '<div class="b2d-toolbar">' +
         '<div class="b2d-nav-group">' +
@@ -4282,6 +4337,7 @@
           '<button type="button" class="btn-ghost btn-sm" id="b2d-btn-clear-overlay">✕ Quitar mapa</button></div>'
         : '') +
       bannerHtml +
+      planosStripHtml +
       '<div class="b2d-level-pills">' + quickPills + '</div>' +
       '<div class="b2d-stage">' + svgDoc + '</div>' +
       '<div class="b2d-legend">' +
@@ -4365,6 +4421,18 @@
           w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc(g.nombre + ' - ' + floorTag) + '</title><style>body{margin:0;padding:16px;background:#fff;font-family:sans-serif;text-align:center}svg{max-width:100%;height:auto;border:1px solid #cbd5e1}@media print{button{display:none}}</style></head><body><button onclick="window.print()" style="margin-bottom:10px;padding:8px 16px;cursor:pointer">🖨️ Imprimir Lámina A4</button>' + svgRaw + '</body></html>');
           w.document.close();
         }
+      };
+    }
+    wrap2d.querySelectorAll('.b2d-open-plano').forEach((btn) => {
+      btn.addEventListener('click', () => openPdfPreviewModal(btn.getAttribute('data-title'), btn.getAttribute('data-url')));
+    });
+    const openCarpetaBtn = $('b2d-open-carpeta-cero');
+    if (openCarpetaBtn) {
+      openCarpetaBtn.onclick = () => {
+        state.activeTab = 'planos';
+        document.querySelectorAll('.tab-btn').forEach((tb) => tb.classList.toggle('active', tb.getAttribute('data-tab') === 'planos'));
+        document.querySelectorAll('.tab-pane').forEach((pane) => pane.classList.toggle('hidden', pane.id !== 'tab-planos'));
+        renderTabPlanos();
       };
     }
     wrap2d.querySelectorAll('[data-b2d-unit]').forEach((el) => {
@@ -4465,8 +4533,10 @@
           (a.tipo === 'plano_generico_2d'
             ? '<button type="button" class="btn-emerald btn-sm btn-open-generic-2d">📐 Abrir Plano Genérico 2D</button>'
             : (a.url
-              ? '<button type="button" class="btn-emerald btn-sm btn-preview-pdf" data-url="' + esc(a.previewUrl || a.url) + '" data-title="' + esc(a.nombre) + '">👁️ Previsualizar</button>' +
-                '<a href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Drive ↗</a>'
+              ? (isPreviewablePlanFile(a)
+                ? '<button type="button" class="btn-emerald btn-sm btn-preview-pdf" data-url="' + esc(a.previewUrl || a.url) + '" data-title="' + esc(a.nombre) + '">👁️ Previsualizar PDF</button>' +
+                  '<a href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">Drive ↗</a>'
+                : '<a href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer" class="btn-emerald btn-sm">📥 Abrir en Drive ↗</a>')
               : '<span class="muted-text" style="font-size:0.76rem;">Falta indexar carpeta Drive para enlace directo</span>')) +
         '</div>' +
       '</div>'
