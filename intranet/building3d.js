@@ -2576,7 +2576,7 @@
             type: 'mep',
             title: '🏊 Piscina Panorámica Azotea (Piso 8)',
             subtitle: 'Ala Oeste (L5/A5) · 10:00–21:30 hrs · Máx. 2 visitas/depto',
-            detail: 'Deck de madera y baranda vidrio · Prohibido mascotas, pelotas, inflables y parlantes',
+            detail: 'Deck de madera y baranda vidrio · Prohibido mascotas, pelotas, inflables y parlantes · Obs. Postventa H-25: puerta acceso aluminio rajada',
           };
           vpMep.add(p8Pool);
           interactiveMeshes.push(p8Pool);
@@ -2634,7 +2634,7 @@
           vpMep.add(tJardin);
           vpMep.add(createMicroLabel('Terraza Jardin 71 m2', 6.8, slabH / 2 + 1.1, -3.2, '#86efac'));
         } else if (item.rank === 1) {
-          vpMep.add(createMeterBankRoom3D(6.2, slabH / 2, -0.5, 'Vista Plaza · P1 (Ducto Gas / Medidores)', 'ALERTA SIMETEC 18/12/2026: falta abertura ventilación 100 cm² en nivel 1 y losa piso 2'));
+          vpMep.add(createMeterBankRoom3D(6.2, slabH / 2, -0.5, 'Vista Plaza · P1 (Ducto Gas / Medidores)', '2ª visita SIMETEC 05/01/2027 + PANORAMA –25% (16 deptos M142/MP, cierre 10/01/2027) · falta ventilación 100 cm² nivel 1 y losa P2'));
           vpMep.add(createMicroLabel('Hall / Conserjeria', 9.2, slabH / 2 + 1.3, -0.6, '#7ce089'));
         } else if (item.rank === -1) {
           // Subterráneo -1 REAL (A2/L2): Cooking Center 1 & 2, Lavandería Lavafull y Gimnasio en CUADRANTE NE!
@@ -2685,7 +2685,7 @@
           interactiveMeshes.push(gymBox);
           vpMep.add(createMicroLabel('Gimnasio', 8.6, slabH / 2 + 1.5, -2.4, '#7dd3fc'));
 
-          vpMep.add(createTgeCabinet3D(4.8, slabH / 2, 1.2, 'Vista Plaza · S-1 (SOTI + Sala Eléctrica)', 'Tablero Sentinas N62/N32 · Informe AS-MOR 08/10/2026'));
+          vpMep.add(createTgeCabinet3D(4.8, slabH / 2, 1.2, 'Vista Plaza · S-1 (SOTI + Sala Eléctrica)', 'Tablero Sentinas N62/N32 · Obs. Postventa H-24 (marco puerta acceso S-1 estac. 94) y H-12 (filtración generador)'));
           vpMep.add(createTrashRoom3D(-5.6, slabH / 2, 1.6, 'Vista Plaza · S-1 (Sala de Basura)', 'Junto a bodegas B49–B59'));
           vpMep.add(createGenerator3D(-10.4, slabH / 2, 4.0));
           vpMep.add(createMicroLabel('Generador EPD275CS (H-12)', -10.4, slabH / 2 + 1.8, 4.0, '#f59e0b'));
@@ -2722,9 +2722,9 @@
           sumBox.position.set(0, slabH / 2 + 0.44, 4.9);
           sumBox.userData = {
             type: 'mep',
-            title: '🏢 Salas Uso Múltiple (2) + Computación + Lavandería',
+            title: '🏢 Salas Uso Múltiple (2) + Computación + Lavandería SpinOK',
             subtitle: 'Edificio Don Felipe · Piso 1',
-            detail: 'Pendiente instalar punto WiFi en sala múltiple (reunión 23/12/2026)',
+            detail: 'Lavandería SpinOK (aporte 10% vta. neta + reembolso suministros 12%/3%/3%) · Pendiente WiFi sala múltiple',
           };
           dfMep.add(sumBox);
           interactiveMeshes.push(sumBox);
@@ -2737,7 +2737,7 @@
           boilerMesh.userData = {
             type: 'mep',
             title: '🔥 Sala de Calderas (Agua Caliente / Calefacción)',
-            subtitle: '2 medidores Gassur · Reglamento Cl. 15°',
+            subtitle: 'Hidroclima SpA ($214.200/mes) + VEX ($71.400/mes) · 2 medidores Gassur',
             detail: 'Con calefacción: 30% GC + 35% AC + 35% Calef. | Sin calefacción: 30% GC + 70% AC',
           };
           dfMep.add(boilerMesh);
@@ -2758,7 +2758,7 @@
             pumpCount: 3,
             tankCount: 2,
             locationLabel: 'Don Felipe · Subterráneo -2 (Sala de Bombas)',
-            detail: 'Sala de bombas con mantención activa + Estanques Agua Potable (5 medidores Essbio)',
+            detail: 'Sociedad Hidrobombas Industriales ($83.300/mes · mant. dic-2026 + solenoides) + Estanques Agua Potable (5 medidores Essbio)',
           }));
         }
         floorGroup.add(dfMep);
@@ -2839,7 +2839,7 @@
           type: 'mep',
           title: '📦 Nivel 25 — Espacio Exclusivo AUG-N',
           subtitle: 'Reglamento Don Felipe (Cláusula 7ª Dos)',
-          detail: 'Espacio cerrado ubicado en nivel 25 sobre cubierta · 4 ascensores Roca (Sello Verde hasta may-2027)',
+          detail: 'Espacio cerrado sobre cubierta · 4 ascensores Thyssenkrupp Synergy (Ascensores Roca · mant. al día 09/12/2026 · Sello Verde may-2027)',
         };
         roofGroup.add(augN);
         interactiveMeshes.push(augN);

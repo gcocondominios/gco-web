@@ -9478,7 +9478,19 @@
         '<div class="kv-item"><span>Recepción Final</span>' + esc(f.recepcionDefinitiva || '--') + '</div>' +
         '<div class="kv-item"><span>Copropiedad CBR</span>' + esc(f.reglamentoCopropiedad || '--') + '</div>' +
         '<div class="kv-item"><span>Inmobiliaria / Constructora</span>' + esc((f.inmobiliaria || '--') + ' / ' + (f.constructora || '--')) + '</div>' +
+        (f.escrituraAsamblea ? '<div class="kv-item"><span>Escritura Pública Asamblea</span>' + esc(f.escrituraAsamblea) + '</div>' : '') +
       '</div>' +
+      (f.regimenMultas
+        ? '<h3 style="margin:14px 0 6px;font-size:0.92rem;">⚖️ Régimen de Infracciones y Multas</h3><div class="ops-list" style="max-height:240px;">' +
+            '<div class="ops-row"><strong>Vigencia:</strong> ' + esc(f.regimenMultas.vigencia || '--') + '</div>' +
+            '<div class="ops-row"><strong>Leves:</strong> ' + esc(f.regimenMultas.leves || '--') + '</div>' +
+            '<div class="ops-row"><strong>Graves:</strong> ' + esc(f.regimenMultas.graves || '--') + '</div>' +
+            '<div class="ops-row"><strong>Gravísimas:</strong> ' + esc(f.regimenMultas.gravisimas || '--') + '</div>' +
+            '<div class="ops-row"><strong>Reincidencia:</strong> ' + esc(f.regimenMultas.reincidencia || '--') + '</div>' +
+            (f.regimenMultas.especialesRC ? '<div class="ops-row"><strong>Especiales RC:</strong> ' + esc(f.regimenMultas.especialesRC) + '</div>' : '') +
+            '<div class="ops-row"><strong>Procedimiento:</strong> ' + esc(f.regimenMultas.procedimiento || '--') + '</div>' +
+          '</div>'
+        : '') +
       ((f.certificadosRecepcion || []).length > 0
         ? '<h3 style="margin:14px 0 6px;font-size:0.92rem;">Certificados de Recepción y Normativos</h3><div class="ops-list" style="max-height:200px;">' +
           f.certificadosRecepcion.map((c) => '<div class="ops-row"><strong>' + esc(c.organismo) + ':</strong> ' + esc(c.documento) + ' <span class="muted-text">(' + esc(c.fecha) + ')</span></div>').join('') +
@@ -9640,16 +9652,24 @@
     }
     if (id === 'VP-1764C') {
       return [
-        { id: 'CT-VP-GCO', servicio: 'Administración GCO', proveedor: 'GCO Limitada', montoMensual: '$600.000/mes', fechaTermino: '2028-01-01', preavisoDias: 60, estado: 'Vigente' },
-        { id: 'CT-VP-ASC', servicio: 'Mantención Ascensores', proveedor: 'Setman', montoMensual: 'Mensual', fechaTermino: '2027-12-31', preavisoDias: 60, estado: 'Por revisar' },
-        { id: 'CT-VP-LAV', servicio: 'Lavandería Externa', proveedor: 'Lavafull', montoMensual: 'Concesión', fechaTermino: '2027-12-31', preavisoDias: 60, estado: 'Por revisar' },
+        { id: 'CT-VP-GCO', servicio: 'Administración GCO', proveedor: 'GCO Limitada', montoMensual: '$600.000/mes', fechaTermino: '2028-01-01', preavisoDias: 30, estado: 'Vigente' },
+        { id: 'CT-VP-HDI', servicio: 'Póliza Multirriesgo + D&O (UF 120.000)', proveedor: 'HDI Seguros (1-000000259325)', montoMensual: '134,08 UF/año', fechaTermino: '2027-07-24', preavisoDias: 45, estado: 'Vigente' },
+        { id: 'CT-VP-ASC', servicio: 'Mantención 2 Ascensores Fuji', proveedor: 'Setmagen Fuji Elevators SpA', montoMensual: 'UF 12 + IVA/mes', fechaTermino: '2028-11-01', preavisoDias: 30, estado: 'Por revisar' },
+        { id: 'CT-VP-GAS', servicio: 'Certificación Gas D.S. 66', proveedor: 'SIMETEC SUR LTDA (CIIGE 1841426)', montoMensual: '2ª visita 05/01/2027', fechaTermino: '2027-01-31', preavisoDias: 15, estado: 'Por revisar' },
+        { id: 'CT-VP-DES', servicio: 'Desratización (20 est. bimestral)', proveedor: 'Ingenfor Ltda. (sin firma)', montoMensual: '$75.000 + IVA', fechaTermino: '2027-12-01', preavisoDias: 60, estado: 'Por revisar' },
+        { id: 'CT-VP-KAST', servicio: 'Software Kastor / TCEL', proveedor: 'Kastor SpA', montoMensual: '~$49.354/mes', fechaTermino: '2027-12-31', preavisoDias: 30, estado: 'Vigente' },
       ];
     }
     if (id === 'DF-1142C') {
       return [
         { id: 'CT-DF-GCO', servicio: 'Administración GCO', proveedor: 'GCO Limitada', montoMensual: '$1.000.000/mes', fechaTermino: '2027-06-30', preavisoDias: 30, estado: 'Vigente' },
-        { id: 'CT-DF-POL', servicio: 'Póliza Espacios Comunes', proveedor: 'MAPFRE (132-22-00012227)', montoMensual: '227,34 UF/año', fechaTermino: '2027-06-24', preavisoDias: 60, estado: 'Vigente' },
-        { id: 'CT-DF-ASC', servicio: 'Certificación 4 Ascensores', proveedor: 'Ascensores Roca', montoMensual: 'Mensual', fechaTermino: '2027-05-31', preavisoDias: 90, estado: 'Vigente' },
+        { id: 'CT-DF-POL', servicio: 'Póliza Espacios Comunes (202.500 UF)', proveedor: 'MAPFRE (132-22-00012227)', montoMensual: '227,34 UF/año', fechaTermino: '2027-06-24', preavisoDias: 60, estado: 'Por revisar' },
+        { id: 'CT-DF-ASC', servicio: 'Mantención 4 Ascensores Thyssenkrupp', proveedor: 'Ascensores Roca Ltda.', montoMensual: '$822.721/mes', fechaTermino: '2027-05-31', preavisoDias: 90, estado: 'Vigente' },
+        { id: 'CT-DF-CALD', servicio: 'Mantención Sala de Calderas', proveedor: 'Hidroclima SpA', montoMensual: '$214.200/mes', fechaTermino: '2027-12-31', preavisoDias: 30, estado: 'Vigente' },
+        { id: 'CT-DF-VEX', servicio: 'Mantención Equipos VEX (Olores)', proveedor: 'Hidroclima SpA', montoMensual: '$71.400/mes', fechaTermino: '2027-12-31', preavisoDias: 30, estado: 'Vigente' },
+        { id: 'CT-DF-BMB', servicio: 'Inspección Sistema Hidroneumático', proveedor: 'Soc. Hidrobombas Industriales', montoMensual: '$83.300/mes', fechaTermino: '2027-12-31', preavisoDias: 30, estado: 'Vigente' },
+        { id: 'CT-DF-SPIN', servicio: 'Lavandería Autoservicio SpinOK', proveedor: 'Comercial Cordillera SpA', montoMensual: '10% vta. neta + serv.', fechaTermino: '2028-10-26', preavisoDias: 60, estado: 'Vigente' },
+        { id: 'CT-DF-KAST', servicio: 'Software Kastor / Conserjería', proveedor: 'Kastor SpA', montoMensual: '$74.031/mes', fechaTermino: '2027-12-31', preavisoDias: 30, estado: 'Vigente' },
       ];
     }
     return [];
@@ -9764,7 +9784,10 @@
       { slug: 'sala-basura', name: 'Sala de Basura / Shaft', desc: 'Llave ducha contra incendio y aseo' },
     ];
     if (isDF) zones.push({ slug: 'sala-calderas', name: 'Sala de Calderas (Gassur)', desc: 'Medidores agua caliente / calefacción Cl. 15ª' });
-    if (isVP) zones.push({ slug: 'piscina-cooking-p8', name: 'Piscina & Cooking Center P8', desc: 'Reglamento azotea · prohibido mascotas' });
+    if (isVP) {
+      zones.push({ slug: 'piscina-quinchos-p8', name: 'Piscina Oeste & Quinchos 1/2 (P8)', desc: 'Azotea L5/A5 · prohibido mascotas en todo Piso 8' });
+      zones.push({ slug: 'cooking-gym-s1', name: 'Cooking Center 1/2, Gym & Lavafull (S-1)', desc: 'Subterráneo -1 (A2/L2) · máx. 20 pers. · sin DJ' });
+    }
 
     const snap = state.adminSnapshot || {};
     const comApp = (snap.comunidades || []).find((c) => norm(c.edificioId) === norm(edId)) || {};
