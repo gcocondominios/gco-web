@@ -2623,8 +2623,8 @@
           sotsBox.userData = {
             type: 'mep',
             title: '📡 SOTS / Sala Eléctrica P7',
-            subtitle: 'Azotea Este (Plano A5 / AS-MOR)',
-            detail: 'Telecomunicaciones superior y tablero eléctrico azotea',
+            subtitle: 'Azotea Este (Plano A5 / AS-MOR) · ALERTA ITO MEGA ELECTRIC',
+            detail: 'COT-1498 (28/12/2026): 46 desviaciones graves (12 en P8/gatera, 12 en S-1) · Riesgo incendio/rechazo HDI · Prescripción SEC: 07/08/2027',
           };
           vpMep.add(sotsBox);
           interactiveMeshes.push(sotsBox);
@@ -2685,7 +2685,7 @@
           interactiveMeshes.push(gymBox);
           vpMep.add(createMicroLabel('Gimnasio', 8.6, slabH / 2 + 1.5, -2.4, '#7dd3fc'));
 
-          vpMep.add(createTgeCabinet3D(4.8, slabH / 2, 1.2, 'Vista Plaza · S-1 (SOTI + Sala Eléctrica)', 'Tablero Sentinas N62/N32 · Obs. Postventa H-24 (marco puerta acceso S-1 estac. 94) y H-12 (filtración generador)'));
+          vpMep.add(createTgeCabinet3D(4.8, slabH / 2, 1.2, 'Vista Plaza · S-1 (SOTI + Sala Eléctrica)', 'ALERTA ITO MEGA ELECTRIC (46 desviaciones · 12 en S-1 · plazo SEC 07/08/2027) · Obs. Postventa H-24 (puerta S-1 estac. 94) y H-12 (filtración generador)'));
           vpMep.add(createTrashRoom3D(-5.6, slabH / 2, 1.6, 'Vista Plaza · S-1 (Sala de Basura)', 'Junto a bodegas B49–B59'));
           vpMep.add(createGenerator3D(-10.4, slabH / 2, 4.0));
           vpMep.add(createMicroLabel('Generador EPD275CS (H-12)', -10.4, slabH / 2 + 1.8, 4.0, '#f59e0b'));

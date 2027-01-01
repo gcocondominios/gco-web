@@ -9656,7 +9656,8 @@
         { id: 'CT-VP-HDI', servicio: 'Póliza Multirriesgo + D&O (UF 120.000)', proveedor: 'HDI Seguros (1-000000259325)', montoMensual: '134,08 UF/año', fechaTermino: '2027-07-24', preavisoDias: 45, estado: 'Vigente' },
         { id: 'CT-VP-ASC', servicio: 'Mantención 2 Ascensores Fuji', proveedor: 'Setmagen Fuji Elevators SpA', montoMensual: 'UF 12 + IVA/mes', fechaTermino: '2028-11-01', preavisoDias: 30, estado: 'Por revisar' },
         { id: 'CT-VP-GAS', servicio: 'Certificación Gas D.S. 66', proveedor: 'SIMETEC SUR LTDA (CIIGE 1841426)', montoMensual: '2ª visita 05/01/2027', fechaTermino: '2027-01-31', preavisoDias: 15, estado: 'Por revisar' },
-        { id: 'CT-VP-DES', servicio: 'Desratización (20 est. bimestral)', proveedor: 'Ingenfor Ltda. (sin firma)', montoMensual: '$75.000 + IVA', fechaTermino: '2027-12-01', preavisoDias: 60, estado: 'Por revisar' },
+        { id: 'CT-VP-DES', servicio: 'Desratización (20 est. bimestral)', proveedor: 'Ingenfor Ltda. (vs GEOVEC 3,80 UF+IVA/mes)', montoMensual: '$75.000 + IVA', fechaTermino: '2027-12-01', preavisoDias: 60, estado: 'Por revisar' },
+        { id: 'CT-VP-PIS', servicio: 'Mantención Piscina Azotea P8', proveedor: 'Proveedor piscina (Egreso 45 dic-2026)', montoMensual: '$130.000/mes', fechaTermino: '2027-12-31', preavisoDias: 30, estado: 'Por revisar' },
         { id: 'CT-VP-KAST', servicio: 'Software Kastor / TCEL', proveedor: 'Kastor SpA', montoMensual: '~$49.354/mes', fechaTermino: '2027-12-31', preavisoDias: 30, estado: 'Vigente' },
       ];
     }
