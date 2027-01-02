@@ -563,19 +563,31 @@
     document.getElementById('qrSelectedCount').textContent = state.qrSelected.size;
   }
 
+  const CAMEO_LAYOUTS = {
+    '5x6': { cols: 5, rows: 6, cardW: 34, cardH: 35, gapX: 3, gapY: 3, qrSize: 24, fontMm: 5.2 },
+    '4x5': { cols: 4, rows: 5, cardW: 43, cardH: 43, gapX: 3, gapY: 3, qrSize: 31, fontMm: 6.2 },
+    '3x4': { cols: 3, rows: 4, cardW: 58, cardH: 54, gapX: 4, gapY: 4, qrSize: 41, fontMm: 7.4 }
+  };
+
   function renderQrPrintPreview() {
     const comm = getActiveCommunity();
     const area = document.getElementById('qrPrintArea');
     const layout = document.getElementById('qrLayoutSelect').value;
     area.className = `qr-print-area layout-${layout}`;
 
+    const pagesEl = document.getElementById('qrCameoPages');
+    const spec = CAMEO_LAYOUTS[layout] || CAMEO_LAYOUTS['4x5'];
+    const perSheet = spec.cols * spec.rows;
+
     if (!comm) {
       area.innerHTML = '<div class="empty-state">Selecciona una comunidad.</div>';
+      if (pagesEl) pagesEl.textContent = '0';
       return;
     }
 
     const selectedUnits = (comm.units || []).map((u) => u.unit).filter((u) => state.qrSelected.has(u));
     document.getElementById('qrSelectedCount').textContent = selectedUnits.length;
+    if (pagesEl) pagesEl.textContent = selectedUnits.length ? String(Math.ceil(selectedUnits.length / perSheet)) : '0';
 
     if (!selectedUnits.length) {
       area.innerHTML = '<div class="empty-state no-print">No hay unidades cargadas/seleccionadas. Carga una planilla de Kastor, importa tu <code>communities.json</code> en Configuración o trae desde Google Sheets.</div>';
@@ -595,6 +607,285 @@
           </div>`;
       })
       .join('');
+  }
+
+  // ==================== SILHOUETTE CAMEO A4 300-DPI PNG + STORE ZIP ====================
+  const CRC32_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      table[i] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      c = CRC32_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function injectPngDpi300(pngBytes) {
+    // 11811 pixels per meter = exact 300 DPI (300 / 0.0254 = 11811.0236)
+    const ppm = 11811;
+    const chunk = new Uint8Array(21);
+    const dv = new DataView(chunk.buffer);
+    dv.setUint32(0, 9, false); // payload length = 9
+    // Chunk type "pHYs"
+    chunk[4] = 0x70; chunk[5] = 0x48; chunk[6] = 0x59; chunk[7] = 0x73;
+    dv.setUint32(8, ppm, false);  // X pixels/meter
+    dv.setUint32(12, ppm, false); // Y pixels/meter
+    chunk[16] = 1;                // unit: meter
+    dv.setUint32(17, crc32(chunk.subarray(4, 17)), false);
+
+    // Insert right after PNG signature (8 bytes) + IHDR chunk (25 bytes) = offset 33
+    const out = new Uint8Array(pngBytes.length + chunk.length);
+    out.set(pngBytes.subarray(0, 33), 0);
+    out.set(chunk, 33);
+    out.set(pngBytes.subarray(33), 33 + chunk.length);
+    return out;
+  }
+
+  function buildStoreZip(files) {
+    const enc = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const file of files) {
+      const nameBytes = enc.encode(file.name);
+      const data = file.data;
+      const crc = crc32(data);
+
+      const localHeader = new Uint8Array(30 + nameBytes.length);
+      const ldv = new DataView(localHeader.buffer);
+      ldv.setUint32(0, 0x04034B50, true);
+      ldv.setUint16(4, 20, true);   // version needed
+      ldv.setUint16(6, 0x0800, true); // UTF-8
+      ldv.setUint16(8, 0, true);    // STORE (no compression)
+      ldv.setUint16(10, 0, true);   // mod time
+      ldv.setUint16(12, 0, true);   // mod date
+      ldv.setUint32(14, crc, true);
+      ldv.setUint32(18, data.length, true);
+      ldv.setUint32(22, data.length, true);
+      ldv.setUint16(26, nameBytes.length, true);
+      ldv.setUint16(28, 0, true);
+      localHeader.set(nameBytes, 30);
+
+      localParts.push(localHeader, data);
+
+      const central = new Uint8Array(46 + nameBytes.length);
+      const cdv = new DataView(central.buffer);
+      cdv.setUint32(0, 0x02014B50, true);
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(8, 0x0800, true);
+      cdv.setUint16(10, 0, true);
+      cdv.setUint16(12, 0, true);
+      cdv.setUint16(14, 0, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, data.length, true);
+      cdv.setUint32(24, data.length, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint16(30, 0, true);
+      cdv.setUint16(32, 0, true);
+      cdv.setUint16(34, 0, true);
+      cdv.setUint16(36, 0, true);
+      cdv.setUint32(38, 0, true);
+      cdv.setUint32(42, offset, true);
+      central.set(nameBytes, 46);
+
+      centralParts.push(central);
+      offset += localHeader.length + data.length;
+    }
+
+    let centralSize = 0;
+    for (const part of centralParts) centralSize += part.length;
+
+    const eocd = new Uint8Array(22);
+    const edv = new DataView(eocd.buffer);
+    edv.setUint32(0, 0x06054B50, true);
+    edv.setUint16(4, 0, true);
+    edv.setUint16(6, 0, true);
+    edv.setUint16(8, files.length, true);
+    edv.setUint16(10, files.length, true);
+    edv.setUint32(12, centralSize, true);
+    edv.setUint32(16, offset, true);
+    edv.setUint16(20, 0, true);
+
+    const totalLen = offset + centralSize + eocd.length;
+    const out = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const p of localParts) { out.set(p, pos); pos += p.length; }
+    for (const p of centralParts) { out.set(p, pos); pos += p.length; }
+    out.set(eocd, pos);
+    return out;
+  }
+
+  function traceRoundedRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  async function renderCameoSheetPng(commCode, unitsSlice, layout) {
+    if (typeof window.qrcode !== 'function') {
+      throw new Error('La librería de códigos QR no está cargada.');
+    }
+    const spec = CAMEO_LAYOUTS[layout] || CAMEO_LAYOUTS['4x5'];
+    const MM = 300 / 25.4; // exact px per mm at 300 DPI
+    const PAGE_W = 2480;   // A4 210 mm
+    const PAGE_H = 3508;   // A4 297 mm
+
+    // Safe printable & cuttable zone clear of Cameo registration marks (length 20mm, inset 10mm)
+    const safeX = 13;
+    const safeW = 184;
+    const safeY = 33;
+    const safeH = 230;
+
+    const gridW = spec.cols * spec.cardW + (spec.cols - 1) * spec.gapX;
+    const gridH = spec.rows * spec.cardH + (spec.rows - 1) * spec.gapY;
+    const startX = safeX + (safeW - gridW) / 2;
+    const startY = safeY + (safeH - gridH) / 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = PAGE_W;
+    canvas.height = PAGE_H;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, PAGE_W, PAGE_H); // 100% transparent background
+
+    const borderPx = Math.max(4, Math.round(0.5 * MM)); // ~6 px continuous red line
+    const radiusPx = Math.round(2.5 * MM);
+
+    for (let i = 0; i < unitsSlice.length; i++) {
+      const unit = String(unitsSlice[i] ?? '').trim();
+      const col = i % spec.cols;
+      const row = Math.floor(i / spec.cols);
+
+      const cardX = Math.round((startX + col * (spec.cardW + spec.gapX)) * MM);
+      const cardY = Math.round((startY + row * (spec.cardH + spec.gapY)) * MM);
+      const cardW = Math.round(spec.cardW * MM);
+      const cardH = Math.round(spec.cardH * MM);
+
+      // 1. Solid white sticker body
+      traceRoundedRect(ctx, cardX, cardY, cardW, cardH, radiusPx);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      // 2. Crisp QR code (centered in upper section, integer module pixels)
+      const qr = window.qrcode(0, 'M');
+      qr.addData(`${commCode}|${unit}`);
+      qr.make();
+      const modules = qr.getModuleCount();
+      const maxQrPx = Math.round(spec.qrSize * MM);
+      const modPx = Math.max(1, Math.floor(maxQrPx / modules));
+      const qrDrawPx = modPx * modules;
+      const topPadPx = Math.round(2.2 * MM);
+      const qrX = cardX + Math.round((cardW - qrDrawPx) / 2);
+      const qrY = cardY + topPadPx;
+
+      ctx.fillStyle = '#000000';
+      for (let r = 0; r < modules; r++) {
+        for (let c = 0; c < modules; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillRect(qrX + c * modPx, qrY + r * modPx, modPx, modPx);
+          }
+        }
+      }
+
+      // 3. Bold black unit label centered underneath (auto-fit width)
+      const textTopY = qrY + qrDrawPx;
+      const textBottomY = cardY + cardH - borderPx;
+      const textCenterY = textTopY + (textBottomY - textTopY) / 2;
+      const maxTextW = cardW - Math.round(5 * MM);
+      let fontPx = Math.round(spec.fontMm * MM);
+      ctx.fillStyle = '#000000';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 ${fontPx}px Arial, "Segoe UI", sans-serif`;
+      while (fontPx > 18 && ctx.measureText(unit).width > maxTextW) {
+        fontPx -= 2;
+        ctx.font = `800 ${fontPx}px Arial, "Segoe UI", sans-serif`;
+      }
+      ctx.fillText(unit, cardX + cardW / 2, textCenterY);
+
+      // 4. Continuous solid red cut border (#FF0000, NO dashes) drawn last so it's razor-sharp
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#FF0000';
+      ctx.lineWidth = borderPx;
+      traceRoundedRect(ctx, cardX, cardY, cardW, cardH, radiusPx);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((b) => b ? resolve(b) : reject(new Error('No se pudo generar el PNG.')), 'image/png');
+    });
+    const rawBytes = new Uint8Array(await blob.arrayBuffer());
+    return injectPngDpi300(rawBytes);
+  }
+
+  async function exportCameoPngSheets() {
+    const comm = getActiveCommunity();
+    if (!comm) return;
+    const selectedUnits = (comm.units || []).map((u) => u.unit).filter((u) => state.qrSelected.has(u));
+    if (!selectedUnits.length) {
+      showToast('Selecciona al menos una unidad para exportar.', 'error');
+      return;
+    }
+
+    const layout = document.getElementById('qrLayoutSelect').value;
+    const spec = CAMEO_LAYOUTS[layout] || CAMEO_LAYOUTS['4x5'];
+    const perSheet = spec.cols * spec.rows;
+    const totalSheets = Math.ceil(selectedUnits.length / perSheet);
+    const btn = document.getElementById('btnQrCameoPng');
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+
+    try {
+      const files = [];
+      for (let s = 0; s < totalSheets; s++) {
+        btn.textContent = `Generando hoja ${s + 1}/${totalSheets}...`;
+        const slice = selectedUnits.slice(s * perSheet, (s + 1) * perSheet);
+        const pngBytes = await renderCameoSheetPng(comm.shortCode, slice, layout);
+        const pageNum = String(s + 1).padStart(2, '0');
+        files.push({
+          name: `Cameo_A4_${comm.shortCode}_${layout}_Hoja${pageNum}_de_${String(totalSheets).padStart(2, '0')}.png`,
+          data: pngBytes
+        });
+        await new Promise((r) => setTimeout(r, 10));
+      }
+
+      if (files.length === 1) {
+        triggerBlobDownload(new Blob([files[0].data], { type: 'image/png' }), files[0].name);
+        showToast(`Descargado: ${files[0].name} (300 DPI · listo para Cameo)`, 'ok');
+      } else {
+        btn.textContent = 'Empaquetando .zip...';
+        const zipBytes = buildStoreZip(files);
+        const zipName = `Cameo_A4_${comm.shortCode}_${layout}_${totalSheets}hojas.zip`;
+        triggerBlobDownload(new Blob([zipBytes], { type: 'application/zip' }), zipName);
+        showToast(`Descargado: ${zipName} (${selectedUnits.length} etiquetas en ${totalSheets} hojas A4 · 300 DPI)`, 'ok');
+      }
+    } catch (err) {
+      showToast('Error generando PNG Cameo: ' + err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+      const pagesEl = document.getElementById('qrCameoPages');
+      if (pagesEl) pagesEl.textContent = String(totalSheets);
+    }
   }
 
   // ==================== KASTOR PARSE / EXPORT (SHEETJS CLIENT-SIDE) ====================
@@ -2478,6 +2769,7 @@ function doPost(e){var lock=LockService.getScriptLock();try{lock.waitLock(25000)
     });
     document.getElementById('btnQrSelectFiltered').addEventListener('click', () => { getFilteredQrUnits().forEach((u) => state.qrSelected.add(u)); renderQrChips(); renderQrPrintPreview(); });
     document.getElementById('btnQrClear').addEventListener('click', () => { state.qrSelected.clear(); renderQrChips(); renderQrPrintPreview(); });
+    document.getElementById('btnQrCameoPng').addEventListener('click', exportCameoPngSheets);
     document.getElementById('btnQrPrint').addEventListener('click', () => { if (!state.qrSelected.size) { showToast('Selecciona al menos una unidad.', 'error'); return; } window.print(); });
 
     // Tab 2 Dropzones

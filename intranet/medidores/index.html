@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0F2744" />
   <title>GCO Intranet · Medidores Agua Caliente</title>
   <link rel="icon" type="image/png" href="../../favicon.png" />
-  <link rel="stylesheet" href="medidores.css?v=20261227b" />
+  <link rel="stylesheet" href="medidores.css?v=20270102a" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" crossorigin="anonymous"></script>
 </head>
@@ -132,13 +132,17 @@
             <div class="qr-toolbar-actions">
               <button id="btnQrSelectFiltered" class="btn btn-secondary btn-sm">Marcar visibles</button>
               <button id="btnQrClear" class="btn btn-secondary btn-sm">Limpiar</button>
+              <button id="btnQrCameoPng" class="btn btn-teal" title="Descarga hojas A4 exactas a 300 DPI (2480×3508 px) con fondo transparente y orilla roja continua para Silhouette Cameo">
+                Descargar PNG A4 Cameo (<span id="qrCameoPages">0</span> h.)
+              </button>
               <button id="btnQrPrint" class="btn btn-primary">
                 Imprimir / Guardar PDF (<span id="qrSelectedCount">0</span>)
               </button>
             </div>
           </div>
           <p class="hint-text">
-            Sugerencia: imprime en papel autoadhesivo y cubre con cinta transparente ancha para proteger el QR de la humedad del shaft. Cada código guarda <code><span id="qrHintCode">DF</span>|UNIDAD</code> (corto para módulos más gruesos).
+            Sugerencia: imprime en papel autoadhesivo y cubre con cinta transparente ancha para proteger el QR de la humedad del shaft. Cada código guarda <code><span id="qrHintCode">DF</span>|UNIDAD</code> (corto para módulos más gruesos).<br/>
+            Para <strong>Silhouette Cameo</strong>: usa <strong>Descargar PNG A4 Cameo</strong> (300 DPI · fondo transparente · orilla roja continua <code>#FF0000</code> · zona segura libre de marcas de registro 20 mm / inserción 10 mm). En Silhouette Studio solo arrastra el PNG a tu hoja A4 y pulsa <em>Centrar en página</em>.
           </p>
 
           <div id="qrUnitChips" class="chip-grid"></div>
@@ -677,6 +681,6 @@
   </div>
 
   <script src="vendor/jsQR.js"></script>
-  <script src="medidores.js?v=20261227b"></script>
+  <script src="medidores.js?v=20270102a"></script>
 </body>
 </html>
