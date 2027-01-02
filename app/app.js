@@ -3212,10 +3212,25 @@
       : '';
 
     const printTopBtn = equipos.length > 0
-      ? '<button type="button" id="btn-print-all-qr" class="w-full min-h-[42px] inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-secondary text-on-secondary font-label text-label-md shadow-sm hover:bg-primary transition-colors duration-state-change">' +
-          '<span class="material-symbols-outlined text-[18px]" aria-hidden="true">print</span>' +
-          '<span>Imprimir láminas QR (' + equipos.length + ' equipos)</span>' +
-        '</button>'
+      ? '<div class="flex flex-col gap-gutter-xs">' +
+          '<button type="button" id="btn-print-all-qr" class="w-full min-h-[42px] inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-secondary text-on-secondary font-label text-label-md shadow-sm hover:bg-primary transition-colors duration-state-change">' +
+            '<span class="material-symbols-outlined text-[18px]" aria-hidden="true">print</span>' +
+            '<span>Imprimir láminas QR (' + equipos.length + ' equipos)</span>' +
+          '</button>' +
+          '<div class="bg-surface-subtle rounded-lg border border-outline p-gutter-sm flex flex-col gap-gutter-xs">' +
+            '<div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-xs">' +
+              '<select id="cameo-qr-layout" aria-label="Distribución de stickers por hoja A4" class="w-full min-h-[40px] rounded-md border border-outline bg-surface-card text-on-surface font-body text-body-sm px-gutter-sm py-gutter-xs focus:border-primary focus:ring-primary">' +
+                '<option value="3x3">Cameo A4 · 9 por hoja (3×3 · 5,4 × 6,5 cm)</option>' +
+                '<option value="2x3">Cameo A4 · 6 por hoja (2×3 · 6,5 × 7,9 cm)</option>' +
+              '</select>' +
+              '<button type="button" id="btn-download-cameo-qr" class="w-full min-h-[40px] inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md bg-primary text-on-primary font-label text-label-sm shadow-sm hover:bg-secondary transition-colors duration-state-change">' +
+                '<span class="material-symbols-outlined text-[18px]" aria-hidden="true">content_cut</span>' +
+                '<span id="btn-download-cameo-qr-label">Descargar PNG Cameo A4 (300 DPI)</span>' +
+              '</button>' +
+            '</div>' +
+            '<p class="font-label text-[11px] text-on-surface-variant">Fondo transparente y márgenes seguros para marcas de registro Silhouette Cameo (25 mm sup/inf · 20 mm lat).</p>' +
+          '</div>' +
+        '</div>'
       : '';
 
     const cardsHtml = equipos.length === 0
@@ -3288,6 +3303,15 @@
     if (btnPrintAll) {
       btnPrintAll.addEventListener('click', function () {
         printQrCards(equipos);
+      });
+    }
+
+    const btnCameoQr = document.getElementById('btn-download-cameo-qr');
+    if (btnCameoQr) {
+      btnCameoQr.addEventListener('click', function () {
+        const layoutSel = document.getElementById('cameo-qr-layout');
+        const layoutKey = layoutSel ? String(layoutSel.value || '3x3') : '3x3';
+        downloadCameoQrPngSheets(equipos, layoutKey);
       });
     }
 
@@ -3523,7 +3547,7 @@
     return lines.slice(0, maxLines);
   }
 
-  async function createBrandedQrCardCanvas(eq, qrUrl, buildingTitle) {
+  async function createBrandedQrCardCanvas(eq, qrUrl, buildingTitle, transparentOuter) {
     const W = 560;
     const H = 680;
     const canvas = document.createElement('canvas');
@@ -3535,10 +3559,14 @@
     canvas.style.borderRadius = '14px';
 
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, W, H);
+    if (!transparentOuter) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      ctx.clearRect(0, 0, W, H);
+    }
 
-    // Outer corporate navy frame
+    // Outer corporate navy frame (outer corners stay transparent for Cameo autotrace)
     drawRoundedRectPath(ctx, 4, 4, W - 8, H - 8, 26);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
@@ -3583,8 +3611,8 @@
     ctx.textBaseline = 'middle';
     ctx.fillText(fitCanvasText(ctx, edifUpper, W - 44 - pillW - 32), W - 38, 54);
 
-    // Center QR with framed GCO badge
-    const qrCanvas = await createBrandedQrCanvas(qrUrl, 200);
+    // Center QR with framed GCO badge (native 400px for razor-sharp 300 DPI Cameo vinyl output)
+    const qrCanvas = await createBrandedQrCanvas(qrUrl, transparentOuter ? 400 : 200);
     const qrDraw = 400;
     ctx.drawImage(qrCanvas, Math.round((W - qrDraw) / 2), 106, qrDraw, qrDraw);
 
@@ -3716,6 +3744,126 @@
     setTimeout(function () {
       window.print();
     }, 250);
+  }
+
+  async function downloadCameoQrPngSheets(equipos, layoutKey) {
+    if (typeof QRCode === 'undefined') {
+      showToast('Librería QR no disponible', true);
+      return;
+    }
+    if (!Array.isArray(equipos) || equipos.length === 0) {
+      showToast('No hay equipos para exportar', true);
+      return;
+    }
+
+    const is2x3 = layoutKey === '2x3';
+    const layoutTag = is2x3 ? '2x3' : '3x3';
+    const cols = is2x3 ? 2 : 3;
+    const rows = 3;
+    const perPage = cols * rows;
+    const totalPages = Math.ceil(equipos.length / perPage);
+
+    // Exact A4 at 300 DPI (210 x 297 mm) with Silhouette Cameo Type 1 safe margins
+    const PAGE_W = 2480;
+    const PAGE_H = 3508;
+    const MARGIN_X = 236; // 20 mm left & right
+    const MARGIN_Y = 295; // 25 mm top & bottom
+    const GAP = 54;       // ~4.6 mm between stickers
+    const SAFE_W = PAGE_W - MARGIN_X * 2;
+    const SAFE_H = PAGE_H - MARGIN_Y * 2;
+    const CARD_RATIO = 560 / 680;
+
+    const maxCellW = Math.floor((SAFE_W - GAP * (cols - 1)) / cols);
+    const maxCellH = Math.floor((SAFE_H - GAP * (rows - 1)) / rows);
+    let cardW = maxCellW;
+    let cardH = Math.round(cardW / CARD_RATIO);
+    if (cardH > maxCellH) {
+      cardH = maxCellH;
+      cardW = Math.round(cardH * CARD_RATIO);
+    }
+
+    const gridW = cols * cardW + (cols - 1) * GAP;
+    const gridH = rows * cardH + (rows - 1) * GAP;
+    const startX = Math.round(MARGIN_X + (SAFE_W - gridW) / 2);
+    const startY = Math.round(MARGIN_Y + (SAFE_H - gridH) / 2);
+
+    const base = window.location.origin + window.location.pathname;
+    const firstEq = equipos[0] || {};
+    const bName = resolveQrBuildingName(firstEq.edificioId || state.edificioId || '', firstEq);
+    const bSlug = String(bName || 'GCO')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'GCO';
+
+    const btn = document.getElementById('btn-download-cameo-qr');
+    const lbl = document.getElementById('btn-download-cameo-qr-label');
+    const defaultLbl = lbl ? lbl.textContent : 'Descargar PNG Cameo A4 (300 DPI)';
+    if (btn) btn.disabled = true;
+
+    try {
+      for (let page = 0; page < totalPages; page++) {
+        if (lbl) lbl.textContent = 'Generando hoja ' + (page + 1) + ' de ' + totalPages + '...';
+
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = PAGE_W;
+        pageCanvas.height = PAGE_H;
+        const pCtx = pageCanvas.getContext('2d');
+        pCtx.clearRect(0, 0, PAGE_W, PAGE_H);
+        pCtx.imageSmoothingEnabled = true;
+        pCtx.imageSmoothingQuality = 'high';
+
+        const slice = equipos.slice(page * perPage, (page + 1) * perPage);
+        for (let i = 0; i < slice.length; i++) {
+          const eq = slice[i];
+          const edifId = eq.edificioId || state.edificioId || '';
+          const qrUrl = base + '?edificio=' + encodeURIComponent(edifId) + '&equipo=' + encodeURIComponent(eq.equipoId);
+          const cardBuilding = resolveQrBuildingName(edifId, eq);
+          const cardCanvas = await createBrandedQrCardCanvas(eq, qrUrl, cardBuilding, true);
+
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          const dx = startX + col * (cardW + GAP);
+          const dy = startY + row * (cardH + GAP);
+          pCtx.drawImage(cardCanvas, dx, dy, cardW, cardH);
+        }
+
+        const fileName = bSlug + '_QR_Cameo_' + layoutTag + '_Hoja' + (page + 1) + 'de' + totalPages + '.png';
+        await new Promise(function (resolve) {
+          const triggerDownload = function (href, revoke) {
+            const a = document.createElement('a');
+            a.download = fileName;
+            a.href = href;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            if (revoke) {
+              setTimeout(function () { URL.revokeObjectURL(href); }, 2000);
+            }
+            resolve();
+          };
+          if (typeof pageCanvas.toBlob === 'function') {
+            pageCanvas.toBlob(function (blob) {
+              if (blob) triggerDownload(URL.createObjectURL(blob), true);
+              else triggerDownload(pageCanvas.toDataURL('image/png'), false);
+            }, 'image/png');
+          } else {
+            triggerDownload(pageCanvas.toDataURL('image/png'), false);
+          }
+        });
+
+        if (page < totalPages - 1) {
+          await new Promise(function (resolve) { setTimeout(resolve, 350); });
+        }
+      }
+
+      showToast(totalPages + ' hoja(s) PNG 300 DPI listas para Silhouette Cameo');
+    } catch (err) {
+      showToast('Error al generar PNG Cameo: ' + (err && err.message ? err.message : 'intenta nuevamente'), true);
+    } finally {
+      if (btn) btn.disabled = false;
+      if (lbl) lbl.textContent = defaultLbl;
+    }
   }
 
   async function loadCommitteeData() {
