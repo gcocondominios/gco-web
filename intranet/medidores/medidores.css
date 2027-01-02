@@ -384,6 +384,14 @@ input:focus, select:focus, textarea:focus {
   gap: 10px;
 }
 
+.qr-print-area.layout-5x8 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.qr-print-area.layout-7x8 {
+  grid-template-columns: repeat(7, 1fr);
+}
+
 .qr-print-area.layout-4x5 {
   grid-template-columns: repeat(4, 1fr);
 }
@@ -439,6 +447,41 @@ input:focus, select:focus, textarea:focus {
   text-align: center;
   margin: 0;
   word-break: break-word;
+}
+
+.layout-5x8 .sticker-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1.5px solid #FF0000;
+}
+
+.layout-5x8 .sticker-qr {
+  width: 68px;
+  max-width: 68px;
+  height: 68px;
+}
+
+.layout-5x8 .sticker-unit {
+  flex: 1;
+  font-size: 17px;
+  text-align: center;
+}
+
+.layout-7x8 .sticker-card {
+  padding: 4px 4px 3px;
+  gap: 3px;
+  border: 1.5px solid #FF0000;
+}
+
+.layout-7x8 .sticker-qr {
+  max-width: 82px;
+}
+
+.layout-7x8 .sticker-unit {
+  font-size: 13px;
 }
 
 .layout-5x6 .sticker-unit { font-size: 16px; }
@@ -1258,9 +1301,36 @@ input:focus, select:focus, textarea:focus {
     gap: 3.5mm !important;
     display: grid !important;
   }
+  .qr-print-area.layout-5x8 { grid-template-columns: repeat(5, 1fr) !important; }
+  .qr-print-area.layout-7x8 { grid-template-columns: repeat(7, 1fr) !important; }
   .qr-print-area.layout-4x5 { grid-template-columns: repeat(4, 1fr) !important; }
   .qr-print-area.layout-5x6 { grid-template-columns: repeat(5, 1fr) !important; }
   .qr-print-area.layout-3x4 { grid-template-columns: repeat(3, 1fr) !important; }
+
+  .layout-5x8 .sticker-card {
+    border: 0.5pt solid #FF0000 !important;
+    flex-direction: row !important;
+    padding: 1.5mm 1.8mm !important;
+    gap: 1.5mm !important;
+  }
+  .layout-5x8 .sticker-qr {
+    max-width: none !important;
+    width: 19mm !important;
+    height: 19mm !important;
+  }
+  .layout-5x8 .sticker-unit { font-size: 11pt !important; }
+
+  .layout-7x8 .sticker-card {
+    border: 0.5pt solid #FF0000 !important;
+    padding: 1.2mm 1.2mm 1mm !important;
+    gap: 1mm !important;
+  }
+  .layout-7x8 .sticker-qr {
+    max-width: none !important;
+    width: 17mm !important;
+    height: 17mm !important;
+  }
+  .layout-7x8 .sticker-unit { font-size: 9pt !important; }
 
   .sticker-card {
     border: 0.75pt dashed #64748B !important;

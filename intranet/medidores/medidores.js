@@ -564,9 +564,11 @@
   }
 
   const CAMEO_LAYOUTS = {
-    '5x6': { cols: 5, rows: 6, cardW: 34, cardH: 35, gapX: 3, gapY: 3, qrSize: 24, fontMm: 5.2 },
-    '4x5': { cols: 4, rows: 5, cardW: 43, cardH: 43, gapX: 3, gapY: 3, qrSize: 31, fontMm: 6.2 },
-    '3x4': { cols: 3, rows: 4, cardW: 58, cardH: 54, gapX: 4, gapY: 4, qrSize: 41, fontMm: 7.4 }
+    '5x8': { cols: 5, rows: 8, cardW: 35, cardH: 25, gapX: 2.2, gapY: 3, qrSize: 20, fontMm: 5.0, orientation: 'horizontal' },
+    '7x8': { cols: 7, rows: 8, cardW: 24.5, cardH: 26, gapX: 2, gapY: 2.8, qrSize: 17.5, fontMm: 4.4, orientation: 'vertical' },
+    '5x6': { cols: 5, rows: 6, cardW: 34, cardH: 35, gapX: 3, gapY: 3, qrSize: 24, fontMm: 5.2, orientation: 'vertical' },
+    '4x5': { cols: 4, rows: 5, cardW: 43, cardH: 43, gapX: 3, gapY: 3, qrSize: 31, fontMm: 6.2, orientation: 'vertical' },
+    '3x4': { cols: 3, rows: 4, cardW: 58, cardH: 54, gapX: 4, gapY: 4, qrSize: 41, fontMm: 7.4, orientation: 'vertical' }
   };
 
   function renderQrPrintPreview() {
@@ -765,8 +767,8 @@
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, PAGE_W, PAGE_H); // 100% transparent background
 
-    const borderPx = Math.max(4, Math.round(0.5 * MM)); // ~6 px continuous red line
-    const radiusPx = Math.round(2.5 * MM);
+    const borderPx = Math.max(4, Math.round(0.45 * MM)); // ~5 px continuous red line
+    const radiusPx = Math.round((spec.orientation === 'horizontal' ? 2 : 2.5) * MM);
 
     for (let i = 0; i < unitsSlice.length; i++) {
       const unit = String(unitsSlice[i] ?? '').trim();
@@ -783,7 +785,7 @@
       ctx.fillStyle = '#FFFFFF';
       ctx.fill();
 
-      // 2. Crisp QR code (centered in upper section, integer module pixels)
+      // 2. Crisp QR code (integer module pixels)
       const qr = window.qrcode(0, 'M');
       qr.addData(`${commCode}|${unit}`);
       qr.make();
@@ -791,9 +793,15 @@
       const maxQrPx = Math.round(spec.qrSize * MM);
       const modPx = Math.max(1, Math.floor(maxQrPx / modules));
       const qrDrawPx = modPx * modules;
-      const topPadPx = Math.round(2.2 * MM);
-      const qrX = cardX + Math.round((cardW - qrDrawPx) / 2);
-      const qrY = cardY + topPadPx;
+
+      let qrX, qrY;
+      if (spec.orientation === 'horizontal') {
+        qrX = cardX + Math.round(2.2 * MM);
+        qrY = cardY + Math.round((cardH - qrDrawPx) / 2);
+      } else {
+        qrX = cardX + Math.round((cardW - qrDrawPx) / 2);
+        qrY = cardY + Math.round(1.9 * MM);
+      }
 
       ctx.fillStyle = '#000000';
       for (let r = 0; r < modules; r++) {
@@ -804,21 +812,32 @@
         }
       }
 
-      // 3. Bold black unit label centered underneath (auto-fit width)
-      const textTopY = qrY + qrDrawPx;
-      const textBottomY = cardY + cardH - borderPx;
-      const textCenterY = textTopY + (textBottomY - textTopY) / 2;
-      const maxTextW = cardW - Math.round(5 * MM);
+      // 3. Bold black unit label (auto-fit width)
       let fontPx = Math.round(spec.fontMm * MM);
       ctx.fillStyle = '#000000';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `800 ${fontPx}px Arial, "Segoe UI", sans-serif`;
-      while (fontPx > 18 && ctx.measureText(unit).width > maxTextW) {
-        fontPx -= 2;
-        ctx.font = `800 ${fontPx}px Arial, "Segoe UI", sans-serif`;
+
+      if (spec.orientation === 'horizontal') {
+        const textLeftX = qrX + qrDrawPx + Math.round(1.2 * MM);
+        const textRightX = cardX + cardW - Math.round(1.5 * MM);
+        const maxTextW = Math.max(20, textRightX - textLeftX);
+        while (fontPx > 14 && ctx.measureText(unit).width > maxTextW) {
+          fontPx -= 2;
+          ctx.font = `800 ${fontPx}px Arial, "Segoe UI", sans-serif`;
+        }
+        ctx.fillText(unit, textLeftX + maxTextW / 2, cardY + cardH / 2);
+      } else {
+        const textTopY = qrY + qrDrawPx;
+        const textBottomY = cardY + cardH - borderPx;
+        const maxTextW = cardW - Math.round(3.6 * MM);
+        while (fontPx > 14 && ctx.measureText(unit).width > maxTextW) {
+          fontPx -= 2;
+          ctx.font = `800 ${fontPx}px Arial, "Segoe UI", sans-serif`;
+        }
+        ctx.fillText(unit, cardX + cardW / 2, textTopY + (textBottomY - textTopY) / 2);
       }
-      ctx.fillText(unit, cardX + cardW / 2, textCenterY);
 
       // 4. Continuous solid red cut border (#FF0000, NO dashes) drawn last so it's razor-sharp
       ctx.save();
@@ -1300,8 +1319,8 @@
       `Eres un lector experto de medidores mecánicos de agua caliente en edificios de Chile.`,
       `Comunidad: ${commName || 'Edificio'}.`,
       qrUnit ? `El código QR ya identificó la unidad: "${qrUnit}".` : `Si ves etiqueta o número escrito con plumón en la tapa (incluso invertido al abrirla), extráelo.`,
-      `1. "digitos_negros": string SOLO dígitos NEGROS/BLANCOS (m³ enteros). null si no es legible.`,
-      `2. "digitos_rojos": string SOLO dígitos ROJOS decimales a la derecha. "" si no se ven.`,
+      `1. "digitos_negros": string SOLO dígitos NEGROS/BLANCOS del odómetro (ej. 5 dígitos "00339" -> "339"). Si la perilla blanca limpiaparabrisas tapa algún dígito, anótalo en "observacion" y baja "confianza". null si no es legible.`,
+      `2. "digitos_rojos": string SOLO dígitos ROJOS decimales a la derecha (si el medidor usa relojes rojos de aguja ×0.1 / ×0.01, léelos SOLO si se distinguen con total claridad; si no, deja "").`,
       `3. "lectura_completa": string en formato chileno con COMA "," (ej: "342,56").`,
       `4. "unidad_etiqueta": número/nombre de unidad visible en etiqueta o plumón en tapa (incluso invertido), o null.`,
       `5. "serie_medidor": N° serie grabado si es legible, o null.`,
@@ -1330,8 +1349,8 @@
       `Recibirás EXACTAMENTE ${items.length} foto(s) numeradas con "=== FOTO <idx> ===".`,
       `Para CADA foto, lee el contador separando dígitos negros (enteros) y rojos (decimales) con coma ",":`,
       `1. "idx": número entero exacto de la foto.`,
-      `2. "digitos_negros": string SOLO dígitos NEGROS/BLANCOS (m³ enteros). null si no es legible.`,
-      `3. "digitos_rojos": string SOLO dígitos ROJOS decimales a la derecha. "" si no se ven.`,
+      `2. "digitos_negros": string SOLO dígitos NEGROS/BLANCOS del odómetro (ej. 5 dígitos "00339" -> "339"). Si la perilla blanca limpiaparabrisas tapa algún dígito, anótalo en "observacion" y baja "confianza". null si no es legible.`,
+      `3. "digitos_rojos": string SOLO dígitos ROJOS decimales a la derecha (si el medidor usa relojes rojos de aguja ×0.1 / ×0.01, léelos SOLO si se distinguen con total claridad; si no, deja "").`,
       `4. "lectura_completa": string en formato chileno con COMA "," (ej: "342,56").`,
       `5. "unidad_etiqueta": número/nombre de unidad en etiqueta impresa o plumón en la tapa (incluso invertido al abrirla), o null.`,
       `6. "serie_medidor": N° serie grabado si es legible, o null.`,

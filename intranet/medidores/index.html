@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0F2744" />
   <title>GCO Intranet · Medidores Agua Caliente</title>
   <link rel="icon" type="image/png" href="../../favicon.png" />
-  <link rel="stylesheet" href="medidores.css?v=20270102a" />
+  <link rel="stylesheet" href="medidores.css?v=20270102b" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" crossorigin="anonymous"></script>
 </head>
@@ -124,9 +124,11 @@
             <div class="qr-toolbar-group">
               <label for="qrLayoutSelect">Formato hoja Carta/A4</label>
               <select id="qrLayoutSelect">
-                <option value="4x5" selected>Mediana 4 × 5 (20 / hoja · QR grande)</option>
-                <option value="5x6">Compacta 5 × 6 (30 / hoja · QR mediano)</option>
-                <option value="3x4">Extra grande 3 × 4 (12 / hoja · QR XL)</option>
+                <option value="5x8" selected>Horizontal 3,5 × 2,5 cm (5 × 8 · 40 / hoja · ideal tapa/medidor)</option>
+                <option value="7x8">Mini 2,4 × 2,6 cm (7 × 8 · 56 / hoja · ultra compacto)</option>
+                <option value="5x6">Compacta 3,4 × 3,5 cm (5 × 6 · 30 / hoja)</option>
+                <option value="4x5">Mediana 4,3 × 4,3 cm (4 × 5 · 20 / hoja · QR grande)</option>
+                <option value="3x4">Extra grande 5,8 × 5,4 cm (3 × 4 · 12 / hoja · QR XL)</option>
               </select>
             </div>
             <div class="qr-toolbar-actions">
@@ -148,7 +150,7 @@
           <div id="qrUnitChips" class="chip-grid"></div>
         </div>
 
-        <div id="qrPrintArea" class="qr-print-area layout-4x5">
+        <div id="qrPrintArea" class="qr-print-area layout-5x8">
           <div class="empty-state no-print">Carga unidades desde Kastor, Google Sheets o importa tu <code>communities.json</code> en Configuración.</div>
         </div>
       </section>
@@ -681,6 +683,6 @@
   </div>
 
   <script src="vendor/jsQR.js"></script>
-  <script src="medidores.js?v=20270102a"></script>
+  <script src="medidores.js?v=20270102b"></script>
 </body>
 </html>
